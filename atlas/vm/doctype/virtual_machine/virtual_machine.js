@@ -261,7 +261,7 @@ function showChangeKernelDialog(frm) {
 				fieldtype: "HTML",
 				fieldname: "summary",
 				options: __(
-					"{0} restarts now and loses its memory state.<br>Docker and eBPF need the modules for the new kernel:<br><code>apt install linux-modules-&lt;version&gt;</code>",
+					'<div class="mb-3">{0} restarts now and loses its memory state.<br>Docker and eBPF need the modules for the new kernel:<br><code>apt install linux-modules-&lt;version&gt;</code></div>',
 					[frm.doc.name.bold()]
 				),
 			},
