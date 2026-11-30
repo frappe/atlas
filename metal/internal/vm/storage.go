@@ -58,4 +58,5 @@ type StagedSnapshot struct {
 	SourceVirtualMachineID string
 	RootfsSizeBytes        int64
 	KernelSizeBytes        int64
+	KernelSHA256           string
 }

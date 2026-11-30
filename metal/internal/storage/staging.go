@@ -87,6 +87,7 @@ func (store *SnapshotStore) Stage(ctx context.Context, request vm.SnapshotReques
 		SourceVirtualMachineID: staged.SourceVirtualMachineID,
 		RootfsSizeBytes:        staged.Rootfs.SizeBytes,
 		KernelSizeBytes:        staged.Kernel.SizeBytes,
+		KernelSHA256:           request.KernelSHA256,
 	}, nil
 }
 

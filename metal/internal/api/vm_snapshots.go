@@ -11,7 +11,8 @@ import (
 // snapshotArtifactResponse is the exact size of one staged artifact. The
 // controller needs it to plan a multipart upload.
 type snapshotArtifactResponse struct {
-	SizeBytes int64 `json:"size_bytes"`
+	SizeBytes int64  `json:"size_bytes"`
+	SHA256    string `json:"sha256,omitempty"`
 }
 
 // snapshotCreatedResponse identifies a new staged snapshot and its artifacts.
@@ -100,7 +101,7 @@ func (s *Server) createVirtualMachineSnapshot(c *echo.Context) error {
 	return c.JSON(http.StatusCreated, snapshotCreatedResponse{
 		ID:     snapshot.ID,
 		Rootfs: snapshotArtifactResponse{SizeBytes: snapshot.RootfsSizeBytes},
-		Kernel: snapshotArtifactResponse{SizeBytes: snapshot.KernelSizeBytes},
+		Kernel: snapshotArtifactResponse{SizeBytes: snapshot.KernelSizeBytes, SHA256: snapshot.KernelSHA256},
 	})
 }
 
