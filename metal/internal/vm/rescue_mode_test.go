@@ -151,7 +151,7 @@ func TestRescueModeSnapshotCapturesTheVirtualMachineDisk(t *testing.T) {
 	if _, err := manager.CreateSnapshot(t.Context(), "vm-1"); err != nil {
 		t.Fatal(err)
 	}
-	want := SnapshotRequest{VirtualMachineID: "vm-1", KernelURL: testSpecification().Image.KernelURL, KernelSHA256: testSpecification().Image.KernelSHA256}
+	want := SnapshotRequest{VirtualMachineID: "vm-1", KernelSHA256: testSpecification().Image.KernelSHA256}
 	if snapshots.request != want {
 		t.Fatalf("snapshot request = %+v, want %+v", snapshots.request, want)
 	}
