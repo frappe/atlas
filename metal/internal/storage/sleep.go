@@ -29,7 +29,7 @@ func (store *SnapshotStore) StageSleepMemory(ctx context.Context, source, direct
 
 // StageSleepDisk preserves the disk while a sleepy VM can wake during upload.
 func (store *SnapshotStore) StageSleepDisk(ctx context.Context, request vm.SnapshotRequest, snapshotID string) error {
-	_, err := store.StageSnapshot(ctx, request.VirtualMachineID, snapshotID, request.KernelSHA256)
+	_, err := store.StageSnapshot(ctx, request, snapshotID)
 	return err
 }
 

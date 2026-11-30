@@ -358,6 +358,7 @@ func (manager *Manager) CreateSnapshot(ctx context.Context, identifier string) (
 		}
 		snapshot, operationError = manager.snapshots.Stage(ctx, SnapshotRequest{
 			VirtualMachineID: identifier,
+			KernelURL:        desired.Specification.Image.KernelURL,
 			KernelSHA256:     desired.Specification.Image.KernelSHA256,
 		})
 		return operationError

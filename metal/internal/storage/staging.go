@@ -78,7 +78,7 @@ func (store *SnapshotStore) Stage(ctx context.Context, request vm.SnapshotReques
 	if err != nil {
 		return vm.StagedSnapshot{}, fmt.Errorf("generate snapshot identifier: %w", err)
 	}
-	staged, err := store.StageSnapshot(ctx, request.VirtualMachineID, snapshotID.String(), request.KernelSHA256)
+	staged, err := store.StageSnapshot(ctx, request, snapshotID.String())
 	if err != nil {
 		return vm.StagedSnapshot{}, err
 	}
@@ -92,7 +92,7 @@ func (store *SnapshotStore) Stage(ctx context.Context, request vm.SnapshotReques
 }
 
 // StageSnapshot creates a stable root file system clone and kernel link.
-func (store *SnapshotStore) StageSnapshot(ctx context.Context, virtualMachineID, snapshotID, kernelSHA256 string) (StagedSnapshot, error) {
+func (store *SnapshotStore) StageSnapshot(ctx context.Context, request vm.SnapshotRequest, snapshotID string) (StagedSnapshot, error) {
 	lock := store.snapshotLock(snapshotID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -102,13 +102,17 @@ func (store *SnapshotStore) StageSnapshot(ctx context.Context, virtualMachineID,
 		return StagedSnapshot{}, err
 	}
 	if found {
-		if metadata.SourceVirtualMachineID != virtualMachineID {
+		if metadata.SourceVirtualMachineID != request.VirtualMachineID {
 			return StagedSnapshot{}, ErrInUse
 		}
 		return metadata.snapshot(), nil
 	}
 
-	return store.createStagedSnapshot(ctx, virtualMachineID, snapshotID, kernelSHA256)
+	// After a kernel change, the new kernel is missing until the restart downloads it.
+	if err := store.images.ensureKernel(ctx, request.KernelURL, request.KernelSHA256); err != nil {
+		return StagedSnapshot{}, err
+	}
+	return store.createStagedSnapshot(ctx, request.VirtualMachineID, snapshotID, request.KernelSHA256)
 }
 
 // createStagedSnapshot snapshots the live disk, clones it read-only, and stages

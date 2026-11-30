@@ -49,6 +49,7 @@ type SleepArtifact struct {
 // SnapshotRequest identifies the virtual machine and kernel to stage.
 type SnapshotRequest struct {
 	VirtualMachineID string
+	KernelURL        string
 	KernelSHA256     string
 }
 
