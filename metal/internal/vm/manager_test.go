@@ -865,6 +865,24 @@ func TestRetryKeepsTheLastErrorUntilTheOperationCompletes(t *testing.T) {
 	}
 }
 
+func TestCanceledOperationStoresNoError(t *testing.T) {
+	manager, runtime, _, _ := newTestManager(t)
+	if _, err := manager.Create(context.Background(), "machine-1", testSpecification()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	runtime.onInspect = func() {
+		cancel()
+		runtime.inspectError = errors.New("signal: terminated")
+	}
+	if err := manager.Reconcile(ctx, "machine-1"); err == nil {
+		t.Fatal("reconcile succeeded after cancel")
+	}
+	if observed, _ := manager.store.readObserved("machine-1"); observed.Error != nil {
+		t.Fatalf("canceled operation stored error %+v", observed.Error)
+	}
+}
+
 func TestInspectFailureStoresSafeAndLocalErrors(t *testing.T) {
 	manager, runtime, _, _ := newTestManager(t)
 	if _, err := manager.Create(context.Background(), "machine-1", testSpecification()); err != nil {
