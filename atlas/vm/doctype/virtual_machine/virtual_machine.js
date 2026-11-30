@@ -163,6 +163,14 @@ frappe.ui.form.on("Virtual Machine", {
 				is_live && !is_migrating,
 				DANGEROUS,
 			],
+			[
+				__("Change Kernel"),
+				() => showChangeKernelDialog(frm),
+				frm.doc.desired_state === "running" &&
+					!is_migrating &&
+					!frm.doc.is_rescue_mode_enabled,
+				DANGEROUS,
+			],
 			[__("Terminate VM"), () => terminateVirtualMachine(frm), true, DANGEROUS],
 		].forEach((entry) => {
 			if (entry === ACTIONS_DIVIDER) {
@@ -243,6 +251,42 @@ function setRescueMode(frm, method) {
 				.call({ method, doc: frm.doc, freeze: true, freeze_message: __("Saving...") })
 				.then(() => frm.reload_doc())
 	);
+}
+
+function showChangeKernelDialog(frm) {
+	const dialog = new frappe.ui.Dialog({
+		title: __("Change Kernel"),
+		fields: [
+			{
+				fieldtype: "HTML",
+				fieldname: "summary",
+				options: __(
+					'<div class="mb-3">{0} restarts now and loses its memory state.<br>Docker and eBPF need the modules for the new kernel:<br><code>apt install linux-modules-&lt;version&gt;</code></div>',
+					[frm.doc.name.bold()]
+				),
+			},
+			{
+				fieldtype: "Link",
+				fieldname: "kernel",
+				label: __("Kernel"),
+				options: "Virtual Machine Kernel",
+				reqd: 1,
+				get_query: () => ({ filters: { architecture: frm.doc.architecture } }),
+			},
+		],
+		primary_action_label: __("Change and Restart"),
+		primary_action({ kernel }) {
+			dialog.hide();
+			frm.call({
+				method: "change_kernel",
+				doc: frm.doc,
+				args: { kernel },
+				freeze: true,
+				freeze_message: __("Changing kernel..."),
+			}).then(() => frm.reload_doc());
+		},
+	});
+	dialog.show();
 }
 
 function terminateVirtualMachine(frm) {

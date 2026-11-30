@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -64,6 +65,26 @@ func (manager *Manager) DisableRescueMode(ctx context.Context, identifier string
 			return false, nil
 		}
 		record.Specification.RescueImage = nil
+		return true, nil
+	})
+}
+
+// SetKernel stores a new kernel and restarts the VM, so it cold boots the new kernel.
+// The restart drops memory state, which would resume the old kernel.
+func (manager *Manager) SetKernel(ctx context.Context, identifier, kernelURL, kernelSHA256 string) error {
+	return manager.mutate(ctx, identifier, func(record *DesiredRecord) (bool, error) {
+		if record.State != StateRunning {
+			return false, ErrConflict
+		}
+		if record.Specification.RescueImage != nil {
+			return false, ErrRescueMode
+		}
+		if strings.EqualFold(record.Specification.Image.KernelSHA256, kernelSHA256) {
+			return false, nil
+		}
+		record.Specification.Image.KernelURL = kernelURL
+		record.Specification.Image.KernelSHA256 = kernelSHA256
+		record.RestartGeneration++
 		return true, nil
 	})
 }
@@ -323,6 +344,13 @@ func (manager *Manager) CreateSnapshot(ctx context.Context, identifier string) (
 	var snapshot StagedSnapshot
 	startedAt := time.Now()
 	err = manager.runOperation(ctx, identifier, &observed, operationID, phaseSnapshot, func() (operationError error) {
+		// After a kernel change, the new kernel is missing until the restart
+		// downloads it. Download it before the pause, so the guest keeps running.
+		image := desired.Specification.Image
+		if err := manager.snapshots.EnsureKernel(ctx, image.KernelURL, image.KernelSHA256); err != nil {
+			return err
+		}
+
 		resume := status.State == StateRunning
 		if resume {
 			// Deferred first, so the guest thaws after it resumes.

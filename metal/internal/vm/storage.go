@@ -21,6 +21,7 @@ type DiskUsage struct {
 
 // Snapshots stages and transfers virtual machine snapshots.
 type Snapshots interface {
+	EnsureKernel(ctx context.Context, kernelURL, kernelSHA256 string) error
 	Stage(context.Context, SnapshotRequest) (StagedSnapshot, error)
 	StageSleepMemory(context.Context, string, string) error
 	StageSleepDisk(context.Context, SnapshotRequest, string) error
@@ -58,4 +59,5 @@ type StagedSnapshot struct {
 	SourceVirtualMachineID string
 	RootfsSizeBytes        int64
 	KernelSizeBytes        int64
+	KernelSHA256           string
 }

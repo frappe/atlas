@@ -52,11 +52,7 @@ class VirtualMachineImageTransferService:
 				"disk_mib": virtual_machine.disk_mib,
 			} | (memory_snapshot_configuration or {})
 
-		# The snapshot boots the kernel of its source VM, which a kernel record already stores.
-		kernel = frappe.db.get_value("Virtual Machine Image", virtual_machine.virtual_machine_image, "kernel")
-		if not kernel:
-			frappe.throw(_("The image of Virtual Machine {0} has no kernel.").format(virtual_machine.name))
-
+		kernel = self.get_source_kernel(virtual_machine)
 		server: MetalServer = frappe.get_doc("Metal Server", virtual_machine.server)
 		metal_client = MetalClient(server)
 		try:
@@ -65,6 +61,8 @@ class VirtualMachineImageTransferService:
 			VirtualMachineService.raise_metal_error(error)
 
 		snapshot_id = self.get_snapshot_id(snapshot)
+		# Metal reports the kernel it staged, which a concurrent kernel change can make newer.
+		kernel = (snapshot.get("kernel") or {}).get("sha256") or kernel
 		image_size_mib = self.get_positive_size(snapshot, "rootfs")
 		# A VM disk never shrinks, so its volume can be larger than disk_mib. The warm image must hold the rootfs.
 		if memory_snapshot and "disk_mib" not in (memory_snapshot_configuration or {}):
@@ -233,6 +231,16 @@ class VirtualMachineImageTransferService:
 		if not isinstance(size_bytes, int) or isinstance(size_bytes, bool) or size_bytes <= 0:
 			raise VirtualMachineImageTransferError(f"Metal returned an invalid stored {artifact} size")
 		return bytes_to_mib(size_bytes)
+
+	@staticmethod
+	def get_source_kernel(virtual_machine: VirtualMachine) -> str:
+		"""Return the kernel that the VM boots, which a kernel record already stores."""
+		kernel = virtual_machine.kernel or frappe.db.get_value(
+			"Virtual Machine Image", virtual_machine.virtual_machine_image, "kernel"
+		)
+		if not kernel:
+			frappe.throw(_("The image of Virtual Machine {0} has no kernel.").format(virtual_machine.name))
+		return kernel
 
 	@staticmethod
 	def get_snapshot_id(response: dict[str, Any]) -> str:
