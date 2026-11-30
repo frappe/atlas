@@ -57,6 +57,12 @@ images = atlas_router.subrouter(
 	description="Read and delete tenant virtual machine images.",
 )
 
+kernels = atlas_router.subrouter(
+	"kernels",
+	name="Kernels",
+	description="List the kernels that a virtual machine can boot.",
+)
+
 hosts = atlas_router.subrouter(
 	"hosts",
 	name="Hosts",
@@ -101,6 +107,7 @@ def register_atlas_api() -> None:
 	import atlas.api.routes.images
 	import atlas.api.routes.investigations
 	import atlas.api.routes.jwks
+	import atlas.api.routes.kernels
 	import atlas.api.routes.public_ips
 	import atlas.api.routes.virtual_machines
 	import atlas.api.routes.warpgate

@@ -697,7 +697,7 @@ class VirtualMachine(Document):
 	@frappe.whitelist(methods=["POST"])
 	def change_kernel(self, kernel: str) -> None:
 		"""Boot another kernel. The VM restarts and loses its memory state."""
-		frappe.only_for("System Manager")
+		self.check_permission("write")
 		self.ensure_not_migrating()
 		VirtualMachineService(self).set_kernel(kernel)
 
