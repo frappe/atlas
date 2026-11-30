@@ -68,6 +68,18 @@ The firewall admits UDP on the listen port, TCP 443, and ICMP from any address. 
 
 To install a newly published package on an `Active` node, select **Actions > Update Package**. Atlas installs the package and waits for `/readyz`. The node stays `Active`. Device traffic stops for a moment while the eBPF filter reloads, and devices stay connected. A failure sets the Failure field to `package: <error>`.
 
+## Change the kernel of a node
+
+The gateway needs the `wireguard`, `sch_ingress` and `cls_bpf` modules of the kernel that it boots. Before you select **Dangerous Actions > Change Kernel** on the node VM, install the modules for the new kernel as root on the node:
+
+```sh
+apt-get update
+apt-get install -y --no-install-recommends linux-modules-7.0.0-44-generic
+depmod 7.0.0-44-generic
+```
+
+If a node boots without the modules, the gateway service tries again every 10 seconds, and the API starts after it. Install the modules to recover the node. Change one node at a time: the devices of the node disconnect during the restart.
+
 ## Rebuild or archive a node
 
 If a node fails, its assigned devices disconnect. To replace its VM, select **Dangerous Actions > Rebuild** and a free tenant-0 IPv4 allocation. The gateway record keeps the VM shape, so Rebuild needs only a new address. The new VM boots the latest Ubuntu base image.
