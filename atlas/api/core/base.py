@@ -116,12 +116,18 @@ def parse_tag_filter(value: str | None) -> dict[str, str]:
 	return tags
 
 
+def add_page_example(schema: dict[str, Any], page: type[Page]) -> None:
+	"""Show one example item of the page item model in the page example."""
+	(item_model,) = page.__pydantic_generic_metadata__["args"] or (None,)
+	extra = item_model.model_config.get("json_schema_extra") if item_model else None
+	items = extra["examples"][:1] if isinstance(extra, dict) and "examples" in extra else []
+	schema["examples"] = [{"items": items, "offset": 0, "limit": 20, "has_more": False}]
+
+
 class Page[PageItem](PydanticBaseModel):
 	"""One page of API resources."""
 
-	model_config = ConfigDict(
-		json_schema_extra={"examples": [{"items": [], "offset": 0, "limit": 20, "has_more": False}]}
-	)
+	model_config = ConfigDict(json_schema_extra=add_page_example)
 
 	items: list[PageItem] = Field(description="Resources in this page.")
 	offset: int = Field(description="Number of matching resources skipped before this page.")
