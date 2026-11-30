@@ -31,7 +31,11 @@ apt-get install -y -qq wireguard-tools clang libbpf-dev linux-libc-dev iproute2 
 
 step "load kernel modules"
 # Atlas boots the kernel from outside the root file system, so the image can miss these modules.
-apt-get install -y -qq "linux-modules-$(uname -r)" "linux-modules-extra-$(uname -r)"
+apt-get install -y -qq "linux-modules-$(uname -r)"
+# Ubuntu 7.0 kernels ship every module in linux-modules and have no extra package.
+if apt-cache show "linux-modules-extra-$(uname -r)" >/dev/null 2>&1; then
+	apt-get install -y -qq "linux-modules-extra-$(uname -r)"
+fi
 modprobe wireguard
 modprobe sch_ingress
 modprobe cls_bpf

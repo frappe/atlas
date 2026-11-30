@@ -2,10 +2,14 @@
 Description=Atlas WireGuard gateway
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+# A changed kernel can boot without its modules. Retry until an operator installs them.
+Restart=on-failure
+RestartSec=10
 EnvironmentFile=/opt/atlas/wg-gateway/network.env
 ExecStart=-ip link add wg0 type wireguard
 ExecStart=ip link set wg0 mtu ${WG_GATEWAY_MTU}
