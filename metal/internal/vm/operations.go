@@ -344,6 +344,13 @@ func (manager *Manager) CreateSnapshot(ctx context.Context, identifier string) (
 	var snapshot StagedSnapshot
 	startedAt := time.Now()
 	err = manager.runOperation(ctx, identifier, &observed, operationID, phaseSnapshot, func() (operationError error) {
+		// After a kernel change, the new kernel is missing until the restart
+		// downloads it. Download it before the pause, so the guest keeps running.
+		image := desired.Specification.Image
+		if err := manager.snapshots.EnsureKernel(ctx, image.KernelURL, image.KernelSHA256); err != nil {
+			return err
+		}
+
 		resume := status.State == StateRunning
 		if resume {
 			// Deferred first, so the guest thaws after it resumes.
@@ -358,7 +365,6 @@ func (manager *Manager) CreateSnapshot(ctx context.Context, identifier string) (
 		}
 		snapshot, operationError = manager.snapshots.Stage(ctx, SnapshotRequest{
 			VirtualMachineID: identifier,
-			KernelURL:        desired.Specification.Image.KernelURL,
 			KernelSHA256:     desired.Specification.Image.KernelSHA256,
 		})
 		return operationError

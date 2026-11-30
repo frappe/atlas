@@ -305,6 +305,7 @@ func (fakeSnapshots) Stage(context.Context, SnapshotRequest) (StagedSnapshot, er
 	return StagedSnapshot{}, nil
 }
 
+func (fakeSnapshots) EnsureKernel(context.Context, string, string) error            { return nil }
 func (fakeSnapshots) StageSleepMemory(context.Context, string, string) error        { return nil }
 func (fakeSnapshots) StageSleepDisk(context.Context, SnapshotRequest, string) error { return nil }
 func (fakeSnapshots) DeleteSnapshot(context.Context, string) error                  { return nil }
@@ -906,6 +907,35 @@ func TestCreateSnapshotThawsTheGuestAfterResume(t *testing.T) {
 	}
 	if runtime.freezes != 1 || len(runtime.thawsAfterResume) != 1 || runtime.thawsAfterResume[0] != runtime.resumes {
 		t.Fatalf("freezes = %d, thaws after resume = %v, resumes = %d", runtime.freezes, runtime.thawsAfterResume, runtime.resumes)
+	}
+}
+
+type kernelSnapshots struct {
+	fakeSnapshots
+	runtime             *fakeRuntime
+	pausesBeforeKernel  int
+	ensuredKernelSHA256 string
+}
+
+func (snapshots *kernelSnapshots) EnsureKernel(_ context.Context, _, kernelSHA256 string) error {
+	snapshots.pausesBeforeKernel = snapshots.runtime.pauses
+	snapshots.ensuredKernelSHA256 = kernelSHA256
+	return nil
+}
+
+func TestCreateSnapshotDownloadsTheKernelBeforeThePause(t *testing.T) {
+	manager, runtime, _, _ := newTestManager(t)
+	snapshots := &kernelSnapshots{runtime: runtime}
+	manager.snapshots = snapshots
+	if _, err := manager.Create(context.Background(), "machine-1", testSpecification()); err != nil {
+		t.Fatal(err)
+	}
+	runtime.state = StateRunning
+	if _, err := manager.CreateSnapshot(context.Background(), "machine-1"); err != nil {
+		t.Fatal(err)
+	}
+	if snapshots.ensuredKernelSHA256 != testSpecification().Image.KernelSHA256 || snapshots.pausesBeforeKernel != 0 || runtime.pauses != 1 {
+		t.Fatalf("kernel = %q, pauses before kernel = %d, pauses = %d", snapshots.ensuredKernelSHA256, snapshots.pausesBeforeKernel, runtime.pauses)
 	}
 }
 

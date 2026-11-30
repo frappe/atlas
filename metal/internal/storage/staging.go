@@ -72,13 +72,18 @@ func (progress *artifactProgress) storedParts(uploadID string) []storedPart {
 	return progress.Parts
 }
 
+// EnsureKernel downloads a kernel that the host does not have yet.
+func (store *SnapshotStore) EnsureKernel(ctx context.Context, kernelURL, kernelSHA256 string) error {
+	return store.images.ensureKernel(ctx, kernelURL, kernelSHA256)
+}
+
 // Stage creates a staged snapshot for the VM manager.
 func (store *SnapshotStore) Stage(ctx context.Context, request vm.SnapshotRequest) (vm.StagedSnapshot, error) {
 	snapshotID, err := uuid.NewV7()
 	if err != nil {
 		return vm.StagedSnapshot{}, fmt.Errorf("generate snapshot identifier: %w", err)
 	}
-	staged, err := store.StageSnapshot(ctx, request, snapshotID.String())
+	staged, err := store.StageSnapshot(ctx, request.VirtualMachineID, snapshotID.String(), request.KernelSHA256)
 	if err != nil {
 		return vm.StagedSnapshot{}, err
 	}
@@ -92,7 +97,7 @@ func (store *SnapshotStore) Stage(ctx context.Context, request vm.SnapshotReques
 }
 
 // StageSnapshot creates a stable root file system clone and kernel link.
-func (store *SnapshotStore) StageSnapshot(ctx context.Context, request vm.SnapshotRequest, snapshotID string) (StagedSnapshot, error) {
+func (store *SnapshotStore) StageSnapshot(ctx context.Context, virtualMachineID, snapshotID, kernelSHA256 string) (StagedSnapshot, error) {
 	lock := store.snapshotLock(snapshotID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -102,17 +107,13 @@ func (store *SnapshotStore) StageSnapshot(ctx context.Context, request vm.Snapsh
 		return StagedSnapshot{}, err
 	}
 	if found {
-		if metadata.SourceVirtualMachineID != request.VirtualMachineID {
+		if metadata.SourceVirtualMachineID != virtualMachineID {
 			return StagedSnapshot{}, ErrInUse
 		}
 		return metadata.snapshot(), nil
 	}
 
-	// After a kernel change, the new kernel is missing until the restart downloads it.
-	if err := store.images.ensureKernel(ctx, request.KernelURL, request.KernelSHA256); err != nil {
-		return StagedSnapshot{}, err
-	}
-	return store.createStagedSnapshot(ctx, request.VirtualMachineID, snapshotID, request.KernelSHA256)
+	return store.createStagedSnapshot(ctx, virtualMachineID, snapshotID, kernelSHA256)
 }
 
 // createStagedSnapshot snapshots the live disk, clones it read-only, and stages
