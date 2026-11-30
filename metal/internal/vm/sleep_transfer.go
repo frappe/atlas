@@ -196,7 +196,7 @@ func (manager *Manager) offloadSleepArtifact(ctx context.Context, identifier str
 		if memory {
 			return manager.snapshots.StageSleepMemory(ctx, saved.Directory, directory)
 		}
-		return manager.snapshots.StageSleepDisk(ctx, SnapshotRequest{VirtualMachineID: identifier, KernelSHA256: desired.Specification.Image.KernelSHA256}, record.ID)
+		return manager.snapshots.StageSleepDisk(ctx, SnapshotRequest{VirtualMachineID: identifier, KernelURL: desired.Specification.Image.KernelURL, KernelSHA256: desired.Specification.Image.KernelSHA256}, record.ID)
 	}); err != nil {
 		unlock()
 		return err
