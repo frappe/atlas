@@ -26,6 +26,7 @@ from atlas.vm.core.models import (
 )
 from atlas.vm.core.placement import PlacementRequirements, PlacementStrategy
 from atlas.vm.core.placement.transaction import use_read_committed
+from atlas.vm.doctype.virtual_machine_image.virtual_machine_image import SIGNED_URL_EXPIRY_SECONDS
 
 if TYPE_CHECKING:
 	from atlas.metal_server.doctype.metal_server.metal_server import MetalServer
@@ -295,6 +296,24 @@ class VirtualMachineService:
 				cast(str, self.virtual_machine.name)
 			)
 		)
+
+	def set_kernel(self, kernel: str) -> None:
+		"""Boot a new kernel. Metal restarts the VM, so it loses its memory state."""
+		kernel_document = frappe.get_doc("Virtual Machine Kernel", kernel)
+		if kernel_document.architecture != self.virtual_machine.architecture:
+			frappe.throw(_("The kernel architecture must match the Virtual Machine."), exc=AtlasUserError)
+
+		request = {
+			"url": kernel_document.get_url(SIGNED_URL_EXPIRY_SECONDS),
+			"sha256": kernel_document.sha256,
+		}
+		with self.change_lock("kernel"):
+			information = self.perform_metal_operation(
+				lambda metal_client: metal_client.set_virtual_machine_kernel(
+					cast(str, self.virtual_machine.name), request
+				)
+			)
+			self.virtual_machine.db_set("kernel", information.desired.image.kernel.sha256)
 
 	def get_metrics(
 		self, *, start: datetime | None = None, end: datetime | None = None, max_samples: int | None = None

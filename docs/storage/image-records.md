@@ -11,7 +11,21 @@ An image records its root filesystem, architecture, sizes, and SHA-256 digests, 
 
 ## Kernels
 
-A `Virtual Machine Kernel` record stores one kernel under its SHA-256 value. Every image with that kernel links the same record, so Atlas stores and uploads each kernel once. Atlas deletes a kernel record and its stored file when no image links to it.
+A `Virtual Machine Kernel` record stores one kernel under its SHA-256 value. Every image with that kernel links the same record, so Atlas stores and uploads each kernel once. Atlas deletes a kernel record and its stored file when no image and no VM links to it.
+
+### Change the kernel of a VM
+
+A VM boots the kernel of its image. A system manager can give a running VM another kernel with **Dangerous Actions > Change Kernel** on the VM form. The VM **Kernel** field then shows it, and a Machine image of the VM links it.
+
+Metal stores the new kernel and restarts the VM at once. The restart is a cold boot, so the VM loses its memory state, and a sleeping VM loses its sleep checkpoint. Metal rejects the change with 409 when the VM is stopped, and with `in_rescue_mode` while rescue mode is enabled.
+
+The kernel modules stay on the VM disk. Docker, and eBPF tools that need kernel headers, fail until the guest installs the modules for the new kernel:
+
+```sh
+sudo apt-get install --no-install-recommends linux-modules-7.0.0-44-generic
+```
+
+To go back, change to the earlier kernel. The old modules stay on the disk.
 
 ## System images
 

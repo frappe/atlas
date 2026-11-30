@@ -64,6 +64,7 @@ class VirtualMachine(Document):
 		is_privileged: DF.Check
 		is_terminating: DF.Check
 		is_termination_protected: DF.Check
+		kernel: DF.Link | None
 		memory_mib: DF.Int
 		metadata: DF.Code | None
 		placement_rules: DF.Code | None
@@ -692,6 +693,13 @@ class VirtualMachine(Document):
 		self.check_permission("write")
 		self.ensure_not_migrating()
 		VirtualMachineService(self).disable_rescue_mode()
+
+	@frappe.whitelist(methods=["POST"])
+	def change_kernel(self, kernel: str) -> None:
+		"""Boot another kernel. The VM restarts and loses its memory state."""
+		frappe.only_for("System Manager")
+		self.ensure_not_migrating()
+		VirtualMachineService(self).set_kernel(kernel)
 
 	@frappe.whitelist(methods=["POST"])
 	def fetch_firecracker_log(self) -> dict:

@@ -1,4 +1,5 @@
 from unittest.mock import Mock, patch
+from uuid import uuid7
 
 import frappe
 from frappe.tests import IntegrationTestCase
@@ -27,6 +28,22 @@ class TestVirtualMachineKernel(IntegrationTestCase):
 	def test_only_an_unused_kernel_is_deleted_with_its_object(self) -> None:
 		used_kernel = insert_kernel()
 		unused_kernel = insert_kernel("c" * 64)
+		virtual_machine_kernel = insert_kernel("d" * 64)
+		virtual_machine = frappe.new_doc("Virtual Machine")
+		virtual_machine.update(
+			{
+				"name": frappe.generate_hash(length=10),
+				"server": str(uuid7()),
+				"virtual_machine_image": frappe.generate_hash(length=10),
+				"kernel": virtual_machine_kernel,
+				"architecture": "amd64",
+				"cpu_millicores": 1000,
+				"memory_mib": 1024,
+				"disk_mib": 10240,
+				"tenant_id": 7,
+			}
+		)
+		virtual_machine.db_insert()
 		frappe.get_doc(
 			{
 				"doctype": "Virtual Machine Image",
@@ -46,5 +63,6 @@ class TestVirtualMachineKernel(IntegrationTestCase):
 				frappe.delete_doc("Virtual Machine Kernel", used_kernel)
 
 		self.assertTrue(frappe.db.exists("Virtual Machine Kernel", used_kernel))
+		self.assertTrue(frappe.db.exists("Virtual Machine Kernel", virtual_machine_kernel))
 		self.assertFalse(frappe.db.exists("Virtual Machine Kernel", unused_kernel))
 		client.delete_object.assert_called_once_with(f"kernels/{unused_kernel}")

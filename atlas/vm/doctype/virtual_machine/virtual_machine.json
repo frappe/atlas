@@ -14,13 +14,14 @@
   "is_network_gateway",
   "is_in_rescue_mode",
   "is_rescue_mode_enabled",
+  "is_termination_protected",
   "column_break_status",
   "server",
   "virtual_machine_image",
+  "kernel",
   "architecture",
   "hostname",
   "error",
-  "is_termination_protected",
   "section_break_compute_and_storage",
   "cpu_millicores",
   "memory_mib",
@@ -131,6 +132,13 @@
    "read_only": 1,
    "reqd": 1,
    "set_only_once": 1
+  },
+  {
+   "fieldname": "kernel",
+   "fieldtype": "Link",
+   "label": "Kernel",
+   "options": "Virtual Machine Kernel",
+   "read_only": 1
   },
   {
    "fieldname": "error",
@@ -474,7 +482,7 @@
    "link_fieldname": "virtual_machine"
   }
  ],
- "modified": "2026-11-15 12:00:00.000000",
+ "modified": "2026-11-27 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "VM",
  "name": "Virtual Machine",
