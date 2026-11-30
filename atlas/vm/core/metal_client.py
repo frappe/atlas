@@ -268,6 +268,19 @@ class MetalClient:
 		)
 		return self._virtual_machine(response)
 
+	def set_virtual_machine_kernel(
+		self, virtual_machine_id: str, kernel: dict[str, str]
+	) -> MetalVirtualMachine:
+		"""Store a new kernel and cold restart one VM."""
+		response = self._request(
+			"PUT",
+			f"/v1/vms/{quote(virtual_machine_id, safe='')}/kernel",
+			json={"kernel": kernel},
+			expected_status=202,
+			uncertain_on_failure=True,
+		)
+		return self._virtual_machine(response)
+
 	def replace_virtual_machine_ssh_keys(
 		self, virtual_machine_id: str, ssh_keys: list[str]
 	) -> MetalVirtualMachine:

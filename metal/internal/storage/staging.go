@@ -72,6 +72,11 @@ func (progress *artifactProgress) storedParts(uploadID string) []storedPart {
 	return progress.Parts
 }
 
+// EnsureKernel downloads a kernel that the host does not have yet.
+func (store *SnapshotStore) EnsureKernel(ctx context.Context, kernelURL, kernelSHA256 string) error {
+	return store.images.ensureKernel(ctx, kernelURL, kernelSHA256)
+}
+
 // Stage creates a staged snapshot for the VM manager.
 func (store *SnapshotStore) Stage(ctx context.Context, request vm.SnapshotRequest) (vm.StagedSnapshot, error) {
 	snapshotID, err := uuid.NewV7()
@@ -87,6 +92,7 @@ func (store *SnapshotStore) Stage(ctx context.Context, request vm.SnapshotReques
 		SourceVirtualMachineID: staged.SourceVirtualMachineID,
 		RootfsSizeBytes:        staged.Rootfs.SizeBytes,
 		KernelSizeBytes:        staged.Kernel.SizeBytes,
+		KernelSHA256:           request.KernelSHA256,
 	}, nil
 }
 

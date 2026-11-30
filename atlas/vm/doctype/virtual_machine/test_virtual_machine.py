@@ -469,6 +469,19 @@ class TestVirtualMachineResize(UnitTestCase):
 
 
 class TestVirtualMachineService(UnitTestCase):
+	def test_set_kernel_rejects_another_architecture_before_metal(self) -> None:
+		virtual_machine = SimpleNamespace(name="VM-00001", architecture="amd64")
+		kernel = SimpleNamespace(architecture="arm64")
+
+		with (
+			patch.object(frappe, "get_doc", return_value=kernel),
+			patch.object(VirtualMachineService, "perform_metal_operation") as perform_metal_operation,
+			self.assertRaisesRegex(AtlasUserError, "architecture"),
+		):
+			VirtualMachineService(virtual_machine).set_kernel("kernel-1")
+
+		perform_metal_operation.assert_not_called()
+
 	def test_create_request_starts_without_a_public_address(self) -> None:
 		request = VirtualMachineCreateRequest(
 			"machine-image",
