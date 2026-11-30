@@ -91,6 +91,7 @@ def build_metal_information() -> SimpleNamespace:
 		desired=SimpleNamespace(
 			is_rescue_mode_enabled=False,
 			state="running",
+			image=SimpleNamespace(kernel=SimpleNamespace(sha256="b" * 64)),
 			disk=SimpleNamespace(throughput_mibps=100, iops=500),
 			network=SimpleNamespace(
 				routes=(Route("0.0.0.0/0", "host"),),

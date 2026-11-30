@@ -323,6 +323,23 @@
         "title": "CapacityUnavailableResponse",
         "type": "object"
       },
+      "ChangeKernelPayload": {
+        "additionalProperties": false,
+        "description": "The kernel that the virtual machine boots next.",
+        "properties": {
+          "kernel_id": {
+            "description": "ID of the kernel to boot.",
+            "minLength": 1,
+            "title": "Kernel Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kernel_id"
+        ],
+        "title": "ChangeKernelPayload",
+        "type": "object"
+      },
       "ConfigureWebhooksPayload": {
         "additionalProperties": false,
         "description": "The destination of the event deliveries of one Central.",
@@ -1526,6 +1543,59 @@
         "title": "JSONWebKeySetResponse",
         "type": "object"
       },
+      "KernelResponse": {
+        "description": "A kernel that a virtual machine can boot.",
+        "examples": [
+          {
+            "architecture": "amd64",
+            "id": "cb22d43a56a80275a27170ba95c107293ca3c64fa4d13db9144e666a6a66257f",
+            "size_mib": 64,
+            "title": "ubuntu-24.04 - kernel 6.8.0-147-generic"
+          }
+        ],
+        "properties": {
+          "architecture": {
+            "description": "CPU architecture.",
+            "enum": [
+              "amd64",
+              "arm64"
+            ],
+            "title": "Architecture",
+            "type": "string"
+          },
+          "id": {
+            "description": "Kernel ID, which is its SHA-256 digest.",
+            "title": "Id",
+            "type": "string"
+          },
+          "size_mib": {
+            "description": "Kernel size in MiB.",
+            "minimum": 0,
+            "title": "Size Mib",
+            "type": "integer"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Display title, or null.",
+            "title": "Title"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "architecture",
+          "size_mib"
+        ],
+        "title": "KernelResponse",
+        "type": "object"
+      },
       "MemorySnapshotConfigurationPayload": {
         "additionalProperties": false,
         "description": "The virtual machine shape that a warm artifact serves.",
@@ -1689,7 +1759,16 @@
         "examples": [
           {
             "has_more": false,
-            "items": [],
+            "items": [
+              {
+                "id": "01a0f3e4-a305-77e1-9e93-18b07224f795",
+                "status": "running",
+                "tags": {
+                  "rack": "r1"
+                },
+                "title": "metal-osa-2-1"
+              }
+            ],
             "limit": 20,
             "offset": 0
           }
@@ -1732,7 +1811,29 @@
         "examples": [
           {
             "has_more": false,
-            "items": [],
+            "items": [
+              {
+                "architecture": "amd64",
+                "cache_image": false,
+                "created_at": 1788834165,
+                "enabled": true,
+                "id": "8f1c2d3e4b5a6978",
+                "image_type": "machine",
+                "is_termination_protected": false,
+                "kernel_size_mib": 8,
+                "memory_snapshot": false,
+                "rootfs_size_mib": 20480,
+                "status": "available",
+                "tags": {
+                  "os": "Ubuntu",
+                  "os_version": "24.04"
+                },
+                "tenant_id": 7,
+                "title": "Worker snapshot",
+                "transfer_error": null,
+                "transfer_progress": 100
+              }
+            ],
             "limit": 20,
             "offset": 0
           }
@@ -1771,11 +1872,76 @@
         "title": "Page[ImageResponse]",
         "type": "object"
       },
+      "Page[KernelResponse]": {
+        "examples": [
+          {
+            "has_more": false,
+            "items": [
+              {
+                "architecture": "amd64",
+                "id": "cb22d43a56a80275a27170ba95c107293ca3c64fa4d13db9144e666a6a66257f",
+                "size_mib": 64,
+                "title": "ubuntu-24.04 - kernel 6.8.0-147-generic"
+              }
+            ],
+            "limit": 20,
+            "offset": 0
+          }
+        ],
+        "properties": {
+          "has_more": {
+            "description": "Whether another page follows this page.",
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "Resources in this page.",
+            "items": {
+              "$ref": "#/components/schemas/KernelResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "description": "Requested maximum page size.",
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of matching resources skipped before this page.",
+            "title": "Offset",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "offset",
+          "limit",
+          "has_more"
+        ],
+        "title": "Page[KernelResponse]",
+        "type": "object"
+      },
       "Page[PublicIPResponse]": {
         "examples": [
           {
             "has_more": false,
-            "items": [],
+            "items": [
+              {
+                "created_at": 1788834165,
+                "delivery": "direct",
+                "id": "32eb57bc-9548-4a89-8358-543e26883569",
+                "prefix": "203.0.113.10/32",
+                "reserved": true,
+                "status": "reserved",
+                "tags": {
+                  "pool": "edge"
+                },
+                "tenant_id": 7,
+                "version": 4,
+                "virtual_machine_id": null
+              }
+            ],
             "limit": 20,
             "offset": 0
           }
@@ -1818,7 +1984,27 @@
         "examples": [
           {
             "has_more": false,
-            "items": [],
+            "items": [
+              {
+                "architecture": "amd64",
+                "cpu_millicores": 2000,
+                "created_at": 1788834165,
+                "disk_mib": 20480,
+                "id": "vm-00001",
+                "image_id": "8f1c2d3e4b5a6978",
+                "is_termination_protected": false,
+                "last_known_state": "running",
+                "memory_mib": 2048,
+                "public_ipv4": null,
+                "public_ipv6": null,
+                "sleep_after_idle_seconds": 0,
+                "state_synced_at": 1788834165,
+                "tags": {
+                  "env": "prod"
+                },
+                "tenant_id": 7
+              }
+            ],
             "limit": 20,
             "offset": 0
           }
@@ -2385,6 +2571,7 @@
             "is_privileged": false,
             "is_rescue_mode_enabled": false,
             "is_termination_protected": false,
+            "kernel_id": "cb22d43a56a80275a27170ba95c107293ca3c64fa4d13db9144e666a6a66257f",
             "network": {
               "firewall": {
                 "enabled": false,
@@ -2511,6 +2698,19 @@
             "description": "Whether deletion is blocked.",
             "title": "Is Termination Protected",
             "type": "boolean"
+          },
+          "kernel_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Kernel that the virtual machine boots, or null when unavailable.",
+            "title": "Kernel Id"
           },
           "network": {
             "$ref": "#/components/schemas/VirtualMachineNetwork",
@@ -4867,6 +5067,150 @@
         ]
       }
     },
+    "/api/atlas/kernels": {
+      "get": {
+        "description": "Returns every kernel that a virtual machine can boot, in title order. Pass `architecture` to narrow them. Pass a kernel `id` to the change kernel action.",
+        "operationId": "list_kernels",
+        "parameters": [
+          {
+            "description": "Tenant that owns the resource, from 0 through 4294967295. A regional token must send the tenant of its own claim, and a Central token (tenant=*) names the tenant it acts for.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "required": true,
+            "schema": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of matching resources to skip.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Number of matching resources to skip.",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Maximum number of resources to return.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "Maximum number of resources to return.",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Comma separated key:value tags. A resource must carry every pair, such as tag=os:Ubuntu,channel:lts.",
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Comma separated key:value tags. A resource must carry every pair, such as tag=os:Ubuntu,channel:lts.",
+              "title": "Tag"
+            }
+          },
+          {
+            "description": "Return only this architecture.",
+            "in": "query",
+            "name": "architecture",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "amd64",
+                    "arm64"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Return only this architecture.",
+              "title": "Architecture"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page[KernelResponse]"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request is not valid."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication is required."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The caller cannot use this resource."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request could not be completed."
+          }
+        },
+        "summary": "List kernels",
+        "tags": [
+          "Kernels"
+        ]
+      }
+    },
     "/api/atlas/public-ips": {
       "get": {
         "description": "Returns the tenant's reserved and attached public IPs in newest-first order. Pass `version` as `4` or `6` to return only that version.",
@@ -5765,6 +6109,110 @@
         "summary": "Get VM",
         "tags": [
           "VM Lifecycle"
+        ]
+      }
+    },
+    "/api/atlas/virtual-machines/{virtual_machine_id}/actions/change-kernel": {
+      "post": {
+        "description": "The VM restarts on the new kernel and loses its memory state. `kernel_id` in the VM response shows the new kernel. Install the matching `linux-modules-<version>` package in the guest first. Without it, the guest cannot load modules, and Docker or eBPF can stop working.",
+        "operationId": "change_virtual_machine_kernel",
+        "parameters": [
+          {
+            "description": "Virtual machine ID.",
+            "in": "path",
+            "name": "virtual_machine_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant that owns the resource, from 0 through 4294967295. A regional token must send the tenant of its own claim, and a Central token (tenant=*) names the tenant it acts for.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "required": true,
+            "schema": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeKernelPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VirtualMachineResponse"
+                }
+              }
+            },
+            "description": "The change is accepted. Poll the virtual machine route."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The kernel architecture differs from the VM."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication is required."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The caller cannot use this resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The VM or the kernel does not exist."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request could not be completed."
+          }
+        },
+        "summary": "Change the kernel",
+        "tags": [
+          "VM Actions"
         ]
       }
     },
@@ -8032,6 +8480,10 @@
     {
       "description": "Read and delete tenant virtual machine images.",
       "name": "Images"
+    },
+    {
+      "description": "List the kernels that a virtual machine can boot.",
+      "name": "Kernels"
     },
     {
       "description": "List Metal hosts and grant people temporary SSH access to them through Warpgate. Tenant 0 only.",
