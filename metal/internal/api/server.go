@@ -58,6 +58,7 @@ type VirtualMachineManager interface {
 	RequestRestart(context.Context, string) error
 	EnableRescueMode(context.Context, string, vm.Image) error
 	DisableRescueMode(context.Context, string) error
+	SetKernel(context.Context, string, string, string) error
 	SetCompute(context.Context, string, vm.Compute) error
 	ResetCPUBurst(context.Context, string) error
 	CPUBurstStatus(context.Context, string) (vm.CPUBurstStatus, error)
