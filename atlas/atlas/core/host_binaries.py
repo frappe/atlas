@@ -15,6 +15,7 @@ from pathlib import Path
 
 import frappe
 from frappe import _
+from frappe.utils import get_bench_path
 
 from atlas.atlas.core.artifacts import publish_public_file
 
@@ -198,11 +199,11 @@ def repository_path() -> Path:
 
 
 def toolchain_path() -> Path:
-	"""Return the directory that holds the downloaded Go toolchain.
+	"""Return the bench directory that holds the downloaded Go toolchain.
 
-	A site path is relative, and the build runs in the module directory.
+	Image builds compile the guest agent before they connect to a site.
 	"""
-	return Path(frappe.get_site_path("private", "files", "toolchain")).resolve()
+	return Path(get_bench_path(), "toolchain")
 
 
 def ensure_go_toolchain() -> str:

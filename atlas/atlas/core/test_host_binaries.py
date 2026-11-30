@@ -21,10 +21,8 @@ class TestHostBinaries(UnitTestCase):
 		self.assertEqual(version_fields("1.26rc1"), (1, 26))
 		self.assertEqual(version_fields("invalid"), ())
 
-	def test_the_toolchain_path_is_absolute(self) -> None:
-		with patch.object(
-			host_binaries.frappe, "get_site_path", return_value="site.local/private/files/toolchain"
-		):
+	def test_the_toolchain_path_does_not_need_a_site(self) -> None:
+		with patch.object(host_binaries.frappe, "get_site_path", side_effect=AttributeError("site_path")):
 			self.assertTrue(host_binaries.toolchain_path().is_absolute())
 
 	def test_find_host_binary_reads_the_command_line_key(self) -> None:
