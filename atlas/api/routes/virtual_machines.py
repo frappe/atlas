@@ -16,6 +16,7 @@ from atlas.api.core.docs import api_docs
 from atlas.api.core.errors import ResourceConflict
 from atlas.api.models import (
 	CapacityUnavailableResponse,
+	ChangeKernelPayload,
 	ConsoleTokenPayload,
 	ConsoleTokenResponse,
 	CreateVirtualMachinePayload,
@@ -296,6 +297,26 @@ def enable_virtual_machine_rescue_mode(virtual_machine_id: str) -> ApiResult[Vir
 	"""
 	virtual_machine = get_owned_virtual_machine(virtual_machine_id)
 	virtual_machine.enable_rescue_mode()
+	return ApiResult(VirtualMachineResponse.from_document(virtual_machine), status=202)
+
+
+@virtual_machine_actions.post("<virtual_machine_id>/actions/change-kernel")
+@api_docs(
+	responses={
+		**ACCEPTED_RESPONSE,
+		400: {"description": "The kernel architecture differs from the VM."},
+		404: {"description": "The VM or the kernel does not exist."},
+	},
+)
+def change_virtual_machine_kernel(
+	virtual_machine_id: str, payload: ChangeKernelPayload
+) -> ApiResult[VirtualMachineResponse]:
+	"""Change the kernel.
+
+	The VM restarts on the new kernel and loses its memory state. `kernel_id` in the VM response shows the new kernel. Install the matching `linux-modules-<version>` package in the guest first. Without it, the guest cannot load modules, and Docker or eBPF can stop working.
+	"""
+	virtual_machine = get_owned_virtual_machine(virtual_machine_id)
+	virtual_machine.change_kernel(payload.kernel_id)
 	return ApiResult(VirtualMachineResponse.from_document(virtual_machine), status=202)
 
 
