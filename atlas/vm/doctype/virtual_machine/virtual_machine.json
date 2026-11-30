@@ -8,20 +8,22 @@
   "is_terminating",
   "current_state",
   "desired_state",
-  "active_migration",
   "tenant_id",
-  "is_privileged",
-  "is_network_gateway",
-  "is_in_rescue_mode",
-  "is_rescue_mode_enabled",
+  "architecture",
   "is_termination_protected",
+  "active_migration",
   "column_break_status",
   "server",
   "virtual_machine_image",
   "kernel",
-  "architecture",
   "hostname",
   "error",
+  "section_break_lhyb",
+  "is_privileged",
+  "is_network_gateway",
+  "column_break_jtkt",
+  "is_in_rescue_mode",
+  "is_rescue_mode_enabled",
   "section_break_compute_and_storage",
   "cpu_millicores",
   "memory_mib",
@@ -92,6 +94,7 @@
    "read_only": 1
   },
   {
+   "default": "0",
    "fieldname": "is_in_rescue_mode",
    "fieldtype": "Check",
    "is_virtual": 1,
@@ -99,6 +102,7 @@
    "read_only": 1
   },
   {
+   "default": "0",
    "fieldname": "is_rescue_mode_enabled",
    "fieldtype": "Check",
    "is_virtual": 1,
@@ -461,9 +465,18 @@
   {
    "fieldname": "column_break_mhiq",
    "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "section_break_lhyb",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "column_break_jtkt",
+   "fieldtype": "Column Break"
   }
  ],
  "in_create": 1,
+ "link_display_mode": "Search",
  "links": [
   {
    "link_doctype": "SSH Task",
@@ -482,7 +495,7 @@
    "link_fieldname": "virtual_machine"
   }
  ],
- "modified": "2026-11-27 12:00:00.000000",
+ "modified": "2026-11-30 11:50:44.890392",
  "modified_by": "Administrator",
  "module": "VM",
  "name": "Virtual Machine",
