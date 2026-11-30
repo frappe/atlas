@@ -53,6 +53,7 @@ class VirtualMachineDetailResponse:
             is_in_rescue_mode (bool | None | Unset): Whether the last boot used the rescue image, or null when unavailable.
             is_rescue_mode_enabled (bool | None | Unset): Whether the next cold boot uses the rescue image, or null when
                 unavailable.
+            kernel_id (None | str | Unset): Kernel that the virtual machine boots, or null when unavailable.
             sleep_state (None | str | Unset): `sleeping`, `deep-sleeping` or `coma` while the VM sleeps, or null when it is
                 awake or unavailable.
      """
@@ -76,6 +77,7 @@ class VirtualMachineDetailResponse:
     tenant_id: int
     is_in_rescue_mode: bool | None | Unset = UNSET
     is_rescue_mode_enabled: bool | None | Unset = UNSET
+    kernel_id: None | str | Unset = UNSET
     sleep_state: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -146,6 +148,12 @@ class VirtualMachineDetailResponse:
         else:
             is_rescue_mode_enabled = self.is_rescue_mode_enabled
 
+        kernel_id: None | str | Unset
+        if isinstance(self.kernel_id, Unset):
+            kernel_id = UNSET
+        else:
+            kernel_id = self.kernel_id
+
         sleep_state: None | str | Unset
         if isinstance(self.sleep_state, Unset):
             sleep_state = UNSET
@@ -178,6 +186,8 @@ class VirtualMachineDetailResponse:
             field_dict["is_in_rescue_mode"] = is_in_rescue_mode
         if is_rescue_mode_enabled is not UNSET:
             field_dict["is_rescue_mode_enabled"] = is_rescue_mode_enabled
+        if kernel_id is not UNSET:
+            field_dict["kernel_id"] = kernel_id
         if sleep_state is not UNSET:
             field_dict["sleep_state"] = sleep_state
 
@@ -310,6 +320,16 @@ class VirtualMachineDetailResponse:
         is_rescue_mode_enabled = _parse_is_rescue_mode_enabled(d.pop("is_rescue_mode_enabled", UNSET))
 
 
+        def _parse_kernel_id(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        kernel_id = _parse_kernel_id(d.pop("kernel_id", UNSET))
+
+
         def _parse_sleep_state(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -340,6 +360,7 @@ class VirtualMachineDetailResponse:
             tenant_id=tenant_id,
             is_in_rescue_mode=is_in_rescue_mode,
             is_rescue_mode_enabled=is_rescue_mode_enabled,
+            kernel_id=kernel_id,
             sleep_state=sleep_state,
         )
 
