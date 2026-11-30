@@ -602,6 +602,10 @@ func (manager *Manager) runOperation(
 		return err
 	}
 	if err := operation(); err != nil {
+		// A canceled context, such as at metald shutdown, kills host commands; that is not a VM failure.
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return fmt.Errorf("%s: %w", phase, err)
+		}
 		observed.Error = &OperationError{
 			Code: "operation_failed", Message: phase + " operation failed",
 			LocalDetail: err.Error(), UpdatedAt: time.Now().UTC(),
