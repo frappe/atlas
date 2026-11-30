@@ -177,8 +177,9 @@ def delete_virtual_machine_image(image_name: str) -> None:
 
 @run_as_admin
 def delete_unused_kernels() -> None:
-	"""Remove each kernel that no image uses, and retry a failed one on the next run."""
+	"""Remove each kernel that no image or VM uses, and retry a failed one on the next run."""
 	used_kernels = set(frappe.get_all("Virtual Machine Image", pluck="kernel", distinct=True))
+	used_kernels.update(frappe.get_all("Virtual Machine", filters={"kernel": ["is", "set"]}, pluck="kernel"))
 	for kernel in frappe.get_all("Virtual Machine Kernel", pluck="name"):
 		if kernel in used_kernels:
 			continue

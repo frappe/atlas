@@ -34,9 +34,11 @@ class VirtualMachineKernel(Document):
 	# end: auto-generated types
 
 	def on_trash(self) -> None:
-		"""Remove the stored kernel once no image boots from it."""
+		"""Remove the stored kernel once no image or VM boots from it."""
 		if frappe.db.exists("Virtual Machine Image", {"kernel": self.name}):
 			frappe.throw(_("A Virtual Machine Image still uses this kernel."), exc=AtlasConflictError)
+		if frappe.db.exists("Virtual Machine", {"kernel": self.name}):
+			frappe.throw(_("A Virtual Machine still uses this kernel."), exc=AtlasConflictError)
 		if self.object_key:
 			settings: AtlasSettings = frappe.get_single("Atlas Settings")
 			settings.get_object_storage_client().delete_object(self.object_key)

@@ -352,6 +352,7 @@ class TestVirtualMachineImageTransfer(UnitTestCase):
 			name="VM-00001",
 			server="server-1",
 			virtual_machine_image="system-image",
+			kernel=None,
 			architecture="amd64",
 			cpu_millicores=1500,
 			memory_mib=2048,
@@ -402,6 +403,7 @@ class TestVirtualMachineImageTransfer(UnitTestCase):
 			name="VM-00001",
 			server="server-1",
 			virtual_machine_image="system-image",
+			kernel=None,
 			architecture="amd64",
 			cpu_millicores=1500,
 			memory_mib=2048,
@@ -413,6 +415,7 @@ class TestVirtualMachineImageTransfer(UnitTestCase):
 		metal_client.create_snapshot.return_value = {
 			"id": "01900000-0000-7000-8000-000000000004",
 			"rootfs": {"size_bytes": 1024 * 1024},
+			"kernel": {"size_bytes": 1024, "sha256": "c" * 64},
 		}
 		service = VirtualMachineImageTransferService()
 
@@ -436,6 +439,7 @@ class TestVirtualMachineImageTransfer(UnitTestCase):
 		self.assertEqual(image_values["memory_snapshot_virtual_cpu_count"], 8)
 		self.assertEqual(image_values["memory_snapshot_memory_mib"], 16384)
 		self.assertEqual(image_values["memory_snapshot_disk_mib"], 1024)
+		self.assertEqual(image_values["kernel"], "c" * 64)
 
 	def test_the_default_snapshot_disk_holds_the_rootfs(self) -> None:
 		"""A VM disk cloned from a larger image volume keeps that size, so the rootfs exceeds disk_mib."""
@@ -443,6 +447,7 @@ class TestVirtualMachineImageTransfer(UnitTestCase):
 			name="VM-00001",
 			server="server-1",
 			virtual_machine_image="system-image",
+			kernel=None,
 			architecture="amd64",
 			cpu_millicores=1500,
 			memory_mib=2048,
@@ -477,6 +482,7 @@ class TestVirtualMachineImageTransfer(UnitTestCase):
 			name="VM-00001",
 			server="server-1",
 			virtual_machine_image="system-image",
+			kernel=None,
 			architecture="amd64",
 			disk_mib=1024,
 			tenant_id=0,
@@ -516,6 +522,7 @@ class TestVirtualMachineImageTransfer(UnitTestCase):
 			name="VM-00001",
 			server="server-1",
 			virtual_machine_image="system-image",
+			kernel=None,
 			architecture="amd64",
 			disk_mib=1024,
 			tenant_id=7,
