@@ -25,3 +25,9 @@ class TestKernelList(IntegrationTestCase):
 		self.assertTrue({amd64, arm64} <= self.list_ids())
 		self.assertIn(arm64, self.list_ids(architecture="arm64"))
 		self.assertNotIn(amd64, self.list_ids(architecture="arm64"))
+
+	def test_a_tag_filter_is_refused(self) -> None:
+		with api_request("GET", "/api/atlas/kernels", tenant_id=TENANT_ID, query_string={"tag": "os:Ubuntu"}):
+			status, _ = call_route(list_kernels)
+
+		self.assertEqual(status, 400)

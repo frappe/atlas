@@ -5111,25 +5111,6 @@
             }
           },
           {
-            "description": "Comma separated key:value tags. A resource must carry every pair, such as tag=os:Ubuntu,channel:lts.",
-            "in": "query",
-            "name": "tag",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null,
-              "description": "Comma separated key:value tags. A resource must carry every pair, such as tag=os:Ubuntu,channel:lts.",
-              "title": "Tag"
-            }
-          },
-          {
             "description": "Return only this architecture.",
             "in": "query",
             "name": "architecture",
@@ -6198,6 +6179,16 @@
               }
             },
             "description": "The VM or the kernel does not exist."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The VM is not running, or rescue mode is enabled."
           },
           "500": {
             "content": {

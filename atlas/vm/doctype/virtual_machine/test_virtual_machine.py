@@ -482,6 +482,15 @@ class TestVirtualMachineService(UnitTestCase):
 
 		perform_metal_operation.assert_not_called()
 
+	def test_set_kernel_rejects_an_unknown_kernel_before_metal(self) -> None:
+		virtual_machine = SimpleNamespace(name="VM-00001", architecture="amd64")
+		with (
+			patch.object(VirtualMachineService, "perform_metal_operation") as perform_metal_operation,
+			self.assertRaises(frappe.DoesNotExistError),
+		):
+			VirtualMachineService(virtual_machine).set_kernel("missing-kernel")
+		perform_metal_operation.assert_not_called()
+
 	def test_create_request_starts_without_a_public_address(self) -> None:
 		request = VirtualMachineCreateRequest(
 			"machine-image",

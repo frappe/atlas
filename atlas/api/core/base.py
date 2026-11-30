@@ -68,7 +68,7 @@ class PatchPayload(StrictModel):
 		return self
 
 
-class ListQuery(StrictModel):
+class PageQuery(StrictModel):
 	"""Query values that every list route accepts."""
 
 	offset: int = Field(default=0, ge=0, description="Number of matching resources to skip.")
@@ -78,6 +78,16 @@ class ListQuery(StrictModel):
 		le=MAXIMUM_LIST_LIMIT,
 		description="Maximum number of resources to return.",
 	)
+
+	@property
+	def fetch_limit(self) -> int:
+		"""Return the row count that shows whether another page exists."""
+		return self.limit + 1
+
+
+class ListQuery(PageQuery):
+	"""Page values, and a filter for resources that carry tags."""
+
 	tag: str | None = Field(
 		default=None,
 		description=(
@@ -85,11 +95,6 @@ class ListQuery(StrictModel):
 			" tag=os:Ubuntu,channel:lts."
 		),
 	)
-
-	@property
-	def fetch_limit(self) -> int:
-		"""Return the row count that shows whether another page exists."""
-		return self.limit + 1
 
 	@property
 	def tags(self) -> dict[str, str]:
@@ -172,7 +177,7 @@ def add_tag_filter(doctype: str, query: ListQuery, filters: dict[str, Any]) -> b
 	return True
 
 
-def build_page[PageItem](rows: list[PageItem], query: ListQuery) -> Page[PageItem]:
+def build_page[PageItem](rows: list[PageItem], query: PageQuery) -> Page[PageItem]:
 	"""Return one list envelope for rows that were read with fetch_limit."""
 	return Page(
 		items=rows[: query.limit],

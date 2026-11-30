@@ -20,7 +20,7 @@ from pydantic import (
 	model_validator,
 )
 
-from atlas.api.core.base import ListQuery, PatchPayload, StrictModel
+from atlas.api.core.base import ListQuery, PageQuery, PatchPayload, StrictModel
 from atlas.api.core.errors import ApiErrorField
 from atlas.atlas.core.dns_providers import HealthCheck
 from atlas.atlas.core.tags import (
@@ -364,7 +364,7 @@ class KernelResponse(BaseModel):
 	size_mib: int = Field(ge=0, description="Kernel size in MiB.")
 
 
-class KernelListQuery(ListQuery):
+class KernelListQuery(PageQuery):
 	"""Page through kernels, and narrow them to one architecture when asked."""
 
 	architecture: Architecture | None = Field(default=None, description="Return only this architecture.")

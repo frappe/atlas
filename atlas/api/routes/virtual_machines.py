@@ -306,6 +306,7 @@ def enable_virtual_machine_rescue_mode(virtual_machine_id: str) -> ApiResult[Vir
 		**ACCEPTED_RESPONSE,
 		400: {"description": "The kernel architecture differs from the VM."},
 		404: {"description": "The VM or the kernel does not exist."},
+		409: {"description": "The VM is not running, or rescue mode is enabled."},
 	},
 )
 def change_virtual_machine_kernel(
