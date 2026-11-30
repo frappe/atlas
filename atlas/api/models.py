@@ -342,6 +342,40 @@ class ImageListQuery(ListQuery):
 	image_type: ImageType | None = Field(default=None, description="Return only this image type.")
 
 
+class KernelResponse(BaseModel):
+	"""A kernel that a virtual machine can boot."""
+
+	model_config = ConfigDict(
+		json_schema_extra={
+			"examples": [
+				{
+					"id": "cb22d43a56a80275a27170ba95c107293ca3c64fa4d13db9144e666a6a66257f",
+					"title": "ubuntu-24.04 - kernel 6.8.0-147-generic",
+					"architecture": "amd64",
+					"size_mib": 64,
+				}
+			]
+		}
+	)
+
+	id: str = Field(description="Kernel ID, which is its SHA-256 digest.")
+	title: str | None = Field(description="Display title, or null.")
+	architecture: Architecture = Field(description="CPU architecture.")
+	size_mib: int = Field(ge=0, description="Kernel size in MiB.")
+
+
+class KernelListQuery(ListQuery):
+	"""Page through kernels, and narrow them to one architecture when asked."""
+
+	architecture: Architecture | None = Field(default=None, description="Return only this architecture.")
+
+
+class ChangeKernelPayload(StrictModel):
+	"""The kernel that the virtual machine boots next."""
+
+	kernel_id: str = Field(min_length=1, description="ID of the kernel to boot.")
+
+
 class ImageDownloadQuery(StrictModel):
 	"""Select one image artifact to download."""
 
@@ -991,6 +1025,7 @@ class VirtualMachineDetailResponse(BaseModel):
 					"id": "vm-00001",
 					"tenant_id": 7,
 					"image_id": "8f1c2d3e4b5a6978",
+					"kernel_id": "cb22d43a56a80275a27170ba95c107293ca3c64fa4d13db9144e666a6a66257f",
 					"architecture": "amd64",
 					"tags": {"env": "prod"},
 					"created_at": 1788834165,
@@ -1030,6 +1065,9 @@ class VirtualMachineDetailResponse(BaseModel):
 	id: str = Field(description="Virtual machine ID.")
 	tenant_id: int = Field(description="Tenant that owns the virtual machine.")
 	image_id: str = Field(description="Image used to create the virtual machine.")
+	kernel_id: str | None = Field(
+		default=None, description="Kernel that the virtual machine boots, or null when unavailable."
+	)
 	architecture: Architecture = Field(description="CPU architecture.")
 	tags: dict[str, str] = Field(description="Resource tags as key-value pairs.")
 	created_at: int = Field(ge=0, description="Creation time as Unix seconds.")
@@ -1068,6 +1106,7 @@ class VirtualMachineDetailResponse(BaseModel):
 			id=virtual_machine.name,
 			tenant_id=virtual_machine.tenant_id,
 			image_id=virtual_machine.virtual_machine_image,
+			kernel_id=desired.image.kernel.sha256 or None if desired else None,
 			architecture=virtual_machine.architecture,
 			tags=read_tags(virtual_machine),
 			created_at=to_unix_timestamp(virtual_machine.creation),

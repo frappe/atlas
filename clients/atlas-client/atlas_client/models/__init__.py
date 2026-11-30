@@ -13,6 +13,7 @@ from .api_error_response import ApiErrorResponse
 from .beacon_resource import BeaconResource
 from .beacon_resource_list_response import BeaconResourceListResponse
 from .capacity_unavailable_response import CapacityUnavailableResponse
+from .change_kernel_payload import ChangeKernelPayload
 from .configure_webhooks_payload import ConfigureWebhooksPayload
 from .console_token_payload import ConsoleTokenPayload
 from .console_token_payload_mode import ConsoleTokenPayloadMode
@@ -52,7 +53,10 @@ from .investigation_response_context_type_0 import InvestigationResponseContextT
 from .investigation_response_status import InvestigationResponseStatus
 from .json_web_key import JSONWebKey
 from .json_web_key_set_response import JSONWebKeySetResponse
+from .kernel_response import KernelResponse
+from .kernel_response_architecture import KernelResponseArchitecture
 from .list_images_image_type_type_0 import ListImagesImageTypeType0
+from .list_kernels_architecture_type_0 import ListKernelsArchitectureType0
 from .list_public_ips_version_type_0 import ListPublicIpsVersionType0
 from .memory_snapshot_configuration_payload import MemorySnapshotConfigurationPayload
 from .metadata_replacement_payload import MetadataReplacementPayload
@@ -61,6 +65,7 @@ from .network_update_payload import NetworkUpdatePayload
 from .out_of_capacity_error import OutOfCapacityError
 from .page_host_response import PageHostResponse
 from .page_image_response import PageImageResponse
+from .page_kernel_response import PageKernelResponse
 from .page_public_ip_response import PagePublicIPResponse
 from .page_virtual_machine_list_response import PageVirtualMachineListResponse
 from .placement_busy_error import PlacementBusyError
@@ -117,6 +122,7 @@ __all__ = (
     "BeaconResource",
     "BeaconResourceListResponse",
     "CapacityUnavailableResponse",
+    "ChangeKernelPayload",
     "ConfigureWebhooksPayload",
     "ConsoleTokenPayload",
     "ConsoleTokenPayloadMode",
@@ -156,7 +162,10 @@ __all__ = (
     "InvestigationResponseStatus",
     "JSONWebKey",
     "JSONWebKeySetResponse",
+    "KernelResponse",
+    "KernelResponseArchitecture",
     "ListImagesImageTypeType0",
+    "ListKernelsArchitectureType0",
     "ListPublicIpsVersionType0",
     "MemorySnapshotConfigurationPayload",
     "MetadataReplacementPayload",
@@ -165,6 +174,7 @@ __all__ = (
     "OutOfCapacityError",
     "PageHostResponse",
     "PageImageResponse",
+    "PageKernelResponse",
     "PagePublicIPResponse",
     "PageVirtualMachineListResponse",
     "PlacementBusyError",

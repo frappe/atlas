@@ -15,7 +15,12 @@ A `Virtual Machine Kernel` record stores one kernel under its SHA-256 value. Eve
 
 ### Change the kernel of a VM
 
-A VM boots the kernel of its image. A system manager can give a running VM another kernel with **Dangerous Actions > Change Kernel** on the VM form. The VM **Kernel** field then shows it, and a Machine image of the VM links it.
+A VM boots the kernel of its image. A tenant can give a running VM another kernel:
+
+1. Call `GET /kernels` to find a kernel `id`. Pass `architecture` to narrow the list. Every kernel record is in the list.
+2. Call `POST /virtual-machines/{id}/actions/change-kernel` with `{"kernel_id": "<id>"}`. Atlas returns 202, or 400 when the kernel architecture differs from the VM.
+
+In Desk, use **Dangerous Actions > Change Kernel** on the VM form. The VM **Kernel** field and `kernel_id` in the VM detail response then show the new kernel, and a Machine image of the VM links it.
 
 Metal stores the new kernel and restarts the VM at once. The restart is a cold boot, so the VM loses its memory state, and a sleeping VM loses its sleep checkpoint. Metal rejects the change with 409 when the VM is stopped, and with `in_rescue_mode` while rescue mode is enabled.
 
