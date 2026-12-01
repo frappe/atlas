@@ -63,7 +63,7 @@ The **CPU Burst** section of a burstable VM's **Virtual Machine State** form sho
 | `average_cpu_millicores` | The sliding window average. It is absent until metald has samples of the VM in memory. |
 | `cpu_limit_millicores` | The current CPU quota of the VM. It is absent when the VM is not running. |
 | `up_seconds` | The time of the sample pairs in the average. |
-| `idle_seconds` | The missing history that the average counts as idle. |
+| `idle_seconds` | The missing history and the down time that the average counts as idle. |
 | `reset_at` | The last CPU burst reset. It is absent when the VM was never reset. |
 
 A VM that is not burstable gets 409 `not_burstable`. An older metald returns 404, and Atlas then shows no status.
@@ -121,11 +121,11 @@ The first sweep after metald starts reads the stored samples of each burstable V
 
 metald removes the samples of a VM when the VM stops being burstable, is destroyed, or moves to another host.
 
-Metal adds the CPU time and the elapsed time of each pair of adjacent samples in the window. It divides the CPU time by the elapsed time. It skips a pair when the VM was down at either sample, or when both samples have the same second. Thus down time does not lower the average.
+Metal adds the CPU time and the elapsed time of each pair of adjacent samples in the window. It divides the CPU time by the elapsed time. It skips a pair when both samples have the same second. When the VM was down at either sample, the pair counts as idle, with no CPU use. Thus a VM that wakes from sleep, or starts after a stop, can burst.
 
 When the samples start after the window start, Metal counts the time before the oldest sample as idle, with no CPU use. For example, a VM with 10 minutes of samples in a 60-minute window gets 50 idle minutes. Samples before a [CPU burst reset](#set-cpu-burst) count as missing too. Thus a new VM can burst. With a baseline of 500 millicores on a 1,000 millicore VM and a 60-minute window, it can use its full CPU for about 30 minutes.
 
-Down time between samples does not count as idle. When metald fills the window from the store, it reads one sample interval before the window start, so a refill adds no missing time.
+When metald fills the window from the store, it reads one sample interval before the window start, so a refill adds no missing time.
 
 When the CPU counter falls, a restart made a new cgroup that counts from 0. Metal counts the new counter value as the CPU time of that pair. The CPU time that the old cgroup used after the previous sample is lost.
 

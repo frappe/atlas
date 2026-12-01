@@ -23,7 +23,7 @@ type cpuBurstStatusResponse struct {
 	IsLimited          bool `json:"is_limited"`
 	// UpSeconds is the time of the sample pairs in the average.
 	UpSeconds int64 `json:"up_seconds"`
-	// IdleSeconds is the missing history that the average counts as idle.
+	// IdleSeconds is the missing history and the down time that the average counts as idle.
 	IdleSeconds int64      `json:"idle_seconds"`
 	ResetAt     *time.Time `json:"reset_at,omitempty"`
 }
