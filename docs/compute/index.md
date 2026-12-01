@@ -32,7 +32,7 @@ Set the fields in the create or resize API request, or with **Actions → Resize
 
 A CPU burst change applies to a running VM, like the idle sleep delay. A move to another host keeps the settings. Atlas rejects a resize that sets `cpu_millicores` below the baseline. Lower the baseline first.
 
-Placement and host capacity still use the full `cpu_millicores` of a burstable VM.
+Host capacity counts the `baseline_cpu_millicores` of a burstable VM that runs, and no CPU for a sleeping VM. Placement uses CPU only to rank hosts.
 
 Use **Actions → Reset CPU Burst** in Desk to start the average again from now. Atlas calls `POST /v1/vms/{id}/cpu-burst/reset` in Metal, and metald stores the time as `cpu_burst_reset_at` on the VM record. The average then ignores the samples before that time, so that time counts as idle. The reset does not change the CPU limit. At the next check, the average is near 0, so metald gives a limited VM its full CPU again. Metal returns 409 `not_burstable` for a VM that is not burstable, and an older metald returns 404.
 
