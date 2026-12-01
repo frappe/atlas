@@ -136,13 +136,13 @@ func TestSlidingWindowUsageAveragesCPUTime(t *testing.T) {
 	assertAverage(t, usage, secondsAfterBase(40), 500)
 }
 
-// TestSlidingWindowUsageSkipsDownIntervals checks that a down sample skips both
-// of its pairs, so time the VM was down does not lower the average and does not
-// count as idle.
-func TestSlidingWindowUsageSkipsDownIntervals(t *testing.T) {
+// TestSlidingWindowUsageCountsDownIntervalsAsIdle checks that both pairs of a down
+// sample count as idle, so a VM that wakes from sleep can burst: 10 CPU seconds
+// over 30 seconds.
+func TestSlidingWindowUsageCountsDownIntervalsAsIdle(t *testing.T) {
 	usage := newTestUsage(upSample(10, 0), upSample(20, 10), downSample(30), upSample(40, 0))
 
-	assertAverage(t, usage, secondsAfterBase(40), 1000)
+	assertAverage(t, usage, secondsAfterBase(40), 333)
 }
 
 // TestSlidingWindowUsageCountsNewCgroupAfterCounterReset checks that when the
