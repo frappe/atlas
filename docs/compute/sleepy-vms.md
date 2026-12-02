@@ -157,6 +157,8 @@ If runtime restore fails after artifact preparation, Metal checks whether the gu
 
 If the downloaded memory comes from another Firecracker build or CPU template, Metal does not retry. It discards the memory and cold-boots the existing disk at once.
 
+Local saved memory from another Firecracker build or CPU template is removed when Metal inspects the VM, for example after a Firecracker upgrade. The VM stays asleep and keeps its traffic watch. Its next wake cold-boots the existing disk. Thus an upgrade does not start every sleeping VM on the host.
+
 Cancellation and timeout errors retry without a cold boot. Metal logs the fallback and prevents later retries from loading the old remote memory. Cleanup and cold-boot failures report `observed.error`.
 
 An explicit stop, restart, or shape change recovers an offloaded disk before it discards saved memory. [Migration](migration.md#move-an-offloaded-vm) moves an offloaded VM without waking it or downloading its snapshots.
