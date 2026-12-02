@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+
+	"github.com/frappe/atlas/metal/internal/network/traffic"
 )
 
 func sleepRestoreManager(t *testing.T, state SleepState) (*Manager, *fakeRuntime, *fakeStorage, *sleepSnapshots) {
@@ -61,6 +63,31 @@ func TestRepeatedSleepRestoreFailuresColdBootTheExistingDisk(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestASleepingVMWithoutItsLocalSaveStaysAsleepUntilWoken(t *testing.T) {
+	manager, runtime, _, _ := sleepRestoreManager(t, SleepStateSleeping)
+	// Inspect removed the save, as after a Firecracker upgrade.
+	runtime.hasSavedState = false
+	manager.traffic = &traffic.Monitor{}
+	// The fixture has no TAP hook, so the traffic watch fails after the VM stays stopped.
+	if err := manager.Reconcile(t.Context(), "vm-1"); !errors.Is(err, traffic.ErrNotFound) {
+		t.Fatalf("expected a missing traffic hook, got %v", err)
+	}
+	if runtime.starts != 0 || runtime.state != StateStopped {
+		t.Fatalf("reconcile woke a sleeping VM: %+v", runtime)
+	}
+
+	if err := wakeTestSleep(t.Context(), manager); err != nil {
+		t.Fatal(err)
+	}
+	information, err := manager.Information(t.Context(), "vm-1")
+	if err != nil || information.State != StateRunning || information.SleepState != SleepStateAwake {
+		t.Fatalf("wake did not boot the VM: %+v, %v", information, err)
+	}
+	if runtime.starts != 1 || runtime.restores != 0 {
+		t.Fatalf("wake did not cold boot: %+v", runtime)
 	}
 }
 
