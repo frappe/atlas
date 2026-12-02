@@ -400,6 +400,43 @@ func TestWakeStartsAPendingVirtualMachineBeforeTheRestOfAPass(t *testing.T) {
 	}
 }
 
+func TestPendingVirtualMachinesResumeAfterTheLastStarted(t *testing.T) {
+	manager := &concurrencyManager{
+		ids:     []string{"first", "second"},
+		pending: map[string]bool{"first": true, "second": true},
+		started: make(chan string, 4),
+		release: make(chan struct{}),
+	}
+	reconciler := NewVirtualMachineReconciler(manager, time.Hour, VirtualMachineConfig{
+		Telemetry:               telemetry.NewRegistry(nil),
+		MaxConcurrentOperations: 1,
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer func() {
+		cancel()
+		reconciler.operations.Wait()
+	}()
+
+	// A wake ends the first pass while second waits for the slot.
+	firstPass := make(chan struct{})
+	go func() {
+		reconciler.reconcileAll(ctx)
+		close(firstPass)
+	}()
+	<-manager.started
+	reconciler.Wake()
+	<-firstPass
+	<-reconciler.wake
+	manager.release <- struct{}{}
+	reconciler.operations.Wait()
+
+	// first is still pending, but second gets the next turn.
+	go reconciler.reconcileAll(ctx)
+	if id := <-manager.started; id != "second" {
+		t.Fatalf("started %s, want second", id)
+	}
+}
+
 type timeoutManager struct {
 	timedOut chan struct{}
 }
