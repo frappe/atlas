@@ -66,6 +66,8 @@ To apply the settings on an existing host, run **Install Metald** again.
 
 Host sync supplies image cache policy. Metal keeps each image that the policy caches.
 
+Metal imports images and builds warm artifacts for up to five images at the same time. An image that leaves the policy, or whose `cache_image` setting is turned off, does not start. If its import or warm build runs, Metal cancels it and removes the unfinished work.
+
 Metal removes an image that the policy does not cache one hour after its last VM start. This includes an image whose `cache_image` setting was turned off. A new image that no VM started from ages from its download time.
 
 When a cached image no longer requests a memory snapshot, Metal removes its unused warm artifacts.

@@ -4,6 +4,7 @@ package reconciler
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -25,6 +26,7 @@ const (
 // VirtualMachineManager lists and reconciles virtual machine records.
 type VirtualMachineManager interface {
 	ListIDs(ctx context.Context) ([]string, error)
+	HasPendingChange(id string) bool
 	Reconcile(ctx context.Context, id string) error
 }
 
@@ -68,6 +70,11 @@ type VirtualMachineReconciler struct {
 	operations    sync.WaitGroup
 	inFlightMutex sync.Mutex
 	inFlight      map[string]bool
+
+	// lastPendingID and lastRoutineID are the last VMs with and without a
+	// pending change that a pass started. Only the pass goroutine uses them.
+	lastPendingID string
+	lastRoutineID string
 }
 
 // NewVirtualMachineReconciler returns a reconciler that runs at interval.
@@ -134,7 +141,9 @@ func (r *VirtualMachineReconciler) Run(ctx context.Context) {
 }
 
 // reconcileAll starts an operation for every known VM that has none active. It
-// waits for a free slot, not for the operations it starts.
+// waits for a free slot, not for the operations it starts. VMs with a pending
+// change go first. A wake ends the pass early, so a new request does not wait
+// for the rest of a long pass. Each group resumes after its last started VM.
 func (r *VirtualMachineReconciler) reconcileAll(ctx context.Context) {
 	listContext, cancelList := context.WithTimeout(ctx, r.operationTimeout)
 	ids, err := r.manager.ListIDs(listContext)
@@ -145,24 +154,62 @@ func (r *VirtualMachineReconciler) reconcileAll(ctx context.Context) {
 		return
 	}
 
+	var pending, routine []string
 	for _, id := range ids {
-		if !r.startOperation(id) {
-			continue
+		if r.manager.HasPendingChange(id) {
+			pending = append(pending, id)
+		} else {
+			routine = append(routine, id)
 		}
+	}
+
+	if r.startInTurn(ctx, pending, &r.lastPendingID) {
+		r.startInTurn(ctx, routine, &r.lastRoutineID)
+	}
+}
+
+// startInTurn starts ids in order after last and wraps around, so a pass that
+// ends early resumes where it stopped. It reports false when the pass must end.
+func (r *VirtualMachineReconciler) startInTurn(ctx context.Context, ids []string, last *string) bool {
+	resume := max(0, slices.IndexFunc(ids, func(id string) bool { return id > *last }))
+	for _, id := range slices.Concat(ids[resume:], ids[:resume]) {
+		if !r.start(ctx, id) {
+			return false
+		}
+		*last = id
+	}
+	return true
+}
+
+// start runs an operation for id unless one is active. It reports false when
+// the pass must end.
+func (r *VirtualMachineReconciler) start(ctx context.Context, id string) bool {
+	if !r.startOperation(id) {
+		return true
+	}
+	select {
+	case r.slots <- struct{}{}:
+	default:
 		select {
 		case r.slots <- struct{}{}:
+		case <-r.wake:
+			r.finishOperation(id)
+			r.passScheduler.Wake()
+			return false
 		case <-ctx.Done():
 			r.finishOperation(id)
-			return
+			return false
 		}
-		r.operations.Go(func() {
-			defer func() {
-				<-r.slots
-				r.finishOperation(id)
-			}()
-			r.reconcile(ctx, id)
-		})
 	}
+
+	r.operations.Go(func() {
+		defer func() {
+			<-r.slots
+			r.finishOperation(id)
+		}()
+		r.reconcile(ctx, id)
+	})
+	return true
 }
 
 // startOperation marks id active, or reports false when it already is.
