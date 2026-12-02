@@ -258,6 +258,16 @@ func (record destinationRecord) canSkipMemorySnapshot() bool {
 	return record.AllowDiskOnlyFallback || record.SourceObservedState == vm.StateStopped
 }
 
+// isComa reports a source whose memory and disk wait in object storage, so no final snapshot moves.
+func (record destinationRecord) isComa() bool {
+	return record.hasSleepCheckpoint() && record.Definition.Sleep.State == vm.SleepStateComa
+}
+
+// isValidFinalSnapshot reports whether the source returned a final snapshot this migration can receive.
+func (record destinationRecord) isValidFinalSnapshot(final SourceSnapshot) bool {
+	return record.isComa() || (final.Sequence >= 1 && (!record.usesMemorySnapshot() || final.GUID != ""))
+}
+
 func (record destinationRecord) hasSleepCheckpoint() bool {
 	return record.Definition != nil && record.Definition.Sleep != nil
 }
