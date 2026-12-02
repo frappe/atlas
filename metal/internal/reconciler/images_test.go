@@ -2,6 +2,8 @@ package reconciler
 
 import (
 	"context"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 )
 
 type fakeImageStore struct {
+	mutex               sync.Mutex
 	policies            []vm.Image
 	cached              []string
 	removedWarmImages   []string
@@ -22,15 +25,27 @@ type fakeImageStore struct {
 }
 
 func (store *fakeImageStore) ImagePolicies(context.Context) ([]vm.Image, error) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
 	return store.policies, nil
 }
 
+func (store *fakeImageStore) setPolicies(policies []vm.Image) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	store.policies = policies
+}
+
 func (store *fakeImageStore) EnsureImage(_ context.Context, image vm.Image) error {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
 	store.cached = append(store.cached, image.Name)
 	return nil
 }
 
 func (store *fakeImageStore) RemoveWarmImages(_ context.Context, imageReference string) error {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
 	store.removedWarmImages = append(store.removedWarmImages, imageReference)
 	return nil
 }
@@ -68,15 +83,41 @@ func (store *fakeImageStore) PruneStagedSnapshots(
 }
 
 type fakeMemorySnapshotBuilder struct {
-	images []string
+	mutex         sync.Mutex
+	images        []string
+	active        int
+	maximumActive int
+	canceled      []string
+	// started and release, when set, hold each build until release closes.
+	started chan string
+	release chan struct{}
 }
 
 func (builder *fakeMemorySnapshotBuilder) EnsureMemorySnapshot(
-	_ context.Context,
+	ctx context.Context,
 	image vm.Image,
 ) error {
+	builder.mutex.Lock()
 	builder.images = append(builder.images, image.Name)
-	return nil
+	builder.active++
+	builder.maximumActive = max(builder.maximumActive, builder.active)
+	builder.mutex.Unlock()
+
+	if builder.release != nil {
+		builder.started <- image.Name
+		select {
+		case <-builder.release:
+		case <-ctx.Done():
+		}
+	}
+
+	builder.mutex.Lock()
+	defer builder.mutex.Unlock()
+	builder.active--
+	if ctx.Err() != nil {
+		builder.canceled = append(builder.canceled, image.Name)
+	}
+	return ctx.Err()
 }
 
 func TestImageReconcilerCachesAndWarmsDesiredImages(t *testing.T) {
@@ -91,7 +132,7 @@ func TestImageReconcilerCachesAndWarmsDesiredImages(t *testing.T) {
 
 	reconciler.reconcileAll(context.Background())
 
-	if len(store.cached) != 2 || store.cached[0] != "cold" || store.cached[1] != "warm" {
+	if !slices.Equal(slices.Sorted(slices.Values(store.cached)), []string{"cold", "warm"}) {
 		t.Fatalf("cached images = %v", store.cached)
 	}
 	if len(builder.images) != 1 || builder.images[0] != "warm" {
@@ -114,5 +155,74 @@ func TestImageReconcilerCachesAndWarmsDesiredImages(t *testing.T) {
 	}
 	if store.snapshotMaximumIdle != 48*time.Hour {
 		t.Fatalf("snapshot maximum idle = %s", store.snapshotMaximumIdle)
+	}
+}
+
+func TestImageReconcilerLimitsWorkersAndFollowsPolicyChanges(t *testing.T) {
+	warmImage := func(name string) vm.Image {
+		return vm.Image{Name: name, CacheImage: true, MemorySnapshot: true}
+	}
+	store := &fakeImageStore{policies: []vm.Image{
+		warmImage("image-1"), warmImage("image-2"), warmImage("image-3"),
+		warmImage("image-4"), warmImage("image-5"), warmImage("dropped"),
+	}}
+	builder := &fakeMemorySnapshotBuilder{started: make(chan string, 10), release: make(chan struct{})}
+	reconciler := NewImageReconciler(store, store, builder, fakeVirtualMachineKernels{}, time.Hour, ImageConfig{Telemetry: telemetry.NewRegistry(nil)})
+
+	finished := make(chan struct{})
+	go func() {
+		reconciler.reconcileAll(context.Background())
+		close(finished)
+	}()
+	for range imageWorkers {
+		<-builder.started
+	}
+	store.setPolicies([]vm.Image{
+		warmImage("image-1"), warmImage("image-2"), warmImage("image-3"),
+		warmImage("image-4"), warmImage("image-5"), warmImage("added"),
+	})
+	close(builder.release)
+	<-finished
+
+	if builder.maximumActive != imageWorkers {
+		t.Fatalf("maximum active builds = %d, want %d", builder.maximumActive, imageWorkers)
+	}
+	if slices.Contains(builder.images, "dropped") || !slices.Contains(builder.images, "added") {
+		t.Fatalf("warm images = %v", builder.images)
+	}
+}
+
+func TestImageReconcilerCancelsARunningImageThatLeavesThePolicy(t *testing.T) {
+	warmImage := func(name string) vm.Image {
+		return vm.Image{Name: name, CacheImage: true, MemorySnapshot: true}
+	}
+	store := &fakeImageStore{policies: []vm.Image{warmImage("kept"), warmImage("dropped")}}
+	builder := &fakeMemorySnapshotBuilder{started: make(chan string, 10), release: make(chan struct{})}
+	reconciler := NewImageReconciler(store, store, builder, fakeVirtualMachineKernels{}, time.Hour, ImageConfig{Telemetry: telemetry.NewRegistry(nil)})
+
+	finished := make(chan struct{})
+	go func() {
+		reconciler.reconcileAll(context.Background())
+		close(finished)
+	}()
+	<-builder.started
+	<-builder.started
+
+	store.setPolicies([]vm.Image{warmImage("kept"), warmImage("added")})
+	reconciler.Wake()
+	if name := <-builder.started; name != "added" {
+		t.Fatalf("started %s, want added", name)
+	}
+	close(builder.release)
+	<-finished
+
+	if !slices.Equal(builder.canceled, []string{"dropped"}) {
+		t.Fatalf("canceled builds = %v, want dropped", builder.canceled)
+	}
+	// The pass used the wake, so it must request the next pass.
+	select {
+	case <-reconciler.wake:
+	default:
+		t.Fatal("a woken pass did not request the next pass")
 	}
 }

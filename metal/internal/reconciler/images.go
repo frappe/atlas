@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/frappe/atlas/metal/internal/storage"
@@ -22,6 +23,10 @@ const (
 
 	// defaultSnapshotMaximumIdle is how long unused staging stays on the host.
 	defaultSnapshotMaximumIdle = 48 * time.Hour
+
+	// imageWorkers limits images cached at the same time. A warm build holds
+	// its worker for about 5 minutes.
+	imageWorkers = 5
 )
 
 // ImageStore reconciles and prunes local image artifacts.
@@ -113,24 +118,96 @@ func (r *ImageReconciler) Run(ctx context.Context) {
 	r.run(ctx, r.reconcileAll)
 }
 
-// reconcileAll caches every image the controller selects, then prunes the rest.
+// reconcileAll caches every image the controller selects, imageWorkers at a
+// time, then prunes the rest. A wake during the pass cancels each running image
+// that the latest policy no longer caches.
 func (r *ImageReconciler) reconcileAll(ctx context.Context) {
-	listContext, cancelList := context.WithTimeout(ctx, r.operationTimeout)
-	policies, err := r.imageStore.ImagePolicies(listContext)
-	cancelList()
+	started := make(map[string]bool)
+	running := make(map[string]context.CancelFunc)
+	finished := make(chan string)
+	woken := false
+	for {
+		if len(running) < imageWorkers {
+			if image, found := r.nextImage(ctx, started); found {
+				started[image.Name] = true
+				running[image.Name] = r.startWorker(ctx, image, finished)
+				continue
+			}
+		}
+		if len(running) == 0 {
+			break
+		}
 
+		select {
+		case name := <-finished:
+			delete(running, name)
+		case <-r.wake:
+			woken = true
+			r.cancelDropped(ctx, running)
+		}
+	}
+	// A started image is not retried in this pass, so a policy change to it
+	// needs the next pass.
+	if woken {
+		r.Wake()
+	}
+
+	r.pruneLocalArtifacts(ctx)
+}
+
+// startWorker caches one image in its own goroutine and reports its name on
+// finished. The returned function cancels the work.
+func (r *ImageReconciler) startWorker(ctx context.Context, image vm.Image, finished chan<- string) context.CancelFunc {
+	workerContext, cancel := context.WithCancel(ctx)
+	go func() {
+		defer cancel()
+		r.reconcileImage(workerContext, image)
+		finished <- image.Name
+	}()
+	return cancel
+}
+
+// cancelDropped cancels each running image that the latest policy does not
+// cache. Cancellation removes an unfinished import or warm build.
+func (r *ImageReconciler) cancelDropped(ctx context.Context, running map[string]context.CancelFunc) {
+	policies, err := r.loadPolicies(ctx)
 	if err != nil {
 		r.logFailure(ctx, "load policies", err)
 		return
 	}
 
-	for _, image := range policies {
-		if image.CacheImage {
-			r.reconcileImage(ctx, image)
+	for name, cancel := range running {
+		if !slices.ContainsFunc(policies, func(image vm.Image) bool { return image.Name == name && image.CacheImage }) {
+			cancel()
 		}
 	}
+}
 
-	r.pruneLocalArtifacts(ctx, policies)
+// nextImage returns the first cached image that the pass has not started. It
+// reads the latest policies, so an image added during the pass joins it and an
+// image dropped while it waits does not start.
+func (r *ImageReconciler) nextImage(ctx context.Context, started map[string]bool) (vm.Image, bool) {
+	if ctx.Err() != nil {
+		return vm.Image{}, false
+	}
+	policies, err := r.loadPolicies(ctx)
+	if err != nil {
+		r.logFailure(ctx, "load policies", err)
+		return vm.Image{}, false
+	}
+
+	for _, image := range policies {
+		if image.CacheImage && !started[image.Name] {
+			return image, true
+		}
+	}
+	return vm.Image{}, false
+}
+
+func (r *ImageReconciler) loadPolicies(ctx context.Context) ([]vm.Image, error) {
+	listContext, cancel := context.WithTimeout(ctx, r.operationTimeout)
+	defer cancel()
+	return r.imageStore.ImagePolicies(listContext)
 }
 
 // reconcileImage caches one image and builds its warm artifact when requested.
@@ -160,12 +237,18 @@ func (r *ImageReconciler) reconcileImage(ctx context.Context, image vm.Image) {
 
 // pruneLocalArtifacts removes images, kernels, and staging that nothing keeps.
 // One timestamp covers all, and each artifact type uses its own idle window.
-func (r *ImageReconciler) pruneLocalArtifacts(ctx context.Context, policies []vm.Image) {
+func (r *ImageReconciler) pruneLocalArtifacts(ctx context.Context) {
+	policies, err := r.loadPolicies(ctx)
+	if err != nil {
+		r.logFailure(ctx, "load policies", err)
+		return
+	}
+
 	pruneContext, cancelPrune := context.WithTimeout(ctx, r.operationTimeout)
 	defer cancelPrune()
 
 	now := time.Now()
-	err := r.imageStore.PruneImages(pruneContext, policies, now, r.imageMaximumIdle)
+	err = r.imageStore.PruneImages(pruneContext, policies, now, r.imageMaximumIdle)
 	if err == nil {
 		err = r.pruneKernels(pruneContext, now)
 	}
