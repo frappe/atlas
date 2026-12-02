@@ -91,6 +91,21 @@ func TestASleepingVMWithoutItsLocalSaveStaysAsleepUntilWoken(t *testing.T) {
 	}
 }
 
+func TestARestartStartsASleepingVMWithoutItsLocalSave(t *testing.T) {
+	manager, runtime, _, _ := sleepRestoreManager(t, SleepStateSleeping)
+	runtime.hasSavedState = false
+	manager.traffic = &traffic.Monitor{}
+	if err := manager.RequestRestart(t.Context(), "vm-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Reconcile(t.Context(), "vm-1"); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.starts != 1 || runtime.state != StateRunning {
+		t.Fatalf("restart left the VM asleep: %+v", runtime)
+	}
+}
+
 func TestAnIncompatibleRemoteCheckpointColdBootsTheDisk(t *testing.T) {
 	for _, state := range []SleepState{SleepStateDeepSleeping, SleepStateComa} {
 		t.Run(string(state), func(t *testing.T) {

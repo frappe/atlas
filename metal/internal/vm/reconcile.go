@@ -272,10 +272,11 @@ func (manager *Manager) reconcileSavedState(
 	}
 }
 
-// isWaitingForTraffic reports whether a stopped Sleepy VM has no wake request or other desired change.
+// isWaitingForTraffic reports whether a stopped Sleepy VM has no wake request, restart, or other desired change.
 func (manager *Manager) isWaitingForTraffic(desired DesiredRecord, observed ObservedRecord) bool {
 	return desired.State == StateRunning && desired.Specification.SleepAfterIdleSeconds > 0 && manager.traffic != nil &&
-		desired.Generation == observed.Generation
+		desired.Generation == observed.Generation && desired.SpecificationGeneration == observed.SpecificationGeneration &&
+		desired.RestartGeneration == observed.RestartGeneration
 }
 
 // sleepUntilTraffic keeps a VM stopped and wakes it on its next packet.
