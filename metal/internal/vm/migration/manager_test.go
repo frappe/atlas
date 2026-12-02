@@ -329,6 +329,7 @@ type fakeSourceOperations struct {
 	streamMiBps       []int
 	stopSnapshot      SourceSnapshot
 	stopError         error
+	stopMemoryError   error
 	stopCalls         int
 	stopReceived      int
 	startCalls        int
@@ -377,6 +378,9 @@ func (c *fakeSourceOperations) StopSource(_ context.Context, _, _, _ string, rec
 	c.stopCalls++
 	c.stopMemorySnapshot = memorySnapshot
 	c.stopReceived = receivedSequence
+	if memorySnapshot && c.stopMemoryError != nil {
+		return SourceSnapshot{}, c.stopMemoryError
+	}
 	return c.stopSnapshot, c.stopError
 }
 
