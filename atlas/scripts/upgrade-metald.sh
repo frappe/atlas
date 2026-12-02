@@ -328,3 +328,8 @@ if [ "$(unit_property FileDescriptorStorePreserve)" != "yes" ]; then
 	echo "    a stop of $service still stops every virtual machine"
 	echo "    run the Metal Server action Re-configure Metald to update the unit"
 fi
+if [ "$(unit_property KillMode)" != "mixed" ]; then
+	echo "    warning: $service has no KillMode=mixed"
+	echo "    a stop of $service logs its running host commands as failed VM operations"
+	echo "    run the Metal Server action Re-configure Metald to update the unit"
+fi
