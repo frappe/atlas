@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/frappe/atlas/metal/internal/storage"
@@ -22,6 +23,10 @@ const (
 
 	// defaultSnapshotMaximumIdle is how long unused staging stays on the host.
 	defaultSnapshotMaximumIdle = 48 * time.Hour
+
+	// imageWorkers limits images cached at the same time. A warm build holds
+	// its worker for about 5 minutes.
+	imageWorkers = 5
 )
 
 // ImageStore reconciles and prunes local image artifacts.
@@ -113,24 +118,60 @@ func (r *ImageReconciler) Run(ctx context.Context) {
 	r.run(ctx, r.reconcileAll)
 }
 
-// reconcileAll caches every image the controller selects, then prunes the rest.
+// reconcileAll caches every image the controller selects, imageWorkers at a
+// time, then prunes the rest.
 func (r *ImageReconciler) reconcileAll(ctx context.Context) {
-	listContext, cancelList := context.WithTimeout(ctx, r.operationTimeout)
-	policies, err := r.imageStore.ImagePolicies(listContext)
-	cancelList()
+	started := make(map[string]bool)
+	slots := make(chan struct{}, imageWorkers)
+	var workers sync.WaitGroup
+	for {
+		slots <- struct{}{}
+		image, found := r.nextImage(ctx, started)
+		if !found {
+			break
+		}
 
+		started[image.Name] = true
+		workers.Go(func() {
+			defer func() { <-slots }()
+			r.reconcileImage(ctx, image)
+		})
+	}
+	workers.Wait()
+
+	policies, err := r.loadPolicies(ctx)
 	if err != nil {
 		r.logFailure(ctx, "load policies", err)
 		return
 	}
+	r.pruneLocalArtifacts(ctx, policies)
+}
 
-	for _, image := range policies {
-		if image.CacheImage {
-			r.reconcileImage(ctx, image)
-		}
+// nextImage returns the first cached image that the pass has not started. It
+// reads the latest policies, so an image added during the pass joins it and an
+// image dropped while it waits does not start.
+func (r *ImageReconciler) nextImage(ctx context.Context, started map[string]bool) (vm.Image, bool) {
+	if ctx.Err() != nil {
+		return vm.Image{}, false
+	}
+	policies, err := r.loadPolicies(ctx)
+	if err != nil {
+		r.logFailure(ctx, "load policies", err)
+		return vm.Image{}, false
 	}
 
-	r.pruneLocalArtifacts(ctx, policies)
+	for _, image := range policies {
+		if image.CacheImage && !started[image.Name] {
+			return image, true
+		}
+	}
+	return vm.Image{}, false
+}
+
+func (r *ImageReconciler) loadPolicies(ctx context.Context) ([]vm.Image, error) {
+	listContext, cancel := context.WithTimeout(ctx, r.operationTimeout)
+	defer cancel()
+	return r.imageStore.ImagePolicies(listContext)
 }
 
 // reconcileImage caches one image and builds its warm artifact when requested.
