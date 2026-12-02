@@ -125,6 +125,7 @@ func (r *ImageReconciler) reconcileAll(ctx context.Context) {
 	started := make(map[string]bool)
 	running := make(map[string]context.CancelFunc)
 	finished := make(chan string)
+	woken := false
 	for {
 		if len(running) < imageWorkers {
 			if image, found := r.nextImage(ctx, started); found {
@@ -141,16 +142,17 @@ func (r *ImageReconciler) reconcileAll(ctx context.Context) {
 		case name := <-finished:
 			delete(running, name)
 		case <-r.wake:
+			woken = true
 			r.cancelDropped(ctx, running)
 		}
 	}
-
-	policies, err := r.loadPolicies(ctx)
-	if err != nil {
-		r.logFailure(ctx, "load policies", err)
-		return
+	// A started image is not retried in this pass, so a policy change to it
+	// needs the next pass.
+	if woken {
+		r.Wake()
 	}
-	r.pruneLocalArtifacts(ctx, policies)
+
+	r.pruneLocalArtifacts(ctx)
 }
 
 // startWorker caches one image in its own goroutine and reports its name on
@@ -235,12 +237,18 @@ func (r *ImageReconciler) reconcileImage(ctx context.Context, image vm.Image) {
 
 // pruneLocalArtifacts removes images, kernels, and staging that nothing keeps.
 // One timestamp covers all, and each artifact type uses its own idle window.
-func (r *ImageReconciler) pruneLocalArtifacts(ctx context.Context, policies []vm.Image) {
+func (r *ImageReconciler) pruneLocalArtifacts(ctx context.Context) {
+	policies, err := r.loadPolicies(ctx)
+	if err != nil {
+		r.logFailure(ctx, "load policies", err)
+		return
+	}
+
 	pruneContext, cancelPrune := context.WithTimeout(ctx, r.operationTimeout)
 	defer cancelPrune()
 
 	now := time.Now()
-	err := r.imageStore.PruneImages(pruneContext, policies, now, r.imageMaximumIdle)
+	err = r.imageStore.PruneImages(pruneContext, policies, now, r.imageMaximumIdle)
 	if err == nil {
 		err = r.pruneKernels(pruneContext, now)
 	}

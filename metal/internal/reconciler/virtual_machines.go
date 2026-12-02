@@ -71,8 +71,9 @@ type VirtualMachineReconciler struct {
 	inFlightMutex sync.Mutex
 	inFlight      map[string]bool
 
-	// lastRoutineID is the last VM without a pending change that a pass
-	// started. Only the pass goroutine uses it.
+	// lastPendingID and lastRoutineID are the last VMs with and without a
+	// pending change that a pass started. Only the pass goroutine uses them.
+	lastPendingID string
 	lastRoutineID string
 }
 
@@ -142,8 +143,7 @@ func (r *VirtualMachineReconciler) Run(ctx context.Context) {
 // reconcileAll starts an operation for every known VM that has none active. It
 // waits for a free slot, not for the operations it starts. VMs with a pending
 // change go first. A wake ends the pass early, so a new request does not wait
-// for the rest of a long pass, and the next pass resumes after the last
-// routine VM.
+// for the rest of a long pass. Each group resumes after its last started VM.
 func (r *VirtualMachineReconciler) reconcileAll(ctx context.Context) {
 	listContext, cancelList := context.WithTimeout(ctx, r.operationTimeout)
 	ids, err := r.manager.ListIDs(listContext)
@@ -163,18 +163,22 @@ func (r *VirtualMachineReconciler) reconcileAll(ctx context.Context) {
 		}
 	}
 
-	for _, id := range pending {
-		if !r.start(ctx, id) {
-			return
-		}
+	if r.startInTurn(ctx, pending, &r.lastPendingID) {
+		r.startInTurn(ctx, routine, &r.lastRoutineID)
 	}
-	resume := max(0, slices.IndexFunc(routine, func(id string) bool { return id > r.lastRoutineID }))
-	for _, id := range slices.Concat(routine[resume:], routine[:resume]) {
+}
+
+// startInTurn starts ids in order after last and wraps around, so a pass that
+// ends early resumes where it stopped. It reports false when the pass must end.
+func (r *VirtualMachineReconciler) startInTurn(ctx context.Context, ids []string, last *string) bool {
+	resume := max(0, slices.IndexFunc(ids, func(id string) bool { return id > *last }))
+	for _, id := range slices.Concat(ids[resume:], ids[:resume]) {
 		if !r.start(ctx, id) {
-			return
+			return false
 		}
-		r.lastRoutineID = id
+		*last = id
 	}
+	return true
 }
 
 // start runs an operation for id unless one is active. It reports false when
