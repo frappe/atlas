@@ -219,4 +219,10 @@ func TestImageReconcilerCancelsARunningImageThatLeavesThePolicy(t *testing.T) {
 	if !slices.Equal(builder.canceled, []string{"dropped"}) {
 		t.Fatalf("canceled builds = %v, want dropped", builder.canceled)
 	}
+	// The pass used the wake, so it must request the next pass.
+	select {
+	case <-reconciler.wake:
+	default:
+		t.Fatal("a woken pass did not request the next pass")
+	}
 }
