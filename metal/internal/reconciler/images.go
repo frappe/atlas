@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"sync"
+	"slices"
 	"time"
 
 	"github.com/frappe/atlas/metal/internal/storage"
@@ -119,25 +119,31 @@ func (r *ImageReconciler) Run(ctx context.Context) {
 }
 
 // reconcileAll caches every image the controller selects, imageWorkers at a
-// time, then prunes the rest.
+// time, then prunes the rest. A wake during the pass cancels each running image
+// that the latest policy no longer caches.
 func (r *ImageReconciler) reconcileAll(ctx context.Context) {
 	started := make(map[string]bool)
-	slots := make(chan struct{}, imageWorkers)
-	var workers sync.WaitGroup
+	running := make(map[string]context.CancelFunc)
+	finished := make(chan string)
 	for {
-		slots <- struct{}{}
-		image, found := r.nextImage(ctx, started)
-		if !found {
+		if len(running) < imageWorkers {
+			if image, found := r.nextImage(ctx, started); found {
+				started[image.Name] = true
+				running[image.Name] = r.startWorker(ctx, image, finished)
+				continue
+			}
+		}
+		if len(running) == 0 {
 			break
 		}
 
-		started[image.Name] = true
-		workers.Go(func() {
-			defer func() { <-slots }()
-			r.reconcileImage(ctx, image)
-		})
+		select {
+		case name := <-finished:
+			delete(running, name)
+		case <-r.wake:
+			r.cancelDropped(ctx, running)
+		}
 	}
-	workers.Wait()
 
 	policies, err := r.loadPolicies(ctx)
 	if err != nil {
@@ -145,6 +151,34 @@ func (r *ImageReconciler) reconcileAll(ctx context.Context) {
 		return
 	}
 	r.pruneLocalArtifacts(ctx, policies)
+}
+
+// startWorker caches one image in its own goroutine and reports its name on
+// finished. The returned function cancels the work.
+func (r *ImageReconciler) startWorker(ctx context.Context, image vm.Image, finished chan<- string) context.CancelFunc {
+	workerContext, cancel := context.WithCancel(ctx)
+	go func() {
+		defer cancel()
+		r.reconcileImage(workerContext, image)
+		finished <- image.Name
+	}()
+	return cancel
+}
+
+// cancelDropped cancels each running image that the latest policy does not
+// cache. Cancellation removes an unfinished import or warm build.
+func (r *ImageReconciler) cancelDropped(ctx context.Context, running map[string]context.CancelFunc) {
+	policies, err := r.loadPolicies(ctx)
+	if err != nil {
+		r.logFailure(ctx, "load policies", err)
+		return
+	}
+
+	for name, cancel := range running {
+		if !slices.ContainsFunc(policies, func(image vm.Image) bool { return image.Name == name && image.CacheImage }) {
+			cancel()
+		}
+	}
 }
 
 // nextImage returns the first cached image that the pass has not started. It

@@ -26,7 +26,7 @@ This package schedules convergence work. It owns no VM, image, snapshot, or traf
 - Each operation has its own timeout.
 - VM operations share a fixed number of slots across passes. A pass starts operations and does not wait for them, so one slow VM does not delay the next pass. A pass skips a VM whose operation still runs.
 - A VM pass starts VMs with a pending change first. A wake ends a pass that waits for a slot, and the next pass resumes after the last routine VM, so a request does not wait for a full pass.
-- An image pass runs up to five images at the same time. It reads the latest policy before it starts each image.
+- An image pass runs up to five images at the same time. It reads the latest policy before it starts each image. A wake during the pass cancels each running image that the policy no longer caches.
 - Sleep uploads and restores each use a separate pool of eight workers with the same timeout, backoff, wake, and shutdown behavior. They do not occupy normal VM reconciliation workers or wait for each other's pool.
 - Errors are logged. A later pass retries safe operations.
 - A failing VM waits twice as long after each failure, up to 1 minute. Wake clears the wait.
