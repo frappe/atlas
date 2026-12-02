@@ -215,6 +215,11 @@ func (manager *Manager) reconcileSavedState(
 	hasRemoteState := observed.hasRemoteSleepState() &&
 		desired.SpecificationGeneration == observed.SpecificationGeneration && desired.RestartGeneration == observed.RestartGeneration
 	if !status.HasSavedState && !hasRemoteState {
+		// Inspect removes a local save that this Firecracker cannot resume, such as after an upgrade.
+		// The VM stays asleep, and its next wake cold boots the disk.
+		if status.State == StateStopped && observed.SleepState == SleepStateSleeping && manager.isWaitingForTraffic(desired, *observed) {
+			return status, true, manager.sleepUntilTraffic(desired, observed, SleepStateSleeping)
+		}
 		return status, false, nil
 	}
 
@@ -246,16 +251,12 @@ func (manager *Manager) reconcileSavedState(
 
 	switch desired.State {
 	case StateRunning:
-		if desired.Specification.SleepAfterIdleSeconds > 0 && manager.traffic != nil && desired.Generation == observed.Generation {
-			target := traffic.Target{VirtualMachineID: desired.ID, UserID: desired.UserID}
-			if err := manager.traffic.StartWatching(target); err != nil {
-				return status, false, fmt.Errorf("watch traffic for VM %s: %w", desired.ID, err)
-			}
+		if manager.isWaitingForTraffic(desired, *observed) {
 			sleepState := observed.SleepState
 			if !hasRemoteState {
 				sleepState = SleepStateSleeping
 			}
-			return status, true, manager.writeAppliedState(desired, observed, StateStopped, sleepState)
+			return status, true, manager.sleepUntilTraffic(desired, observed, sleepState)
 		}
 		if err := manager.restoreSavedState(ctx, desired, machine, observed, operationID, StateRunning); err != nil {
 			return status, false, err
@@ -269,6 +270,22 @@ func (manager *Manager) reconcileSavedState(
 	default:
 		return status, false, &TransitionError{DesiredState: desired.State, ObservedState: status.State}
 	}
+}
+
+// isWaitingForTraffic reports whether a stopped Sleepy VM has no wake request, restart, or other desired change.
+func (manager *Manager) isWaitingForTraffic(desired DesiredRecord, observed ObservedRecord) bool {
+	return desired.State == StateRunning && desired.Specification.SleepAfterIdleSeconds > 0 && manager.traffic != nil &&
+		desired.Generation == observed.Generation && desired.SpecificationGeneration == observed.SpecificationGeneration &&
+		desired.RestartGeneration == observed.RestartGeneration
+}
+
+// sleepUntilTraffic keeps a VM stopped and wakes it on its next packet.
+func (manager *Manager) sleepUntilTraffic(desired DesiredRecord, observed *ObservedRecord, sleepState SleepState) error {
+	target := traffic.Target{VirtualMachineID: desired.ID, UserID: desired.UserID}
+	if err := manager.traffic.StartWatching(target); err != nil {
+		return fmt.Errorf("watch traffic for VM %s: %w", desired.ID, err)
+	}
+	return manager.writeAppliedState(desired, observed, StateStopped, sleepState)
 }
 
 // restoreSavedState restores a saved runtime and records its resulting state.
