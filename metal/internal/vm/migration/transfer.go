@@ -174,14 +174,20 @@ func (m *Manager) advanceCopying(ctx context.Context, record destinationRecord) 
 
 // advanceStopping pulls and verifies the final snapshot, then enters starting.
 func (m *Manager) advanceStopping(ctx context.Context, record destinationRecord) error {
-	final, err := m.source.StopSource(
-		ctx,
-		record.Source,
-		record.ID,
-		record.VirtualMachineID,
-		lastCompletedSequence(record),
-		record.HasMemorySnapshot,
-	)
+	final, err := m.stopSource(ctx, record)
+	if errors.Is(err, ErrNoMemoryToSave) && record.canSkipMemorySnapshot() {
+		cause := "stop source: " + err.Error()
+		if record, err = m.mutateDestination(ctx, record.VirtualMachineID, func(destination *destinationRecord) {
+			destination.MemorySnapshotError = cause
+		}); err != nil {
+			return err
+		}
+		final, err = m.stopSource(ctx, record)
+		if errors.Is(err, vm.ErrConflict) {
+			// An older source keeps its memory choice and refuses the disk-only stop.
+			return m.failTransfer(ctx, record, cause)
+		}
+	}
 	if errors.Is(err, ErrNoMemoryToSave) || errors.Is(err, ErrSourceWoke) {
 		return m.failTransfer(ctx, record, "stop source: "+err.Error())
 	}
@@ -417,6 +423,18 @@ func (m *Manager) transferLimitReached(record destinationRecord) bool {
 		return true
 	}
 	return !record.CopyStartedAt.IsZero() && m.now().Sub(record.CopyStartedAt) > maxTransferDuration
+}
+
+// stopSource stops the source with memory unless this migration already skipped it.
+func (m *Manager) stopSource(ctx context.Context, record destinationRecord) (SourceSnapshot, error) {
+	return m.source.StopSource(
+		ctx,
+		record.Source,
+		record.ID,
+		record.VirtualMachineID,
+		lastCompletedSequence(record),
+		record.HasMemorySnapshot && record.MemorySnapshotError == "",
+	)
 }
 
 func lastCompletedSequence(record destinationRecord) int {

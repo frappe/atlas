@@ -400,6 +400,9 @@ func TestMemoryStopFailsASourceWithoutMemory(t *testing.T) {
 	if _, err := manager.StopSource(t.Context(), "mig-1", "vm-1", 0, true); !errors.Is(err, ErrNoMemoryToSave) {
 		t.Fatalf("stop error = %v", err)
 	}
+	if _, err := manager.StopSource(t.Context(), "mig-1", "vm-1", 0, false); err != nil {
+		t.Fatalf("disk-only stop after a failed memory stop: %v", err)
+	}
 
 	destination, destinationMachines, source := newMigrationManager(t)
 	store := writeCopyingDestination(t, destinationMachines, vm.StateRunning)
@@ -415,5 +418,34 @@ func TestMemoryStopFailsASourceWithoutMemory(t *testing.T) {
 	destination.runTransfer(t.Context(), "vm-1")
 	if record, err = store.readDestination("vm-1"); err != nil || record.State != destinationFailed {
 		t.Fatalf("destination = %s, %v; want failed", record.State, err)
+	}
+}
+
+func TestMemoryStopFallsBackToDiskForAStoppedSource(t *testing.T) {
+	manager, machines, source := newMigrationManager(t)
+	manager.disks.(*fakeMigrationStorage).guid = "g"
+	source.stopMemoryError = fmt.Errorf("source: %w", ErrNoMemoryToSave)
+	source.stopSnapshot = SourceSnapshot{Sequence: 1, SizeBytes: 4096, GUID: "g"}
+	seedDestinationVM(t, machines, vm.StateStopped)
+	store := writeCopyingDestination(t, machines, vm.StateStopped)
+	record, err := store.readDestination("vm-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.HasMemorySnapshot = true
+	if err := store.writeDestination(record); err != nil {
+		t.Fatal(err)
+	}
+
+	manager.runTransfer(t.Context(), "vm-1")
+
+	if record, err = store.readDestination("vm-1"); err != nil || record.State != destinationReady {
+		t.Fatalf("destination = %s, %v (%+v); want ready", record.State, err, record.Error)
+	}
+	if source.stopCalls != 2 || source.stopMemorySnapshot || record.MemorySnapshotError == "" {
+		t.Fatalf("stop calls = %d, last with memory = %t, memory error = %q", source.stopCalls, source.stopMemorySnapshot, record.MemorySnapshotError)
+	}
+	if record.memorySnapshotStatus() != "failed" || machines.applyStateCalls != 1 {
+		t.Fatalf("memory status = %q, apply state calls = %d", record.memorySnapshotStatus(), machines.applyStateCalls)
 	}
 }
