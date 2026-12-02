@@ -102,7 +102,7 @@ func (c *SourceClient) receiveMemorySnapshotFile(ctx context.Context, address, m
 }
 
 func (m *Manager) receiveFinalSnapshots(ctx context.Context, record destinationRecord, final SourceSnapshot) error {
-	if !record.HasMemorySnapshot || record.hasSleepCheckpoint() {
+	if !record.usesMemorySnapshot() {
 		return m.receiveSnapshot(ctx, record, final, 0)
 	}
 	// Reserve the final disk row before the parallel memory row becomes visible.

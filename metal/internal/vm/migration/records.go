@@ -252,6 +252,12 @@ func (record destinationRecord) usesMemorySnapshot() bool {
 	return record.HasMemorySnapshot && record.MemorySnapshotError == "" && !record.hasSleepCheckpoint()
 }
 
+// canSkipMemorySnapshot reports whether a source without guest memory can migrate disk-only.
+// A source that was stopped at lock, such as a sleeping VM, has no live memory to lose.
+func (record destinationRecord) canSkipMemorySnapshot() bool {
+	return record.AllowDiskOnlyFallback || record.SourceObservedState == vm.StateStopped
+}
+
 func (record destinationRecord) hasSleepCheckpoint() bool {
 	return record.Definition != nil && record.Definition.Sleep != nil
 }
