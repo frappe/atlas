@@ -217,6 +217,8 @@ func TestRunContinuesAfterListError(t *testing.T) {
 type concurrencyManager struct {
 	ids     []string
 	pending map[string]bool
+	// listed, when set, receives a signal at each ListIDs call.
+	listed  chan struct{}
 	started chan string
 	release chan struct{}
 
@@ -288,6 +290,9 @@ func TestSleepPoolsDoNotBlockVMWorkersAndStopOnShutdown(t *testing.T) {
 }
 
 func (manager *concurrencyManager) ListIDs(context.Context) ([]string, error) {
+	if manager.listed != nil {
+		manager.listed <- struct{}{}
+	}
 	return manager.ids, nil
 }
 
@@ -364,6 +369,7 @@ func TestWakeStartsAPendingVirtualMachineBeforeTheRestOfAPass(t *testing.T) {
 		ids:     []string{"a", "b", "c"},
 		started: make(chan string, 4),
 		release: make(chan struct{}),
+		listed:  make(chan struct{}, 4),
 	}
 	reconciler := NewVirtualMachineReconciler(manager, time.Hour, VirtualMachineConfig{
 		Telemetry:               telemetry.NewRegistry(nil),
@@ -381,7 +387,9 @@ func TestWakeStartsAPendingVirtualMachineBeforeTheRestOfAPass(t *testing.T) {
 
 	manager.ids = []string{"a", "b", "c", "new"}
 	manager.pending = map[string]bool{"new": true}
+	<-manager.listed
 	reconciler.Wake()
+	<-manager.listed
 
 	// The pending VM goes first, then the routine VMs resume after a.
 	for _, want := range []string{"new", "b"} {
