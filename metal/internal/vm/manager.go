@@ -284,6 +284,21 @@ func (manager *Manager) ListIDs(_ context.Context) ([]string, error) {
 	return manager.store.listIDs()
 }
 
+// HasPendingChange reports whether a VM has a desired change that is not
+// applied yet. An unreadable record counts as pending, so its reconcile runs
+// first and reports the error.
+func (manager *Manager) HasPendingChange(identifier string) bool {
+	desired, desiredError := manager.store.readDesired(identifier)
+	observed, observedError := manager.store.readObserved(identifier)
+	return desiredError != nil || observedError != nil || hasPendingChange(desired, observed)
+}
+
+func hasPendingChange(desired DesiredRecord, observed ObservedRecord) bool {
+	return desired.State == StateDestroyed ||
+		observed.Generation != desired.Generation ||
+		observed.RestartGeneration != desired.RestartGeneration
+}
+
 // information retries a read when removal leaves one record temporarily absent.
 func (manager *Manager) information(identifier string) (Information, error) {
 	desired, observed, err := manager.newVirtualMachine(identifier).records()

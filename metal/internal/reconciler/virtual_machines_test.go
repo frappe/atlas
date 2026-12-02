@@ -31,6 +31,8 @@ func (manager *recordingManager) ListIDs(context.Context) ([]string, error) {
 	return manager.ids, manager.listErr
 }
 
+func (manager *recordingManager) HasPendingChange(string) bool { return false }
+
 func (manager *recordingManager) Reconcile(_ context.Context, id string) error {
 	manager.mu.Lock()
 	manager.seen[id]++
@@ -214,6 +216,7 @@ func TestRunContinuesAfterListError(t *testing.T) {
 
 type concurrencyManager struct {
 	ids     []string
+	pending map[string]bool
 	started chan string
 	release chan struct{}
 
@@ -288,6 +291,10 @@ func (manager *concurrencyManager) ListIDs(context.Context) ([]string, error) {
 	return manager.ids, nil
 }
 
+func (manager *concurrencyManager) HasPendingChange(id string) bool {
+	return manager.pending[id]
+}
+
 func (manager *concurrencyManager) Reconcile(ctx context.Context, id string) error {
 	manager.mutex.Lock()
 	manager.active++
@@ -352,11 +359,46 @@ func TestReconcileAllLimitsConcurrentOperations(t *testing.T) {
 	}
 }
 
+func TestWakeStartsAPendingVirtualMachineBeforeTheRestOfAPass(t *testing.T) {
+	manager := &concurrencyManager{
+		ids:     []string{"a", "b", "c"},
+		started: make(chan string, 4),
+		release: make(chan struct{}),
+	}
+	reconciler := NewVirtualMachineReconciler(manager, time.Hour, VirtualMachineConfig{
+		Telemetry:               telemetry.NewRegistry(nil),
+		MaxConcurrentOperations: 1,
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer func() {
+		cancel()
+		reconciler.operations.Wait()
+	}()
+	go reconciler.Run(ctx)
+	if id := <-manager.started; id != "a" {
+		t.Fatalf("started %s, want a", id)
+	}
+
+	manager.ids = []string{"a", "b", "c", "new"}
+	manager.pending = map[string]bool{"new": true}
+	reconciler.Wake()
+
+	// The pending VM goes first, then the routine VMs resume after a.
+	for _, want := range []string{"new", "b"} {
+		manager.release <- struct{}{}
+		if id := <-manager.started; id != want {
+			t.Fatalf("started %s, want %s", id, want)
+		}
+	}
+}
+
 type timeoutManager struct {
 	timedOut chan struct{}
 }
 
 func (manager *timeoutManager) ListIDs(context.Context) ([]string, error) { return []string{"a"}, nil }
+
+func (manager *timeoutManager) HasPendingChange(string) bool { return false }
 
 func (manager *timeoutManager) Reconcile(ctx context.Context, _ string) error {
 	<-ctx.Done()
