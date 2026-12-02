@@ -41,7 +41,7 @@ The `host` package applies the controller-owned sets: WireGuard peers, image pol
 | Resource | Source |
 |---|---|
 | CPU total | Host CPU count × 1000 millicores. |
-| CPU available | Total minus VM `cpu_millicores` and the reserve, floored at zero. |
+| CPU available | Total minus the reserve and the `cpu_millicores` of each VM that runs, pauses or boots, floored at zero. A burstable VM counts its `baseline_cpu_millicores`. A sleeping VM holds no CPU. |
 | Memory available | The smaller of `MemAvailable` from `/proc/meminfo` and total memory minus the reserve and the `memory_mib` of each VM that runs, pauses or boots. A sleeping VM holds no memory. |
 | Storage | `StorageCapacitySource`, minus the reserved percent of the pool. |
 

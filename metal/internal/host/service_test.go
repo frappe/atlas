@@ -266,6 +266,33 @@ func TestSynchronizeRefusesUnicastWithoutTheMesh(t *testing.T) {
 	}
 }
 
+func TestCapacityCountsTheCPUOfAwakeVMsAtTheirBaseline(t *testing.T) {
+	dependencies := &testHostDependencies{
+		virtualMachines: []vm.Information{
+			{ID: "vm-00001", State: vm.StateRunning, CPUMillicores: 100},
+			{ID: "vm-00002", State: vm.StateRunning, CPUMillicores: 400, CPUBurst: vm.CPUBurst{IsBurstable: true, BaselineCPUMillicores: 50}},
+			{ID: "vm-00003", State: vm.StateStopped, DesiredState: vm.StateRunning, SleepState: vm.SleepStateSleeping, CPUMillicores: 1000},
+		},
+	}
+	service, err := NewService(Dependencies{
+		WireGuard: dependencies, Images: dependencies, GatewayRoutes: dependencies,
+		VirtualMachines: dependencies, Storage: dependencies, Wake: func() {},
+		Reserve: Reserve{CPUMillicores: 200},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	capacity, err := service.Capacity(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The burstable VM counts its baseline, and the sleeping VM counts nothing.
+	if want := runtime.NumCPU()*1000 - 200 - 100 - 50; capacity.AvailableCPUMillicores != want {
+		t.Fatalf("available CPU = %d, want %d", capacity.AvailableCPUMillicores, want)
+	}
+}
+
 func TestCapacityCountsTheMemoryOfVMsAndTheReserve(t *testing.T) {
 	totalMemoryMiB, _, err := memoryCapacityMiB()
 	if err != nil {
