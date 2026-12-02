@@ -177,9 +177,8 @@ func (manager *Manager) addToInventory(counts *inventory, desired DesiredRecord,
 		counts.diskMiB += float64(desired.Specification.DiskMiB)
 	}
 
-	isApplied := observed.Generation == desired.Generation && observed.RestartGeneration == desired.RestartGeneration
 	pendingFor := time.Duration(0)
-	if !isApplied || desired.State == StateDestroyed {
+	if hasPendingChange(desired, observed) {
 		pendingFor = time.Since(manager.desiredWrittenAt(desired.ID))
 		counts.pending++
 		counts.oldestPending = max(counts.oldestPending, pendingFor)
