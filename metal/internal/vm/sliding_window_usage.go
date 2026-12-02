@@ -16,7 +16,7 @@ type SlidingWindowUsage struct {
 	MilliCPUs uint64
 	// UpTime is the time of the sample pairs in the average.
 	UpTime time.Duration
-	// IdleTime is the missing history that the average counts as idle.
+	// IdleTime is the missing history and the down time that the average counts as idle.
 	IdleTime time.Duration
 }
 
@@ -118,11 +118,12 @@ func (usage *slidingWindowUsage) seed(identifier string, window time.Duration, s
 
 // average returns the mean CPU use of the pairs of adjacent samples inside the
 // window. When the ring starts inside the window, the time before its oldest
-// sample counts as idle, so a VM with little history can burst. Samples before
-// ignoreBefore, the VM's CPU burst reset time, are missing history. No usable
-// time gives 0. A VM without a ring returns ErrNotEnoughSamples.
+// sample counts as idle, so a VM with little history can burst. A pair with the
+// VM down at either sample also counts as idle, so a VM that wakes from sleep can
+// burst. Samples before ignoreBefore, the VM's CPU burst reset time, are missing
+// history. No usable time gives 0. A VM without a ring returns ErrNotEnoughSamples.
 //
-//	MilliCPUs = sum(CPU used in each pair) * 1000
+//	MilliCPUs = sum(CPU used in each up pair) * 1000
 //	          / (sum(elapsed time of each pair) + missing time)
 //
 // Example of missing history: window 60 s, now t60, oldest sample t30.
@@ -130,15 +131,14 @@ func (usage *slidingWindowUsage) seed(identifier string, window time.Duration, s
 //	time      t0 ......... t30    t40    t50    t60
 //	up        (no samples) yes    yes    no     yes
 //	          \__missing__/   \___/  \___/  \___/
-//	          30 s idle       use    skip   skip      down time inside the
-//	                                                  history is not counted
+//	          30 s idle       use    idle   idle
 //
 // Example: window 30 s, now t60. t20 is outside the window.
 //
 //	time      t20 | t30    t40    t50    t60
 //	up        yes | yes    no     yes    yes
 //	              |   \___/  \___/  \___/
-//	pair          |   skip   skip   use       a down sample skips both of its pairs
+//	pair          |   idle   idle   use       a down sample makes both of its pairs idle
 //
 //	same second      t30 -> t30         skipped
 //	missed sweep     t30 -> t50         one 20 s pair
@@ -164,17 +164,17 @@ func (usage *slidingWindowUsage) average(identifier string, now, ignoreBefore ti
 	}
 
 	start := now.Add(-ring.window)
-	cpuMicroseconds, upTime := ring.upPairTotals(first, start)
+	cpuMicroseconds, upTime, downTime := ring.pairTotals(first, start)
 
-	missing := max(ring.at(first).timestamp.Sub(start), 0)
-	totalMicroseconds := (upTime + missing).Microseconds()
+	idleTime := max(ring.at(first).timestamp.Sub(start), 0) + downTime
+	totalMicroseconds := (upTime + idleTime).Microseconds()
 	if totalMicroseconds <= 0 {
 		return SlidingWindowUsage{}, nil
 	}
 	return SlidingWindowUsage{
 		MilliCPUs: cpuMicroseconds * 1000 / uint64(totalMicroseconds),
 		UpTime:    upTime,
-		IdleTime:  missing,
+		IdleTime:  idleTime,
 	}, nil
 }
 
@@ -187,15 +187,20 @@ func (ring *cpuSampleRing) firstAtOrAfter(timestamp time.Time) int {
 	return first
 }
 
-// upPairTotals adds the CPU time and elapsed time of each pair of adjacent samples
-// from first that starts inside the window and has the VM up at both samples.
-func (ring *cpuSampleRing) upPairTotals(first int, start time.Time) (uint64, time.Duration) {
-	var cpuMicroseconds uint64
-	var upTime time.Duration
+// pairTotals adds the elapsed time of each pair of adjacent samples from first
+// that starts inside the window: as up time with its CPU time when the VM is up
+// at both samples, otherwise as down time.
+func (ring *cpuSampleRing) pairTotals(first int, start time.Time) (cpuMicroseconds uint64, upTime, downTime time.Duration) {
 	for index := first + 1; index < ring.count; index++ {
 		previous, current := ring.at(index-1), ring.at(index)
 		elapsed := current.timestamp.Sub(previous.timestamp)
-		if previous.timestamp.Before(start) || !previous.isUp || !current.isUp || elapsed <= 0 {
+		if previous.timestamp.Before(start) || elapsed <= 0 {
+			continue
+		}
+		if !previous.isUp || !current.isUp {
+			// A stopped or sleeping VM uses no CPU. The CPU of a VM that stops
+			// between the samples is lost with its cgroup.
+			downTime += elapsed
 			continue
 		}
 
@@ -206,7 +211,7 @@ func (ring *cpuSampleRing) upPairTotals(first int, start time.Time) (uint64, tim
 			cpuMicroseconds += current.cpuMicroseconds - previous.cpuMicroseconds
 		}
 	}
-	return cpuMicroseconds, upTime
+	return cpuMicroseconds, upTime, downTime
 }
 
 // forget drops the VM's ring when the VM leaves this host or stops being burstable.
