@@ -94,7 +94,7 @@ The **Diagnostics** menu runs fixed read-only scripts over SSH and shows the scr
 
 With a pinned Firecracker release, the script also downloads the release tarball, checks its hash, and replaces `firecracker` and `jailer`. A running VM keeps the binary in its jail until its next start. A rollback restores both binaries.
 
-If the script reports an old unit, run **Re-configure Metald**. This adds `FileDescriptorStorePreserve=yes`, which the host systemd version must support.
+If the script reports an old unit, run **Re-configure Metald**. This adds `FileDescriptorStorePreserve=yes`, which the host systemd version must support, and `KillMode=mixed`. With `KillMode=mixed`, a stop sends SIGTERM only to metald, so metald cancels its running host commands before they stop. Without it, each stop logs those commands as failed VM operations.
 
 Run **Re-install Firewall** to apply the current host firewall without a metald restart. Use it when a host was upgraded before a firewall rule existed, for example the migration rule for the private network.
 

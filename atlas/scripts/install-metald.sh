@@ -359,6 +359,8 @@ ExecStart=/usr/bin/metald serve --config $config_file
 Restart=always
 RestartSec=5
 WatchdogSec=60
+# Signal only metald on stop, so it cancels its host commands before they die.
+KillMode=mixed
 # Keep PTY masters across a metald restart or stop.
 NotifyAccess=main
 FileDescriptorStoreMax=4096
