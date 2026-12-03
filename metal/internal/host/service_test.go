@@ -81,7 +81,7 @@ func (dependencies *testHostDependencies) SetWireGuardGatewayRoutes(_ context.Co
 }
 
 func (dependencies *testHostDependencies) Capacity(context.Context) (storage.Capacity, error) {
-	return storage.Capacity{TotalMiB: 4096, AvailableMiB: 3072}, nil
+	return storage.Capacity{TotalMiB: 4096, UsedMiB: 1024, AvailableMiB: 3072}, nil
 }
 
 func TestSynchronizeAppliesControllerStateAndReportsCapacity(t *testing.T) {
@@ -148,6 +148,38 @@ func TestCapacityCountsProvisionedDisks(t *testing.T) {
 	// The thin disk uses little pool space now, but it can grow to 3072 MiB.
 	if capacity.AvailableStorageMiB != 4096-3072 {
 		t.Fatalf("available storage = %d, want 1024", capacity.AvailableStorageMiB)
+	}
+}
+
+func TestStorageOvercommitLetsDisksProvisionPastThePoolUpToItsRealFreeSpace(t *testing.T) {
+	dependencies := &testHostDependencies{
+		virtualMachines: []vm.Information{{ID: "vm-00001", State: vm.StateRunning, DiskMiB: 6144}},
+	}
+	service, err := NewService(Dependencies{
+		WireGuard: dependencies, Images: dependencies, GatewayRoutes: dependencies,
+		VirtualMachines: dependencies, Storage: dependencies, Wake: func() {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		factor       float64
+		availableMiB int
+	}{
+		{factor: 1, availableMiB: 0},
+		{factor: 2, availableMiB: 2*4096 - 6144},
+		{factor: 3, availableMiB: 3072},
+	} {
+		result, err := service.Synchronize(t.Context(), DesiredState{StorageOvercommitFactor: test.factor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		capacity := result.Capacity
+		if capacity.AvailableStorageMiB != test.availableMiB || capacity.UsedStorageMiB != 1024 {
+			t.Fatalf("factor %.0f: available %d MiB, used %d MiB, want %d and 1024",
+				test.factor, capacity.AvailableStorageMiB, capacity.UsedStorageMiB, test.availableMiB)
+		}
 	}
 }
 

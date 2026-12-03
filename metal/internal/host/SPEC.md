@@ -43,10 +43,12 @@ The `host` package applies the controller-owned sets: WireGuard peers, image pol
 | CPU total | Host CPU count × 1000 millicores. |
 | CPU available | Total minus the reserve and the `cpu_millicores` of each VM that runs, pauses or boots, floored at zero. A burstable VM counts its `baseline_cpu_millicores`. A sleeping VM holds no CPU. |
 | Memory available | The smaller of `MemAvailable` from `/proc/meminfo` and total memory minus the reserve and the `memory_mib` of each VM that runs, pauses or boots. A sleeping VM holds no memory. |
-| Storage | `StorageCapacitySource`, minus the reserved percent of the pool. |
+| Storage available | The smaller of real ZFS free space and the pool size × `StorageOvercommitFactor` minus the size of every VM disk. Incoming migration reservations and the reserved percent of the pool are then subtracted. |
+| Storage used | Real ZFS `used` of the pool. Thin VM disks count only the data that they hold. |
 
 - The `[capacity]` section of `metald.toml` sets the `Reserve`. Each missing key is 0. `install-metald.sh` writes 18432 MiB of memory (the ZFS ARC maximum and the host system), 2000 millicores and 10% of the pool. On the host that runs the Atlas VM, it adds the memory and CPU of that VM.
 
+- The controller sends `storage_overcommit_factor` on each sync. The service keeps the last value in memory. It is 1 until the first sync after a start, so a restarted host overcommits nothing until then.
 - CPU is for visibility only. No admission check uses it.
 - `VirtualMachineSource` skips a VM that has only one of its two records.
 
