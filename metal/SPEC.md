@@ -13,6 +13,7 @@ For Go code, follow the repository [Go anti-pattern rules](../llm/go-code-review
 ```text
 cmd/metald/             metald executable
 cmd/atlas-guest-agent/  agent that VM images install
+formal/                 PlusCal models checked with TLC: see docs/develop/formal-models.md
 internal/               packages, each with a SPEC.md
 scripts/                host bootstrap scripts
 test/                   integration test data

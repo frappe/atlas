@@ -116,6 +116,7 @@ const handbook: DefaultTheme.SidebarItem[] = [
 			{ text: 'Atlas app', link: '/docs/develop/atlas-app' },
 			{ text: 'Metal', link: '/docs/develop/metal' },
 			{ text: 'Metal host tests', link: '/docs/develop/metal-testing' },
+			{ text: 'Metal formal models', link: '/docs/develop/formal-models' },
 			{ text: 'HTTP proxy', link: '/docs/develop/http-proxy' },
 			{ text: 'WG Mesh', link: '/docs/develop/wg-mesh' },
 			{ text: 'Code map', link: '/docs/develop/code-map' },
