@@ -151,6 +151,38 @@ func TestCapacityCountsProvisionedDisks(t *testing.T) {
 	}
 }
 
+func TestReportedCapacitySubtractsWakeReservationsButWakeAdmissionDoesNot(t *testing.T) {
+	dependencies := &testHostDependencies{}
+	service, err := NewService(Dependencies{
+		WireGuard: dependencies, Images: dependencies, GatewayRoutes: dependencies,
+		VirtualMachines: dependencies, Storage: dependencies, Wake: func() {},
+		WakeReservations: func() int { return 256 },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capacity, err := service.Capacity(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Leave 1 GiB uncommitted, so the result does not depend on host MemAvailable.
+	dependencies.virtualMachines = []vm.Information{{ID: "vm-00001", State: vm.StateRunning, MemoryMiB: capacity.TotalMemoryMiB - 1024}}
+
+	capacity, err = service.Capacity(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	admissionMiB, err := service.AvailableMemoryMiB(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Atlas and incoming migrations must not use memory that a wake reserved.
+	// admitWake subtracts its own reservations, so its source must not.
+	if capacity.AvailableMemoryMiB != 768 || admissionMiB != 1024 {
+		t.Fatalf("reported %d MiB and admission %d MiB, want 768 and 1024", capacity.AvailableMemoryMiB, admissionMiB)
+	}
+}
+
 func TestStorageOvercommitLetsDisksProvisionPastThePoolUpToItsRealFreeSpace(t *testing.T) {
 	dependencies := &testHostDependencies{
 		virtualMachines: []vm.Information{{ID: "vm-00001", State: vm.StateRunning, DiskMiB: 6144}},
