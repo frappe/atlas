@@ -458,6 +458,11 @@ func (m *Manager) StopSource(ctx context.Context, migrationID, virtualMachineID 
 		if record.Sleep == nil {
 			if err := stop(ctx, virtualMachineID); err != nil {
 				if hasMemorySnapshot && errors.Is(err, vm.ErrConflict) {
+					// Nothing stopped, so the destination can repeat this stop without memory.
+					record.HasMemorySnapshot = nil
+					if err := m.writeSourceContact(record); err != nil {
+						return SourceSnapshot{}, err
+					}
 					return SourceSnapshot{}, fmt.Errorf("%w: %w", ErrNoMemoryToSave, err)
 				}
 				return SourceSnapshot{}, err

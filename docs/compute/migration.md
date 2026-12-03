@@ -19,10 +19,10 @@ A stopped VM also moves when a resize cannot fit on its host. Atlas stores `targ
 
 ### What does Allow Disk-Only Fallback control?
 
-| Option | Atlas compatibility failure | Metal destination restore failure |
-| --- | --- | --- |
-| Selected | Atlas clears **Memory Snapshot**, records the reason, and continues with disk only. | Metal removes the failed runtime, recreates the network, and applies the desired state from disk. |
-| Clear | Atlas fails before transfer with `migration_incompatible`. | Metal reports `transfer_failed`. Atlas requests rollback. |
+| Option | Atlas compatibility failure | Metal source has no memory to save | Metal destination restore failure |
+| --- | --- | --- | --- |
+| Selected | Atlas clears **Memory Snapshot**, records the reason, and continues with disk only. | Metal stops the source without memory and continues with disk only. | Metal removes the failed runtime, recreates the network, and applies the desired state from disk. |
+| Clear | Atlas fails before transfer with `migration_incompatible`. | A source that was stopped at lock, such as a sleeping VM, continues with disk only. A running source fails with `transfer_failed`. | Metal reports `transfer_failed`. Atlas requests rollback. |
 
 The option does not recover every memory transfer failure. The scenario table identifies the failures that require rollback.
 
@@ -151,7 +151,8 @@ Atlas starts each worker run with a fresh destination visibility timer. A tempor
 | A sleeping VM uses disk-only migration | Metal restores saved source memory, then stops the source normally. | Destination cold-boots and runs. Saved guest memory does not move. | `copying`, `starting`, then `finalizing`. |
 | Memory snapshot migration reaches cutover | Metal saves source memory and transfers it beside the final disk. | Source stops. Destination loads the guest paused until finish. | `memory_snapshot_status`: `creating`, `transferring`, `restoring`, then `completed`. |
 | A sleeping VM uses a memory snapshot | Metal transfers its saved state without a source wake. | Destination loads paused, then resumes at finish. | `memory_snapshot_status` reaches `completed`. |
-| Source memory is unavailable | `SaveAndStop` returns a conflict. Metal maps `ErrNoMemoryToSave` to a definite transfer failure, regardless of fallback. | Source remains the owner. Atlas requests rollback. | Source API: HTTP 422, `memory_snapshot_unavailable`. Destination: `transfer_failed`. Atlas eventually `failed`. |
+| Source memory is unavailable and the source was stopped at lock, or fallback is selected | `SaveAndStop` returns a conflict. A sleeping VM has none after a Firecracker upgrade removes its local save. Metal records the cause and stops the source again without memory. | Destination cold-boots and uses the original desired state. | Metal retains `memory_snapshot_error`. `memory_snapshot_status` stays `failed`, including after migration status `completed`. |
+| Source memory is unavailable for a running source and fallback is clear | Metal maps `ErrNoMemoryToSave` to a definite transfer failure. | Source remains the owner. Atlas requests rollback. | Source API: HTTP 422, `memory_snapshot_unavailable`. Destination: `transfer_failed`. Atlas eventually `failed`. |
 | Destination memory restore fails and fallback is selected | Metal removes the runtime, recreates the network, and applies disk-only state. Atlas continues. | Destination uses the original desired state after a cold boot, if needed. | Metal retains `memory_snapshot_error`. `memory_snapshot_status` stays `failed`, including after migration status `completed`. |
 | Fallback runtime cleanup or network creation fails | Metal retries cleanup before it records fallback and applies disk-only state. | Source stays stopped. Destination setup remains incomplete. | `starting`, with Metal interruption logs. |
 | Destination memory restore fails and fallback is clear | Metal reports failure. Atlas requests source recovery. | Source returns to its original desired state after rollback. | `transfer_failed`, then Atlas `failed`. |
