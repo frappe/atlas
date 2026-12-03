@@ -49,6 +49,16 @@ func (manager *Manager) RestoreAfterTraffic(ctx context.Context, event traffic.E
 	return nil
 }
 
+// sleepIdleTimeout returns how long a Sleepy VM must be idle to sleep, and whether a wake that waits
+// for memory asked it to sleep early, which shortens the timeout.
+func (manager *Manager) sleepIdleTimeout(desired DesiredRecord) (time.Duration, bool) {
+	idleTimeout := time.Duration(desired.Specification.SleepAfterIdleSeconds) * time.Second
+	if manager.isEvictionRequested(desired.ID) {
+		return min(idleTimeout, minimumEvictionIdle), true
+	}
+	return idleTimeout, false
+}
+
 // stopAfterIdle saves and stops a Sleepy VM when network traffic remains idle.
 func (manager *Manager) stopAfterIdle(
 	ctx context.Context,
@@ -62,9 +72,8 @@ func (manager *Manager) stopAfterIdle(
 		return false, nil
 	}
 
-	idleTimeout := time.Duration(desired.Specification.SleepAfterIdleSeconds) * time.Second
-	if manager.isEvictionRequested(desired.ID) {
-		idleTimeout = min(idleTimeout, minimumEvictionIdle)
+	idleTimeout, isEarlySleep := manager.sleepIdleTimeout(desired)
+	if isEarlySleep {
 		// The request counts as pending memory until the save ends, so a held wake does not ask a second VM.
 		defer manager.forgetEviction(desired.ID)
 	}
