@@ -112,5 +112,6 @@ Use a disposable host for integration work. The development script changes netwo
 - [VM reconciler](../../metal/internal/reconciler/virtual_machines.go) schedules host work.
 - [Metal Makefile](../../metal/Makefile) defines generation and checks.
 - [Host test guide](metal-testing.md) names integration requirements and commands.
+- [Formal models](formal-models.md) check host memory, the VM lifecycle and migration with TLC.
 
 :::

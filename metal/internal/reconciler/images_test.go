@@ -91,6 +91,8 @@ type fakeMemorySnapshotBuilder struct {
 	// started and release, when set, hold each build until release closes.
 	started chan string
 	release chan struct{}
+	// stopped, when set, receives the name of each canceled build.
+	stopped chan string
 }
 
 func (builder *fakeMemorySnapshotBuilder) EnsureMemorySnapshot(
@@ -116,6 +118,9 @@ func (builder *fakeMemorySnapshotBuilder) EnsureMemorySnapshot(
 	builder.active--
 	if ctx.Err() != nil {
 		builder.canceled = append(builder.canceled, image.Name)
+		if builder.stopped != nil {
+			builder.stopped <- image.Name
+		}
 	}
 	return ctx.Err()
 }
@@ -197,7 +202,7 @@ func TestImageReconcilerCancelsARunningImageThatLeavesThePolicy(t *testing.T) {
 		return vm.Image{Name: name, CacheImage: true, MemorySnapshot: true}
 	}
 	store := &fakeImageStore{policies: []vm.Image{warmImage("kept"), warmImage("dropped")}}
-	builder := &fakeMemorySnapshotBuilder{started: make(chan string, 10), release: make(chan struct{})}
+	builder := &fakeMemorySnapshotBuilder{started: make(chan string, 10), release: make(chan struct{}), stopped: make(chan string, 10)}
 	reconciler := NewImageReconciler(store, store, builder, fakeVirtualMachineKernels{}, time.Hour, ImageConfig{Telemetry: telemetry.NewRegistry(nil)})
 
 	finished := make(chan struct{})
@@ -212,6 +217,16 @@ func TestImageReconcilerCancelsARunningImageThatLeavesThePolicy(t *testing.T) {
 	reconciler.Wake()
 	if name := <-builder.started; name != "added" {
 		t.Fatalf("started %s, want added", name)
+	}
+	// The pass can start the added image before it handles the wake, so wait for
+	// the cancel before the release lets the dropped build finish.
+	select {
+	case name := <-builder.stopped:
+		if name != "dropped" {
+			t.Fatalf("canceled %s, want dropped", name)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the wake did not cancel the dropped build")
 	}
 	close(builder.release)
 	<-finished

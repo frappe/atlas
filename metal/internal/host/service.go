@@ -99,7 +99,10 @@ type Dependencies struct {
 	VirtualMachines       VirtualMachineSource
 	Storage               StorageCapacitySource
 	MigrationReservations MigrationReservations
-	Reserve               Reserve
+	// WakeReservations returns the memory of admitted Sleepy VM wakes that the
+	// VM list does not count yet. Nil means none.
+	WakeReservations func() int
+	Reserve          Reserve
 	// Wake starts a reconcile pass, so new controller state is applied at once
 	// instead of at the next tick.
 	Wake func()
@@ -123,6 +126,7 @@ type Service struct {
 	virtualMachines       VirtualMachineSource
 	storage               StorageCapacitySource
 	migrationReservations MigrationReservations
+	wakeReservations      func() int
 	reserve               Reserve
 	wake                  func()
 
@@ -147,6 +151,7 @@ func NewService(dependencies Dependencies) (*Service, error) {
 		virtualMachines:         dependencies.VirtualMachines,
 		storage:                 dependencies.Storage,
 		migrationReservations:   dependencies.MigrationReservations,
+		wakeReservations:        dependencies.WakeReservations,
 		reserve:                 dependencies.Reserve,
 		wake:                    dependencies.Wake,
 		storageOvercommitFactor: 1,
@@ -187,12 +192,13 @@ func (service *Service) Synchronize(ctx context.Context, desired DesiredState) (
 
 	service.wake()
 
+	wakeReservedMiB := service.wakeReservedMemoryMiB()
 	virtualMachines, invalidVirtualMachineIDs, err := service.virtualMachines.List(ctx)
 	if err != nil {
 		return SyncResult{}, fmt.Errorf("list virtual machine reservations: %w", err)
 	}
 
-	capacity, err := service.capacityOf(ctx, virtualMachines, invalidVirtualMachineIDs)
+	capacity, err := service.reportedCapacityOf(ctx, virtualMachines, invalidVirtualMachineIDs, wakeReservedMiB)
 	if err != nil {
 		return SyncResult{}, err
 	}
@@ -225,16 +231,18 @@ func (service *Service) Synchronize(ctx context.Context, desired DesiredState) (
 // the smaller of free pool space and the pool size less every provisioned disk,
 // because thin disks can grow to their full size.
 func (service *Service) Capacity(ctx context.Context) (Capacity, error) {
+	wakeReservedMiB := service.wakeReservedMemoryMiB()
 	virtualMachines, invalidVirtualMachineIDs, err := service.virtualMachines.List(ctx)
 	if err != nil {
 		return Capacity{}, fmt.Errorf("list virtual machine reservations: %w", err)
 	}
 
-	return service.capacityOf(ctx, virtualMachines, invalidVirtualMachineIDs)
+	return service.reportedCapacityOf(ctx, virtualMachines, invalidVirtualMachineIDs, wakeReservedMiB)
 }
 
 // AvailableMemoryMiB returns the memory a waking VM can use. Unlike Capacity,
 // it fails when a VM record is unreadable, because that VM's memory is unknown.
+// It does not subtract wake reservations, because admitWake subtracts them.
 func (service *Service) AvailableMemoryMiB(ctx context.Context) (int, error) {
 	virtualMachines, invalidVirtualMachineIDs, err := service.virtualMachines.List(ctx)
 	if err != nil {
@@ -246,6 +254,27 @@ func (service *Service) AvailableMemoryMiB(ctx context.Context) (int, error) {
 
 	capacity, err := service.capacityOf(ctx, virtualMachines, nil)
 	return capacity.AvailableMemoryMiB, err
+}
+
+// reportedCapacityOf is the capacity that Atlas placement, VM resizes and incoming
+// migrations see. It also subtracts admitted wakes, so none of them can take
+// memory that a waking VM is about to use. Callers read wakeReservedMiB before
+// they list the VMs. A wake records the VM before it drops its reservation, so a
+// wake that finishes in between is counted twice, never zero times.
+func (service *Service) reportedCapacityOf(ctx context.Context, virtualMachines []vm.Information, invalidVirtualMachineIDs []string, wakeReservedMiB int) (Capacity, error) {
+	capacity, err := service.capacityOf(ctx, virtualMachines, invalidVirtualMachineIDs)
+	if err != nil {
+		return capacity, err
+	}
+	capacity.AvailableMemoryMiB = max(capacity.AvailableMemoryMiB-wakeReservedMiB, 0)
+	return capacity, nil
+}
+
+func (service *Service) wakeReservedMemoryMiB() int {
+	if service.wakeReservations == nil {
+		return 0
+	}
+	return service.wakeReservations()
 }
 
 // capacityOf reports capacity against reservations the caller already listed.
