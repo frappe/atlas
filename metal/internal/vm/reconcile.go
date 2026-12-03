@@ -154,7 +154,26 @@ func (manager *Manager) reconcileActive(
 	if err != nil {
 		return err
 	}
+	if isWaking(desired, observed, status) && !manager.isWaitingForTraffic(desired, observed) {
+		// A held wake keeps its pending change, so a later pass tries it again.
+		if !manager.admitWake(ctx, desired) {
+			return nil
+		}
+		defer manager.releaseWake(desired.ID)
+
+		// Without its saved state the VM cold boots, so host capacity must count it before a later step can fail.
+		if discardSavedState {
+			observed.SleepState = SleepStateAwake
+			if err := manager.store.writeObserved(desired.ID, observed); err != nil {
+				return err
+			}
+		}
+	}
 	status, reconcileComplete, err := manager.reconcileSavedState(ctx, desired, machine, &observed, operationID, status)
+	if observed.SleepState == SleepStateAwake {
+		// An awake VM counts in host capacity, so a kept reservation would count it twice.
+		manager.releaseWake(desired.ID)
+	}
 	if err != nil || reconcileComplete {
 		return err
 	}

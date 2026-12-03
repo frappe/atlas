@@ -36,6 +36,18 @@ Requests through a TCP connection that the VM started do not count, so a reverse
 
 All other UDP counts as a request, so a VM that calls another UDP service can stay awake.
 
+### Wake memory check
+
+Before Metal gives a sleeping VM its memory back, it checks host memory. The check uses the same available memory that Metal reports to Atlas, minus the memory of other wakes that it admitted but that have not resumed yet. One lock orders all checks on a host, so many wakes at the same time cannot use the same memory.
+
+When memory is short, Metal holds the wake. The VM stays asleep and keeps its wake request, and the next reconcile pass, 5 seconds later, tries again. The request of the client waits or times out. All other VMs on the host are safe from the kernel out-of-memory killer.
+
+To free memory, Metal asks the awake sleepy VMs that have been idle longest to sleep now, before their idle timeout. It asks for VMs that cover the missing memory. It does not ask a VM that had a request in the last 30 seconds. If that VM gets a request before it sleeps, it stays awake, and the next held wake selects another VM.
+
+Metal can fail to read host memory, for example when a VM record is unreadable. Then the wake goes ahead without the check, and Metal logs a warning.
+
+[Automatic host rebalancing](#automatic-host-rebalancing) in Atlas moves VMs away from a host that stays above 80%, so held wakes are a short-term state.
+
 ## What the state looks like
 
 | Record | While sleeping |
@@ -210,12 +222,14 @@ Because most sleepy VMs are asleep at any time, the `balanced` strategy divides 
 - A `metald` restart resets the idle clock, so a VM can sleep later than expected, never earlier.
 - A start resets the idle clock. Boot traffic is not a request, so set a timeout longer than the guest's boot.
 - **Work without requests does not keep a VM awake.** A job in the guest pauses at the idle timeout and continues after the next wake. Set a timeout longer than such jobs.
+- **A full host holds wakes and sleeps idle VMs early.** See [wake memory check](#wake-memory-check).
 
 To check a sleepy VM, see [Automatic idle shutdown](../operate/metal.md#automatic-idle-shutdown-does-not-stop-or-restore-a-vm) in the Metal runbook.
 
 ::: details Source code and tests
 
 - [Idle watcher](../../metal/internal/vm/idle_watcher.go) decides when to save and when to restore.
+- [Wake admission](../../metal/internal/vm/wake_admission.go) holds a wake that does not fit in host memory and selects idle VMs to sleep early.
 - [Traffic monitor](../../metal/internal/network/traffic/monitor.go) and [eBPF program](../../metal/internal/network/traffic/bpf/track_traffic.c) record host-to-guest traffic.
 - [Firecracker machine](../../metal/internal/firecracker/machine.go) saves and restores the VM state.
 - [Placement strategies](../../atlas/vm/core/placement/strategies/balanced.py) apply the sleepy pools and overcommit factor.
