@@ -132,7 +132,7 @@ func NewManager(configuration ManagerConfig, dependencies ManagerDependencies) (
 		temporaryUserIDs:     make(map[uint32]bool),
 		temporaryIdentifiers: make(map[string]bool),
 		availableMemory:      dependencies.AvailableMemory,
-		wakeAdmission:        wakeAdmission{admitted: make(map[string]int), evictions: make(map[string]eviction)},
+		wakeAdmission:        wakeAdmission{admitted: make(map[string]int), held: make(map[string]heldWake), evictions: make(map[string]eviction)},
 	}
 	if err := manager.loadWireGuardGatewayRoutes(); err != nil {
 		return nil, fmt.Errorf("load WireGuard gateway routes: %w", err)

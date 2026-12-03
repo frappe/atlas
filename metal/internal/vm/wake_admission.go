@@ -16,15 +16,23 @@ const (
 
 	// evictionTimeout forgets an early sleep request that its VM never acted on.
 	evictionTimeout = time.Minute
+
+	// heldWakeTimeout forgets a held wake that no reconcile pass tried again, such as one of a deleted VM.
+	heldWakeTimeout = 30 * time.Second
 )
 
 // wakeAdmission keeps waking Sleepy VMs within host memory. It holds what the
-// records do not show yet: admitted wakes that have not resumed, and awake VMs
-// asked to sleep early that still hold their memory.
+// records do not show yet: admitted wakes that have not resumed, held wakes,
+// and awake VMs asked to sleep early that still hold their memory.
 type wakeAdmission struct {
 	mutex     sync.Mutex
 	admitted  map[string]int
+	held      map[string]heldWake
 	evictions map[string]eviction
+}
+
+type heldWake struct {
+	since, lastTry time.Time
 }
 
 type eviction struct {
@@ -62,13 +70,23 @@ func (manager *Manager) admitWake(ctx context.Context, desired DesiredRecord) bo
 	}
 	if availableMiB >= memoryMiB {
 		admission.admitted[desired.ID] = memoryMiB
+		delete(admission.held, desired.ID)
 		return true
 	}
+
+	now := time.Now()
+	held, wasHeld := admission.held[desired.ID]
+	if !wasHeld {
+		held.since = now
+	}
+	held.lastTry = now
+	admission.held[desired.ID] = held
 
 	shortfallMiB := memoryMiB - availableMiB - admission.pendingEvictionMiB()
 	if shortfallMiB > 0 {
 		for _, candidate := range chooseEvictions(manager.evictionCandidates(admission), shortfallMiB) {
 			admission.evictions[candidate.id] = eviction{memoryMiB: candidate.memoryMiB, requestedAt: time.Now()}
+			manager.telemetry.Count("metal_vm_early_sleeps_total", 1, nil)
 			manager.logger.InfoContext(ctx, "asked an idle Sleepy VM to sleep to free memory for a wake",
 				"virtual_machine_id", candidate.id, "waking_virtual_machine_id", desired.ID,
 				"idle_seconds", int(candidate.idleFor.Seconds()))
@@ -82,6 +100,24 @@ func (manager *Manager) releaseWake(virtualMachineID string) {
 	manager.wakeAdmission.mutex.Lock()
 	defer manager.wakeAdmission.mutex.Unlock()
 	delete(manager.wakeAdmission.admitted, virtualMachineID)
+}
+
+// heldWakes forgets held wakes that no pass tried again, and returns how long each other one waits.
+func (manager *Manager) heldWakes() map[string]time.Duration {
+	admission := &manager.wakeAdmission
+	admission.mutex.Lock()
+	defer admission.mutex.Unlock()
+
+	now := time.Now()
+	waiting := make(map[string]time.Duration, len(admission.held))
+	for identifier, held := range admission.held {
+		if now.Sub(held.lastTry) > heldWakeTimeout {
+			delete(admission.held, identifier)
+			continue
+		}
+		waiting[identifier] = now.Sub(held.since)
+	}
+	return waiting
 }
 
 // isEvictionRequested reports whether a wake asked this VM to sleep early.
