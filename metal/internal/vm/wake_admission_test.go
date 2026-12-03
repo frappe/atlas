@@ -1,0 +1,131 @@
+package vm
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestAHeldWakeKeepsTheVMAsleepUntilMemoryFrees(t *testing.T) {
+	manager, runtime, storage, _ := sleepRestoreManager(t, SleepStateSleeping)
+	var availableMiB atomic.Int64
+	availableMiB.Store(1024)
+	manager.availableMemory = func(context.Context) (int, error) { return int(availableMiB.Load()), nil }
+
+	if err := wakeTestSleep(t.Context(), manager); err != nil {
+		t.Fatal(err)
+	}
+	information, err := manager.Information(t.Context(), "vm-1")
+	if err != nil || information.SleepState != SleepStateSleeping || runtime.restores != 0 {
+		t.Fatalf("a wake without memory resumed the VM: %+v, restores=%d, %v", information, runtime.restores, err)
+	}
+	if !manager.HasPendingChange("vm-1") {
+		t.Fatal("a held wake lost its pending change")
+	}
+
+	availableMiB.Store(4096)
+	// Host capacity counts the VM once it is recorded awake, so a kept reservation would count it twice.
+	storage.onDiskUsage = func() {
+		if len(manager.wakeAdmission.admitted) != 0 {
+			t.Error("a restored VM kept its reservation after its awake state was written")
+		}
+	}
+	if err := reconcileSleeping(t.Context(), manager, "vm-1"); err != nil {
+		t.Fatal(err)
+	}
+	information, err = manager.Information(t.Context(), "vm-1")
+	if err != nil || information.State != StateRunning || information.SleepState != SleepStateAwake || runtime.restores != 1 {
+		t.Fatalf("the wake did not resume after memory freed: %+v, restores=%d, %v", information, runtime.restores, err)
+	}
+	if len(manager.wakeAdmission.admitted) != 0 {
+		t.Fatalf("a finished wake kept its reservation: %v", manager.wakeAdmission.admitted)
+	}
+}
+
+func TestARestartOfASleepingVMCountsInHostCapacityBeforeItBoots(t *testing.T) {
+	manager, runtime, storage, _ := sleepRestoreManager(t, SleepStateSleeping)
+	manager.availableMemory = func(context.Context) (int, error) { return 4096, nil }
+	storage.onDiskUsage = func() {
+		information, err := manager.Information(t.Context(), "vm-1")
+		if err != nil || information.SleepState != SleepStateAwake || len(manager.wakeAdmission.admitted) != 0 {
+			t.Errorf("a booted VM is neither recorded awake nor reserved: %+v, %v", information, err)
+		}
+	}
+
+	if err := manager.RequestRestart(t.Context(), "vm-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Reconcile(t.Context(), "vm-1"); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.starts != 1 || runtime.state != StateRunning {
+		t.Fatalf("restart left the VM asleep: %+v", runtime)
+	}
+}
+
+func TestConcurrentWakesNeverReserveMoreThanAvailableMemory(t *testing.T) {
+	manager, _, _, _ := newTestManager(t)
+	manager.availableMemory = func(context.Context) (int, error) { return 4096, nil }
+
+	var admitted atomic.Int32
+	var group sync.WaitGroup
+	for index := range 10 {
+		group.Go(func() {
+			desired := DesiredRecord{ID: fmt.Sprintf("vm-%d", index), Specification: Specification{MemoryMiB: 1024}}
+			if manager.admitWake(t.Context(), desired) {
+				admitted.Add(1)
+			}
+		})
+	}
+	group.Wait()
+	if admitted.Load() != 4 {
+		t.Fatalf("admitted %d wakes of 1 GiB into 4 GiB", admitted.Load())
+	}
+
+	var released string
+	for identifier := range manager.wakeAdmission.admitted {
+		released = identifier
+	}
+	manager.releaseWake(released)
+	if !manager.admitWake(t.Context(), DesiredRecord{ID: "vm-late", Specification: Specification{MemoryMiB: 1024}}) {
+		t.Fatal("a released reservation did not free memory for the next wake")
+	}
+}
+
+func TestAFailedMemoryCheckDoesNotHoldTheWake(t *testing.T) {
+	manager, _, _, _ := newTestManager(t)
+	manager.availableMemory = func(context.Context) (int, error) { return 0, errors.New("records are unreadable") }
+	if !manager.admitWake(t.Context(), DesiredRecord{ID: "vm-1", Specification: Specification{MemoryMiB: 1024}}) {
+		t.Fatal("a failed memory check held the wake")
+	}
+}
+
+func TestChooseEvictionsTakesTheLongestIdleUntilTheShortfallIsCovered(t *testing.T) {
+	candidates := []evictionCandidate{
+		{id: "recent", memoryMiB: 4096, idleFor: time.Minute},
+		{id: "oldest", memoryMiB: 1024, idleFor: time.Hour},
+		{id: "older", memoryMiB: 1024, idleFor: 10 * time.Minute},
+	}
+	for _, test := range []struct {
+		shortfallMiB int
+		want         []string
+	}{
+		{shortfallMiB: 0, want: nil},
+		{shortfallMiB: 1024, want: []string{"oldest"}},
+		{shortfallMiB: 1500, want: []string{"oldest", "older"}},
+		{shortfallMiB: 9000, want: []string{"oldest", "older", "recent"}},
+	} {
+		var chosen []string
+		for _, candidate := range chooseEvictions(slices.Clone(candidates), test.shortfallMiB) {
+			chosen = append(chosen, candidate.id)
+		}
+		if !slices.Equal(chosen, test.want) {
+			t.Fatalf("shortfall %d MiB chose %v, want %v", test.shortfallMiB, chosen, test.want)
+		}
+	}
+}

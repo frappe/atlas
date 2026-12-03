@@ -221,6 +221,21 @@ func (service *Service) Capacity(ctx context.Context) (Capacity, error) {
 	return service.capacityOf(ctx, virtualMachines, invalidVirtualMachineIDs)
 }
 
+// AvailableMemoryMiB returns the memory a waking VM can use. Unlike Capacity,
+// it fails when a VM record is unreadable, because that VM's memory is unknown.
+func (service *Service) AvailableMemoryMiB(ctx context.Context) (int, error) {
+	virtualMachines, invalidVirtualMachineIDs, err := service.virtualMachines.List(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("list virtual machine reservations: %w", err)
+	}
+	if len(invalidVirtualMachineIDs) > 0 {
+		return 0, fmt.Errorf("virtual machine records are unreadable: %v", invalidVirtualMachineIDs)
+	}
+
+	capacity, err := service.capacityOf(ctx, virtualMachines, nil)
+	return capacity.AvailableMemoryMiB, err
+}
+
 // capacityOf reports capacity against reservations the caller already listed.
 // Incoming destinations reserve capacity before their data arrives. A VM whose
 // records cannot be read holds an unknown shape, so the host offers nothing.
