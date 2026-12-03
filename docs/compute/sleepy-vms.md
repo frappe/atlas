@@ -182,20 +182,20 @@ Every minute, Atlas checks ready sleepy hosts, including hosts in maintenance. I
 | Resource | Used share |
 | --- | --- |
 | Awake memory | The configured memory of VMs that run, pause, boot, or failed, divided by host memory. It does not use guest RSS or the sleepy memory overcommit factor. |
-| Disk | Pool total minus pool available from the host sample. Metal counts the full provisioned size of each VM disk and the pool reserve as used. |
+| Disk | Real pool use from the host sample, divided by the pool size. Thin VM disks count only the data that they hold. A host whose metald does not report real use gets no disk pressure. |
 
 A host above 80% on either resource starts a rebalance. Atlas moves VMs until the projected share of the source is 75% or less. The gap stops a host from switching on and off at each check.
 
 | Resource over 75% | VMs that move | Order |
 | --- | --- | --- |
 | Awake memory | Running sleepy VMs, then sleepers | Running VMs: fewest completed migrations in the last 24 hours, then largest memory. Sleepers: largest memory. |
-| Disk only | Sleepers (sleeping, deep-sleeping, or coma) | Largest disk |
+| Disk only | Sleepers (sleeping, deep-sleeping, or coma) | Most data on disk |
 
 Paused VMs count toward pressure but do not move automatically. There is no fixed VM-count cap.
 
 Atlas submits a selected-only [Metal Server Drain](migration.md#drain-a-host) with four parallel migrations, memory snapshots enabled, and disk-only fallback disabled. Automatic drains leave the source maintenance flag unchanged. Manual drains keep their normal maintenance behavior.
 
-Destinations must be ready sleepy hosts outside maintenance. After the batch, a destination must stay at 75% or less of memory and disk. Destination memory counts the full memory of each moved VM. Atlas also checks affinity and memory compatibility through the existing placement and migration code. Planning counts the whole batch and existing incoming reservations. Placement rechecks capacity under its normal lock.
+Destinations must be ready sleepy hosts outside maintenance. After the batch, a destination must stay at 75% or less of memory and of real disk use. Destination memory counts the full memory of each moved VM. Atlas also checks affinity and memory compatibility through the existing placement and migration code. Planning counts the whole batch and existing incoming reservations. Placement rechecks capacity under its normal lock.
 
 When a VM finds no destination and the whole sleepy pool is above 75% on memory or disk, Atlas queues one new sleepy host. This needs auto-spawn and **Use Dedicated Sleepy VM Hosts** in Atlas Settings. Atlas starts no second host while one is pending.
 

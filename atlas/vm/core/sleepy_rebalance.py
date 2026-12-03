@@ -13,15 +13,13 @@ from atlas.vm.core.metal_client import MetalClient
 from atlas.vm.core.metal_models import MetalVirtualMachine
 from atlas.vm.core.placement import AffinityRules, PlacementRequirements
 from atlas.vm.core.placement.capacity_expansion import enqueue_capacity_expansion
-from atlas.vm.core.placement.context import CAPACITY_MAXIMUM_AGE, PlacementContext
+from atlas.vm.core.placement.context import CAPACITY_MAXIMUM_AGE, SLEEPY_TARGET_PERCENT, PlacementContext
 from atlas.vm.core.placement.models import HostUsage
 from atlas.vm.core.placement.transaction import use_read_committed
 from atlas.vm.core.vm_migration import MigrationService
 
 # A host above this share of awake memory or disk starts a rebalance.
 PRESSURE_PERCENT = 80
-# A rebalance moves VMs until the source is at this share, and fills no destination above it.
-TARGET_PERCENT = 75
 # Metal holds memory for a VM that runs, pauses, boots, or that it retries after a failure.
 AWAKE_STATUSES = frozenset({"running", "paused", "created", "failed"})
 
@@ -53,7 +51,7 @@ class SleepyHostRebalance:
 		samples = frappe.get_all(
 			"Metal Server Usage",
 			filters={"server": server_name, "creation": (">=", cutoff)},
-			fields=["creation", "total_memory_mib", "total_storage_mib", "available_storage_mib"],
+			fields=["creation", "total_memory_mib", "total_storage_mib", "used_storage_mib"],
 			order_by="creation desc",
 			limit=1,
 		)
@@ -83,7 +81,6 @@ class SleepyHostRebalance:
 			report.awake_memory_mib = sum(
 				machine.memory_mib for machine in machines if states[machine.name] in AWAKE_STATUSES
 			)
-			report.used_storage_mib = report.total_storage_mib - report.available_storage_mib
 		self.pressure_reports[server_name] = report
 		return report
 
@@ -107,10 +104,10 @@ class SleepyHostRebalance:
 
 		if information.observed.state == "stopped":
 			return information.observed.sleep_state in {"sleeping", "deep-sleeping", "coma"} and _is_over(
-				report, report.awake_memory_mib, report.used_storage_mib, TARGET_PERCENT
+				report, report.awake_memory_mib, report.used_storage_mib, SLEEPY_TARGET_PERCENT
 			)
 		return information.observed.state == "running" and _exceeds(
-			report.awake_memory_mib, report.total_memory_mib, TARGET_PERCENT
+			report.awake_memory_mib, report.total_memory_mib, SLEEPY_TARGET_PERCENT
 		)
 
 	@cached_property
@@ -149,6 +146,7 @@ class SleepyHostRebalance:
 			information = client.get_virtual_machine(machine.name)
 			if self.is_eligible(information):
 				machine.is_running = information.observed.state == "running"
+				machine.disk_used_mib = information.observed.disk.used_mib
 				candidates.append(machine)
 		counts = Counter(
 			frappe.get_all(
@@ -162,8 +160,8 @@ class SleepyHostRebalance:
 		)
 		size_field = (
 			"memory_mib"
-			if _exceeds(report.awake_memory_mib, report.total_memory_mib, TARGET_PERCENT)
-			else "disk_mib"
+			if _exceeds(report.awake_memory_mib, report.total_memory_mib, SLEEPY_TARGET_PERCENT)
+			else "disk_used_mib"
 		)
 		return sorted(
 			candidates,
@@ -211,7 +209,7 @@ class SleepyHostRebalance:
 			key=lambda host: (
 				max(
 					self.pressure_reports[host.name].awake_memory_mib / host.total.memory_mib,
-					(host.total.storage_mib - host.free.storage_mib) / host.total.storage_mib,
+					host.used_storage_mib / host.total.storage_mib,
 				),
 				host.name,
 			),
@@ -244,7 +242,7 @@ class SleepyHostRebalance:
 			destinations.update(host.name for host in targets)
 			self._planned_memory[targets[0].name] += machine.memory_mib
 			self._planned_disk[targets[0].name] += machine.disk_mib
-			used_storage -= machine.disk_mib
+			used_storage -= machine.disk_used_mib
 			if machine.is_running:
 				awake_memory -= machine.memory_mib
 		return selected, sorted(destinations)
@@ -257,9 +255,19 @@ class SleepyHostRebalance:
 			return False
 
 		pool = PlacementContext(self.placement_requirements(self.unplaced, AffinityRules()), 1.0).usage
-		return _exceeds(
-			pool.total.memory_mib - pool.free.memory_mib, pool.total.memory_mib, TARGET_PERCENT
-		) or _exceeds(pool.total.storage_mib - pool.free.storage_mib, pool.total.storage_mib, TARGET_PERCENT)
+		used_storage_mib = sum(host.used_storage_mib for host in pool.hosts)
+		has_provisioned_room = any(
+			host.free.storage_mib >= self.unplaced.disk_mib
+			for host in pool.hosts
+			if host.name != self.server.name
+		)
+		return (
+			_exceeds(
+				pool.total.memory_mib - pool.free.memory_mib, pool.total.memory_mib, SLEEPY_TARGET_PERCENT
+			)
+			or _exceeds(used_storage_mib, pool.total.storage_mib, SLEEPY_TARGET_PERCENT)
+			or not has_provisioned_room
+		)
 
 	def placement_requirements(self, machine: frappe._dict, rules: AffinityRules) -> PlacementRequirements:
 		return PlacementRequirements(
@@ -279,10 +287,8 @@ class SleepyHostRebalance:
 		memory = machine.memory_mib + self._planned_memory[host.name]
 		disk = machine.disk_mib + self._planned_disk[host.name]
 		used_memory = max(report.awake_memory_mib, host.total.memory_mib - host.free.memory_mib)
-		used_storage = host.total.storage_mib - host.free.storage_mib
 		return (
-			not _exceeds(used_memory + memory, host.total.memory_mib, TARGET_PERCENT)
-			and not _exceeds(used_storage + disk, host.total.storage_mib, TARGET_PERCENT)
+			not _exceeds(used_memory + memory, host.total.memory_mib, SLEEPY_TARGET_PERCENT)
 			and host.free.memory_mib >= memory
 			and host.free.storage_mib >= disk
 		)
@@ -361,9 +367,11 @@ def _relieves_pressure(
 	machine: frappe._dict, report: frappe._dict, awake_memory_mib: int, used_storage_mib: int
 ) -> bool:
 	"""Moving a running VM frees memory now. Moving a sleeper frees disk and future wake memory."""
-	if _exceeds(awake_memory_mib, report.total_memory_mib, TARGET_PERCENT):
+	if _exceeds(awake_memory_mib, report.total_memory_mib, SLEEPY_TARGET_PERCENT):
 		return True
-	return not machine.is_running and _exceeds(used_storage_mib, report.total_storage_mib, TARGET_PERCENT)
+	return not machine.is_running and _exceeds(
+		used_storage_mib, report.total_storage_mib, SLEEPY_TARGET_PERCENT
+	)
 
 
 def _is_over(report: frappe._dict, memory_mib: int, storage_mib: int, percent: int) -> bool:
