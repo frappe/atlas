@@ -42,6 +42,8 @@ type testHostDependencies struct {
 	invalid             []string
 	gatewayRoutes       []vm.Route
 	wakeCount           int
+	// onList, when set, runs after List reads the VM records.
+	onList func()
 }
 
 func (*testHostDependencies) EnsureHooks(context.Context) error { return nil }
@@ -72,7 +74,11 @@ func (dependencies *testHostDependencies) PrivateNetworkMAC() (string, error) {
 }
 
 func (dependencies *testHostDependencies) List(context.Context) ([]vm.Information, []string, error) {
-	return append([]vm.Information(nil), dependencies.virtualMachines...), dependencies.invalid, nil
+	virtualMachines := append([]vm.Information(nil), dependencies.virtualMachines...)
+	if dependencies.onList != nil {
+		dependencies.onList()
+	}
+	return virtualMachines, dependencies.invalid, nil
 }
 
 func (dependencies *testHostDependencies) SetWireGuardGatewayRoutes(_ context.Context, routes []vm.Route) error {
@@ -153,10 +159,11 @@ func TestCapacityCountsProvisionedDisks(t *testing.T) {
 
 func TestReportedCapacitySubtractsWakeReservationsButWakeAdmissionDoesNot(t *testing.T) {
 	dependencies := &testHostDependencies{}
+	reservedMiB := 256
 	service, err := NewService(Dependencies{
 		WireGuard: dependencies, Images: dependencies, GatewayRoutes: dependencies,
 		VirtualMachines: dependencies, Storage: dependencies, Wake: func() {},
-		WakeReservations: func() int { return 256 },
+		WakeReservations: func() int { return reservedMiB },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -167,6 +174,9 @@ func TestReportedCapacitySubtractsWakeReservationsButWakeAdmissionDoesNot(t *tes
 	}
 	// Leave 1 GiB uncommitted, so the result does not depend on host MemAvailable.
 	dependencies.virtualMachines = []vm.Information{{ID: "vm-00001", State: vm.StateRunning, MemoryMiB: capacity.TotalMemoryMiB - 1024}}
+	// The wake finishes after List read the records: the listed records miss the
+	// VM, and the reservation is gone. Capacity must still count the wake.
+	dependencies.onList = func() { reservedMiB = 0 }
 
 	capacity, err = service.Capacity(t.Context())
 	if err != nil {

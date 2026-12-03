@@ -131,13 +131,18 @@ func TestAnEarlySleepRequestShortensTheIdleTimeoutUntilThePassEnds(t *testing.T)
 	}
 }
 
-func TestAFailedAwakeWriteAfterARestoreKeepsTheWakeReservation(t *testing.T) {
+func TestAFailedAwakeWriteKeepsTheWakeReservationUntilTheNextPassRecordsTheVM(t *testing.T) {
 	manager, runtime, _, _ := sleepRestoreManager(t, SleepStateSleeping)
 	manager.availableMemory = func(context.Context) (int, error) { return 4096, nil }
 	// Firecracker holds the memory once the restore returns. A directory in place
 	// of the observed record makes the awake write fail after that point.
 	observedPath := manager.store.observedPath("vm-1")
+	var sleepingRecord []byte
 	runtime.onRestore = func() {
+		var err error
+		if sleepingRecord, err = os.ReadFile(observedPath); err != nil {
+			t.Error(err)
+		}
 		if err := os.Remove(observedPath); err != nil {
 			t.Error(err)
 		}
@@ -154,6 +159,21 @@ func TestAFailedAwakeWriteAfterARestoreKeepsTheWakeReservation(t *testing.T) {
 	}
 	if manager.WakeReservedMemoryMiB() != 2048 {
 		t.Fatalf("host capacity sees %d MiB of wake reservations, want 2048", manager.WakeReservedMemoryMiB())
+	}
+
+	// The next pass records the running VM awake, so host capacity counts it and
+	// the reservation must go.
+	if err := os.RemoveAll(observedPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(observedPath, sleepingRecord, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Reconcile(t.Context(), "vm-1"); err != nil {
+		t.Fatal(err)
+	}
+	if manager.hasWakeReservation("vm-1") {
+		t.Fatal("a recorded VM kept its wake reservation, so host capacity counts it twice")
 	}
 }
 

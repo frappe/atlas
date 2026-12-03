@@ -114,7 +114,7 @@ func (manager *Manager) releaseWake(virtualMachineID string) {
 // settleWake runs at the end of each reconcile pass. It drops the reservation of
 // a wake whose VM holds no memory, such as after a failed restore, a stop or a
 // delete. A VM that runs without an awake record keeps it until a later pass
-// writes the record.
+// writes the record and releases it.
 func (manager *Manager) settleWake(ctx context.Context, desired DesiredRecord, observed ObservedRecord) {
 	if !manager.hasWakeReservation(desired.ID) {
 		return
