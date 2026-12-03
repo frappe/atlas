@@ -125,7 +125,7 @@ Change the model before you change the code that it covers. Then:
 2. Break the rule on purpose, for example remove a lock or reorder two writes, and confirm that TLC finds it. A model that passes with the bug is too coarse.
 3. Add a Go test that fails without the code change.
 
-A pull request that changes a `.tla` or `.cfg` file gets the `formal-model` label. A [code owner](../../.github/CODEOWNERS) of `metal/formal/` must approve it.
+A pull request that changes a `.tla` or `.cfg` file gets the `formal-model` label. A code owner of `metal/formal/` in `.github/CODEOWNERS` must approve it.
 
 Do not weaken a rule to make a model pass. Add a rule with `INVARIANT` for safety or `PROPERTY` for liveness in each config of the model.
 
