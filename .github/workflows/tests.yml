@@ -196,9 +196,15 @@ jobs:
         if: steps.changes.outputs.matched == 'true'
         run: go test -race -coverprofile=coverage.out ./...
 
+      # TLC reads only the models and the page with their charts, so a Go change skips it.
+      - name: Find the formal model changes
+        id: formal-changes
+        working-directory: ${{ github.workspace }}
+        run: .github/scripts/changed-paths.sh '^(metal/formal/|docs/develop/formal-models\.md$|\.github/(workflows/tests\.yml|scripts/changed-paths\.sh)$)'
+
       # formal/tlc.py pins the jar version and SHA-256, so a change to it downloads the jar again.
       - name: Cache the TLA+ tools
-        if: steps.changes.outputs.matched == 'true'
+        if: steps.formal-changes.outputs.matched == 'true'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: metal/formal/.tmp/tla2tools.jar
@@ -207,7 +213,7 @@ jobs:
       # TLC checks the PlusCal models in formal/. The runner image has Java. The
       # slow <Model>Full.cfg configs run only locally: see formal/README.md.
       - name: Check the formal models
-        if: steps.changes.outputs.matched == 'true'
+        if: steps.formal-changes.outputs.matched == 'true'
         run: python3 formal/tlc.py check --quick && python3 formal/tlc.py docs --check
 
       - name: Upload the coverage report
