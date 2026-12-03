@@ -37,6 +37,7 @@ Tests sit beside the code as `test_*.py`.
 | Daemon startup and config | [Daemon and API](../region/metald.md) | [metald](../../metal/cmd/metald/SPEC.md) | [Daemon entry](../../metal/cmd/metald/main.go) |
 | HTTP API | [Daemon and API](../region/metald.md) | [API](../../metal/internal/api/SPEC.md) | [Routes](../../metal/internal/api/routes.go) |
 | VM records and reconcile | [Reconciliation](../compute/reconciliation.md) | [VM](../../metal/internal/vm/SPEC.md) | [Manager](../../metal/internal/vm/manager.go), [reconciler](../../metal/internal/vm/reconcile.go) |
+| Formal models | [Formal models](formal-models.md) | [README](../../metal/formal/README.md) | [Models](../../metal/formal/), [TLC script](../../metal/formal/tlc.py) |
 | Firecracker and systemd | [VM runtime](../compute/runtime.md) | [Firecracker](../../metal/internal/firecracker/SPEC.md) | [Machine](../../metal/internal/firecracker/machine.go) |
 | Disks, images, snapshots | [Storage](../storage/host-storage.md) | [Storage](../../metal/internal/storage/SPEC.md) | [Storage package](../../metal/internal/storage/) |
 | VM networking | [Networking](../networking/host-networking.md) | [Network](../../metal/internal/network/SPEC.md) | [Linux allocator](../../metal/internal/network/linux_allocator.go) |
