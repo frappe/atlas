@@ -40,6 +40,8 @@ All other UDP counts as a request, so a VM that calls another UDP service can st
 
 Before Metal gives a sleeping VM its memory back, it checks host memory. The check uses the same available memory that Metal reports to Atlas, minus the memory of other wakes that it admitted but that have not resumed yet. One lock orders all checks on a host, so many wakes at the same time cannot use the same memory.
 
+The reservation lasts until Metal records the VM as awake, also when a later step fails. Until then, Metal subtracts it from the capacity that it reports to Atlas, so a create, a resize or an incoming migration cannot take that memory.
+
 When memory is short, Metal holds the wake. The VM stays asleep and keeps its wake request, and the next reconcile pass, 5 seconds later, tries again. The request of the client waits or times out. All other VMs on the host are safe from the kernel out-of-memory killer.
 
 To free memory, Metal asks the awake sleepy VMs that have been idle longest to sleep now, before their idle timeout. It asks for VMs that cover the missing memory. It does not ask a VM that had a request in the last 30 seconds. If that VM gets a request before it sleeps, it stays awake, and the next held wake selects another VM.
@@ -162,6 +164,8 @@ Staging, compression, and uploads run in a separate pool of eight background wor
 ## Wake an offloaded VM
 
 Traffic and an explicit start use one restore path for all sleep states. For a VM in coma, Metal first recovers a missing disk. For either remote sleep state, it then recovers missing memory and calls the normal saved-state restore. It verifies artifact checksums and checkpoint metadata before use. A completed local download can be reused on retry.
+
+After the download, Metal records the VM as `sleeping`, before the guest resumes. Then only the memory on the host can resume. Firecracker uses it up when the resume succeeds, so a guest that writes to its disk and dies never resumes the old remote memory over that disk.
 
 Start returns `202` after it saves the wake request. Normal VM reconciliation restores memory that is on the host. VMs in deep sleep or coma restore in a separate pool of eight background workers, so a slow download does not delay other VMs. Poll the VM response for `observed.phase`, `observed.error`, and completion. A repeated pending start returns without waiting for the download. The daemon cancels and waits for restore workers at shutdown, and a saved wake request resumes after restart.
 
