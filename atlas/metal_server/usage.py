@@ -82,6 +82,7 @@ def sync_server(
 			get_wireguard_gateway_routes(),
 			unicast,
 			frappe.db.get_single_value("Atlas Settings", "wireguard_tunnel_count"),
+			server.storage_overcommit_factor,
 		)
 		values = get_usage_values(response.get("capacity"))
 		store_reported_states(server_name, response.get("virtual_machines"))
@@ -220,6 +221,9 @@ def get_usage_values(usage: object) -> dict[str, int]:
 	"""Return the capacity values to record from a Metal sync response."""
 	if not isinstance(usage, dict):
 		raise ValueError("Metal capacity response must be an object")
+
+	# A metald older than used storage omits it.
+	usage = {"used_storage_mib": 0} | usage
 	fields = (
 		"total_cpu_millicores",
 		"available_cpu_millicores",
@@ -228,6 +232,7 @@ def get_usage_values(usage: object) -> dict[str, int]:
 		"available_memory_mib",
 		"total_storage_mib",
 		"available_storage_mib",
+		"used_storage_mib",
 	)
 	if not all(
 		isinstance(usage.get(field), int) and not isinstance(usage[field], bool) and usage[field] >= 0

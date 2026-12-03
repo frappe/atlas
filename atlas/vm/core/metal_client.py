@@ -402,6 +402,7 @@ class MetalClient:
 		wireguard_gateway_routes: list[dict[str, str]],
 		unicast: bool,
 		wireguard_tunnel_count: int,
+		storage_overcommit_factor: float = 1.0,
 	) -> dict[str, Any]:
 		"""Exchange controller and host state."""
 		request = {
@@ -411,6 +412,7 @@ class MetalClient:
 			"wireguard_gateway_routes": wireguard_gateway_routes,
 			"unicast": unicast,
 			"wireguard_tunnel_count": wireguard_tunnel_count,
+			"storage_overcommit_factor": storage_overcommit_factor,
 		}
 		return self._request("POST", "/v1/sync", json=request, uncertain_on_failure=True)
 

@@ -181,7 +181,7 @@ Every minute, Atlas checks ready sleepy hosts, including hosts in maintenance. I
 
 | Resource | Used share |
 | --- | --- |
-| Awake memory | The configured memory of VMs that run, pause, boot, or failed, divided by host memory. It does not use guest RSS or the sleepy overcommit factor. |
+| Awake memory | The configured memory of VMs that run, pause, boot, or failed, divided by host memory. It does not use guest RSS or the sleepy memory overcommit factor. |
 | Disk | Pool total minus pool available from the host sample. Metal counts the full provisioned size of each VM disk and the pool reserve as used. |
 
 A host above 80% on either resource starts a rebalance. Atlas moves VMs until the projected share of the source is 75% or less. The gap stops a host from switching on and off at each check.
@@ -213,6 +213,14 @@ Sleepy VMs can live on their own hosts. With **Use Dedicated Sleepy VM Hosts** o
 
 Because most sleepy VMs are asleep at any time, the `balanced` strategy divides sleepy memory by `sleepy_vm_overcommit_factor` when it ranks hosts. The capacity check still uses real free memory. `spread-3` and `best-fit` pack sleepy VMs onto the fullest sleepy host. See [placement](placement.md#strategies).
 
+### Disk overcommit
+
+A thin VM disk holds less data than its size. **Sleepy VM Disk Overcommit Factor** in Atlas Settings lets VM disks on a sleepy host add up to that many times the pool. It needs **Use Dedicated Sleepy VM Hosts**. `1.0` turns overcommit off. Regular hosts never overcommit disk.
+
+Atlas sends the factor to each sleepy host on every sync. Metal applies it to the free storage that it reports, so placement, disk resizes and incoming migrations all use it. Free storage never exceeds the real free space of the pool.
+
+On a sleepy host, placement also keeps real pool use plus each new disk, at its full size, at 75% or less. A new VM then does not start a rebalance at once.
+
 ## Limits and recovery
 
 - **The first packet can be lost** while the VM wakes. Clients must retry, as they would on any network.
@@ -223,6 +231,7 @@ Because most sleepy VMs are asleep at any time, the `balanced` strategy divides 
 - A start resets the idle clock. Boot traffic is not a request, so set a timeout longer than the guest's boot.
 - **Work without requests does not keep a VM awake.** A job in the guest pauses at the idle timeout and continues after the next wake. Set a timeout longer than such jobs.
 - **A full host holds wakes and sleeps idle VMs early.** See [wake memory check](#wake-memory-check).
+- **Data growth can fill an overcommitted pool.** Rebalance moves sleepers above 80% real disk use. If guests write data faster than migrations move it, a full pool gives I/O errors to every VM on the host.
 
 To check a sleepy VM, see [Automatic idle shutdown](../operate/metal.md#automatic-idle-shutdown-does-not-stop-or-restore-a-vm) in the Metal runbook.
 
