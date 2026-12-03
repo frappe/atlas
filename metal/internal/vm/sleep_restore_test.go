@@ -138,6 +138,29 @@ func TestSleepRestoreKeepsAGuestThatResumedDespiteAnError(t *testing.T) {
 	}
 }
 
+func TestAGuestResumedFromARemoteCheckpointNeverCountsOnThatCheckpointAgain(t *testing.T) {
+	for _, state := range []SleepState{SleepStateDeepSleeping, SleepStateComa} {
+		t.Run(string(state), func(t *testing.T) {
+			manager, runtime, _, _ := sleepRestoreManager(t, state)
+			// The guest writes to its disk from here on. If it dies before the awake record,
+			// the remote memory no longer matches the disk, so the record must not offer it.
+			runtime.onRestore = func() {
+				observed, err := manager.store.readObserved("vm-1")
+				if err != nil || observed.hasRemoteSleepState() {
+					t.Errorf("the guest runs while the record still offers the remote checkpoint: %q, %v", observed.SleepState, err)
+				}
+			}
+
+			if err := wakeTestSleep(t.Context(), manager); err != nil {
+				t.Fatal(err)
+			}
+			if runtime.restores != 1 {
+				t.Fatalf("restores = %d, want 1", runtime.restores)
+			}
+		})
+	}
+}
+
 func TestSleepRestoreFallbackStopsOnCancellationOrAMissingDisk(t *testing.T) {
 	for _, failure := range []string{"canceled", "deadline", "disk", "download"} {
 		t.Run(failure, func(t *testing.T) {
@@ -156,8 +179,13 @@ func TestSleepRestoreFallbackStopsOnCancellationOrAMissingDisk(t *testing.T) {
 			if err := wakeTestSleep(t.Context(), manager); err == nil {
 				t.Fatal("wake failure was hidden")
 			}
+			// Once the checkpoint is installed, the host holds it as a local save, and only that save can resume.
+			wantSleepState := SleepStateSleeping
+			if failure == "download" {
+				wantSleepState = SleepStateComa
+			}
 			information, err := manager.Information(t.Context(), "vm-1")
-			if err != nil || information.Error == nil || information.SleepState != SleepStateComa || runtime.coldStarts != 0 || runtime.removes != 0 {
+			if err != nil || information.Error == nil || information.SleepState != wantSleepState || runtime.coldStarts != 0 || runtime.removes != 0 {
 				t.Fatalf("failed wake discarded memory or booted: %+v, %v; runtime=%+v", information, err, runtime)
 			}
 		})
