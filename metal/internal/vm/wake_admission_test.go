@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -126,6 +128,46 @@ func TestAnEarlySleepRequestShortensTheIdleTimeoutUntilThePassEnds(t *testing.T)
 	}
 	if manager.isEvictionRequested("vm-1") {
 		t.Fatal("a VM that stayed awake kept its request, so the next held wake cannot ask another VM")
+	}
+}
+
+func TestAFailedAwakeWriteAfterARestoreKeepsTheWakeReservation(t *testing.T) {
+	manager, runtime, _, _ := sleepRestoreManager(t, SleepStateSleeping)
+	manager.availableMemory = func(context.Context) (int, error) { return 4096, nil }
+	// Firecracker holds the memory once the restore returns. A directory in place
+	// of the observed record makes the awake write fail after that point.
+	observedPath := manager.store.observedPath("vm-1")
+	runtime.onRestore = func() {
+		if err := os.Remove(observedPath); err != nil {
+			t.Error(err)
+		}
+		if err := os.MkdirAll(filepath.Join(observedPath, "blocked"), 0o750); err != nil {
+			t.Error(err)
+		}
+	}
+
+	if err := wakeTestSleep(t.Context(), manager); err == nil {
+		t.Fatal("the awake record write did not fail")
+	}
+	if runtime.state != StateRunning || !manager.hasWakeReservation("vm-1") {
+		t.Fatalf("a running VM without an awake record lost its reservation: state=%s", runtime.state)
+	}
+	if manager.WakeReservedMemoryMiB() != 2048 {
+		t.Fatalf("host capacity sees %d MiB of wake reservations, want 2048", manager.WakeReservedMemoryMiB())
+	}
+}
+
+func TestAFailedRestoreDropsTheWakeReservation(t *testing.T) {
+	manager, runtime, _, _ := sleepRestoreManager(t, SleepStateSleeping)
+	manager.availableMemory = func(context.Context) (int, error) { return 4096, nil }
+	runtime.restoreError = errors.New("snapshot load failed")
+
+	if err := wakeTestSleep(t.Context(), manager); err == nil {
+		t.Fatal("the restore did not fail")
+	}
+	// Firecracker exits when a restore fails, so the VM holds no memory.
+	if runtime.state == StateRunning || manager.hasWakeReservation("vm-1") {
+		t.Fatalf("a VM that holds no memory kept its reservation: state=%s", runtime.state)
 	}
 }
 

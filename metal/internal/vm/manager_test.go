@@ -38,6 +38,7 @@ type fakeRuntime struct {
 	cpuLimitSets   int
 	inspectError   error
 	onInspect      func()
+	onRestore      func()
 	restoreError   error
 	installError   error
 	// restoreFailureState is the state a failed saved-state restore leaves behind.
@@ -134,6 +135,9 @@ func (runtime *fakeRuntime) Restore(context.Context, RuntimeMachine) error {
 	}
 	runtime.state = StateRunning
 	runtime.hasSavedState = false
+	if runtime.onRestore != nil {
+		runtime.onRestore()
+	}
 	return nil
 }
 

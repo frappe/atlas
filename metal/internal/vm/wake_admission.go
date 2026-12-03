@@ -49,10 +49,19 @@ type evictionCandidate struct {
 // admitWake reserves host memory for a Sleepy VM that wakes. When memory is
 // short, it asks the longest-idle awake Sleepy VMs to sleep now and reports
 // false, so the wake waits for a later pass.
+//
+// The reservation lasts until host capacity counts the VM: writeAppliedState
+// records it awake, or settleWake finds that it holds no memory. A failed step
+// in between keeps it, because Firecracker can already hold the memory.
 func (manager *Manager) admitWake(ctx context.Context, desired DesiredRecord) bool {
 	if manager.availableMemory == nil {
 		return true
 	}
+	// Incoming migrations check host capacity under allocationMutex. Holding it
+	// here too stops a migration and a wake from taking the same free memory.
+	// Lock order: VM operation lock, allocationMutex, then the admission mutex.
+	manager.allocationMutex.Lock()
+	defer manager.allocationMutex.Unlock()
 	admission := &manager.wakeAdmission
 	admission.mutex.Lock()
 	defer admission.mutex.Unlock()
@@ -95,11 +104,45 @@ func (manager *Manager) admitWake(ctx context.Context, desired DesiredRecord) bo
 	return false
 }
 
-// releaseWake drops the reservation of a wake after its reconcile writes the result.
+// releaseWake drops the reservation of a wake once host capacity counts the VM.
 func (manager *Manager) releaseWake(virtualMachineID string) {
 	manager.wakeAdmission.mutex.Lock()
 	defer manager.wakeAdmission.mutex.Unlock()
 	delete(manager.wakeAdmission.admitted, virtualMachineID)
+}
+
+// settleWake runs at the end of each reconcile pass. It drops the reservation of
+// a wake whose VM holds no memory, such as after a failed restore, a stop or a
+// delete. A VM that runs without an awake record keeps it until a later pass
+// writes the record.
+func (manager *Manager) settleWake(ctx context.Context, desired DesiredRecord, observed ObservedRecord) {
+	if !manager.hasWakeReservation(desired.ID) {
+		return
+	}
+	status, err := manager.runtime.Inspect(ctx, runtimeMachine(desired, observed.NetworkInterface))
+	if err != nil || status.State == StateRunning || status.State == StatePaused {
+		return
+	}
+	manager.releaseWake(desired.ID)
+}
+
+// WakeReservedMemoryMiB returns the memory of admitted wakes that host capacity
+// does not count yet. host.Service.Capacity subtracts it.
+func (manager *Manager) WakeReservedMemoryMiB() int {
+	manager.wakeAdmission.mutex.Lock()
+	defer manager.wakeAdmission.mutex.Unlock()
+	reservedMiB := 0
+	for _, memoryMiB := range manager.wakeAdmission.admitted {
+		reservedMiB += memoryMiB
+	}
+	return reservedMiB
+}
+
+func (manager *Manager) hasWakeReservation(virtualMachineID string) bool {
+	manager.wakeAdmission.mutex.Lock()
+	defer manager.wakeAdmission.mutex.Unlock()
+	_, reserved := manager.wakeAdmission.admitted[virtualMachineID]
+	return reserved
 }
 
 // heldWakes forgets held wakes that no pass tried again, and returns how long each other one waits.

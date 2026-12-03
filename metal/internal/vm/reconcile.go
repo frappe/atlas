@@ -84,6 +84,7 @@ func (manager *Manager) reconcileRecords(ctx context.Context, desired DesiredRec
 	}
 	operationID := newOperationID()
 	acceptedAt := manager.desiredWrittenAt(desired.ID)
+	defer manager.settleWake(ctx, desired, observed)
 
 	var err error
 	if desired.State == StateDestroyed {
@@ -159,7 +160,6 @@ func (manager *Manager) reconcileActive(
 		if !manager.admitWake(ctx, desired) {
 			return nil
 		}
-		defer manager.releaseWake(desired.ID)
 
 		// Without a saved state the VM cold boots, so host capacity must count it before a later step can fail.
 		if !status.HasSavedState && !hasCurrentRemoteSleepState(desired, observed) {
@@ -167,13 +167,10 @@ func (manager *Manager) reconcileActive(
 			if err := manager.store.writeObserved(desired.ID, observed); err != nil {
 				return err
 			}
+			manager.releaseWake(desired.ID)
 		}
 	}
 	status, reconcileComplete, err := manager.reconcileSavedState(ctx, desired, machine, &observed, operationID, status)
-	if observed.SleepState == SleepStateAwake {
-		// An awake VM counts in host capacity, so a kept reservation would count it twice.
-		manager.releaseWake(desired.ID)
-	}
 	if err != nil || reconcileComplete {
 		return err
 	}
@@ -440,6 +437,8 @@ func (manager *Manager) writeAppliedState(desired DesiredRecord, observed *Obser
 		return err
 	}
 	if sleepState == SleepStateAwake {
+		// Host capacity now counts the VM, so its wake reservation would count it twice.
+		manager.releaseWake(desired.ID)
 		// An awake VM no longer needs its checkpoint, so Metal stops reporting it.
 		return manager.removeSleepRecord(desired.ID)
 	}

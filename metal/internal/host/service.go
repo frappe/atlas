@@ -99,7 +99,10 @@ type Dependencies struct {
 	VirtualMachines       VirtualMachineSource
 	Storage               StorageCapacitySource
 	MigrationReservations MigrationReservations
-	Reserve               Reserve
+	// WakeReservations returns the memory of admitted Sleepy VM wakes that the
+	// VM list does not count yet. Nil means none.
+	WakeReservations func() int
+	Reserve          Reserve
 	// Wake starts a reconcile pass, so new controller state is applied at once
 	// instead of at the next tick.
 	Wake func()
@@ -123,6 +126,7 @@ type Service struct {
 	virtualMachines       VirtualMachineSource
 	storage               StorageCapacitySource
 	migrationReservations MigrationReservations
+	wakeReservations      func() int
 	reserve               Reserve
 	wake                  func()
 
@@ -147,6 +151,7 @@ func NewService(dependencies Dependencies) (*Service, error) {
 		virtualMachines:         dependencies.VirtualMachines,
 		storage:                 dependencies.Storage,
 		migrationReservations:   dependencies.MigrationReservations,
+		wakeReservations:        dependencies.WakeReservations,
 		reserve:                 dependencies.Reserve,
 		wake:                    dependencies.Wake,
 		storageOvercommitFactor: 1,
@@ -192,7 +197,7 @@ func (service *Service) Synchronize(ctx context.Context, desired DesiredState) (
 		return SyncResult{}, fmt.Errorf("list virtual machine reservations: %w", err)
 	}
 
-	capacity, err := service.capacityOf(ctx, virtualMachines, invalidVirtualMachineIDs)
+	capacity, err := service.reportedCapacityOf(ctx, virtualMachines, invalidVirtualMachineIDs)
 	if err != nil {
 		return SyncResult{}, err
 	}
@@ -230,11 +235,12 @@ func (service *Service) Capacity(ctx context.Context) (Capacity, error) {
 		return Capacity{}, fmt.Errorf("list virtual machine reservations: %w", err)
 	}
 
-	return service.capacityOf(ctx, virtualMachines, invalidVirtualMachineIDs)
+	return service.reportedCapacityOf(ctx, virtualMachines, invalidVirtualMachineIDs)
 }
 
 // AvailableMemoryMiB returns the memory a waking VM can use. Unlike Capacity,
 // it fails when a VM record is unreadable, because that VM's memory is unknown.
+// It does not subtract wake reservations, because admitWake subtracts them.
 func (service *Service) AvailableMemoryMiB(ctx context.Context) (int, error) {
 	virtualMachines, invalidVirtualMachineIDs, err := service.virtualMachines.List(ctx)
 	if err != nil {
@@ -246,6 +252,18 @@ func (service *Service) AvailableMemoryMiB(ctx context.Context) (int, error) {
 
 	capacity, err := service.capacityOf(ctx, virtualMachines, nil)
 	return capacity.AvailableMemoryMiB, err
+}
+
+// reportedCapacityOf is the capacity that Atlas placement, VM resizes and incoming
+// migrations see. It also subtracts admitted wakes, so none of them can take
+// memory that a waking VM is about to use.
+func (service *Service) reportedCapacityOf(ctx context.Context, virtualMachines []vm.Information, invalidVirtualMachineIDs []string) (Capacity, error) {
+	capacity, err := service.capacityOf(ctx, virtualMachines, invalidVirtualMachineIDs)
+	if err != nil || service.wakeReservations == nil {
+		return capacity, err
+	}
+	capacity.AvailableMemoryMiB = max(capacity.AvailableMemoryMiB-service.wakeReservations(), 0)
+	return capacity, nil
 }
 
 // capacityOf reports capacity against reservations the caller already listed.

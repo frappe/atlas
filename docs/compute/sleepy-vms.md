@@ -40,6 +40,8 @@ All other UDP counts as a request, so a VM that calls another UDP service can st
 
 Before Metal gives a sleeping VM its memory back, it checks host memory. The check uses the same available memory that Metal reports to Atlas, minus the memory of other wakes that it admitted but that have not resumed yet. One lock orders all checks on a host, so many wakes at the same time cannot use the same memory.
 
+The reservation lasts until Metal records the VM as awake, also when a later step fails. Until then, Metal subtracts it from the capacity that it reports to Atlas, so a create, a resize or an incoming migration cannot take that memory.
+
 When memory is short, Metal holds the wake. The VM stays asleep and keeps its wake request, and the next reconcile pass, 5 seconds later, tries again. The request of the client waits or times out. All other VMs on the host are safe from the kernel out-of-memory killer.
 
 To free memory, Metal asks the awake sleepy VMs that have been idle longest to sleep now, before their idle timeout. It asks for VMs that cover the missing memory. It does not ask a VM that had a request in the last 30 seconds. If that VM gets a request before it sleeps, it stays awake, and the next held wake selects another VM.
