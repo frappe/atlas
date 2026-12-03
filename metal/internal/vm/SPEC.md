@@ -47,6 +47,8 @@ machines/<id>/metrics/     seven days of daily VM usage files
 
 Idle behavior is in [Sleepy VMs](../../../docs/compute/sleepy-vms.md).
 
+`wake_admission.go` checks host memory before a sleeping VM wakes. `ManagerDependencies.AvailableMemory` supplies the memory, from `host.Service.AvailableMemoryMiB`. The `wakeAdmission` mutex orders checks. It owns two in-memory maps. One holds admitted wakes that have not written their awake state. The other holds early sleep requests, until `stopAfterIdle` saves the VM or keeps it awake. A held wake does not change the desired record, so its pending change stays. See [wake memory check](../../../docs/compute/sleepy-vms.md#wake-memory-check).
+
 `sleep_state.go` owns `machines/<id>/sleep-state.json`, a mode `0600` record for one upload checkpoint and its artifact URLs. `sleep_transfer.go` uploads artifacts through a separate eight-worker reconciler and evicts local data only for the matching sleeping checkpoint. It persists the remote sleep state before eviction.
 
 A per-VM transfer lock serializes uploads. The operation lock protects staging and status updates, and is released while upload bytes move. Wake holds the operation lock through download and restore. Reconciliation skips a busy VM instead of waiting for its lock. `restoreSavedState` prepares remote artifacts for both deep sleep and coma before runtime restore. See [offloaded wake](../../../docs/compute/sleepy-vms.md#wake-an-offloaded-vm).

@@ -20,6 +20,7 @@ class MetalServerUsage(Document):
 		total_cpu_millicores: DF.Int
 		total_memory_mib: DF.Int
 		total_storage_mib: DF.Int
+		used_storage_mib: DF.Int
 		virtual_machine_count: DF.Int
 	# end: auto-generated types
 

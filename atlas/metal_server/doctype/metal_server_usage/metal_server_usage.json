@@ -16,6 +16,7 @@
   "available_memory_mib",
   "column_break_rspx",
   "total_storage_mib",
+  "used_storage_mib",
   "available_storage_mib"
  ],
  "fields": [
@@ -80,6 +81,15 @@
    "reqd": 1
   },
   {
+   "default": "0",
+   "description": "Space that pool data uses now. Thin VM disks use less than their size.",
+   "fieldname": "used_storage_mib",
+   "fieldtype": "Int",
+   "label": "Used Storage (MiB)",
+   "read_only": 1,
+   "show_description_on_click": 1
+  },
+  {
    "fieldname": "column_break_nzkt",
    "fieldtype": "Column Break"
   },
@@ -96,8 +106,9 @@
    "fieldtype": "Column Break"
   }
  ],
+ "link_display_mode": "Search",
  "links": [],
- "modified": "2026-09-03 21:55:31.959836",
+ "modified": "2026-12-04 02:20:34.275567",
  "modified_by": "Administrator",
  "module": "Metal Server",
  "name": "Metal Server Usage",

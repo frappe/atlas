@@ -276,6 +276,7 @@ type fakeStorage struct {
 	resizes      int
 	releases     int
 	releaseError error
+	onDiskUsage  func()
 }
 
 func (storage *fakeStorage) HasDisk(context.Context, string) (bool, error) {
@@ -283,6 +284,9 @@ func (storage *fakeStorage) HasDisk(context.Context, string) (bool, error) {
 }
 
 func (storage *fakeStorage) DiskUsage(context.Context, string) (DiskUsage, error) {
+	if storage.onDiskUsage != nil {
+		storage.onDiskUsage()
+	}
 	return DiskUsage{}, nil
 }
 
