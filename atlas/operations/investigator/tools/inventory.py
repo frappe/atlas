@@ -6,7 +6,7 @@ from typing import Annotated
 import frappe
 from frappe import _
 from frappe.flow import ToolContext
-from frappe.utils import add_to_date, get_user_display_id, now_datetime
+from frappe.utils import add_to_date, now_datetime
 
 from atlas.operations.investigator.telemetry import TelemetryQuery
 from atlas.operations.investigator.tools.decorators import read_tool
@@ -76,19 +76,21 @@ def describe_host(host: Annotated[str, "Metal Server name or title."], *, ctx: T
 		frappe.get_doc("Virtual Machine", name)
 		for name in frappe.get_all("Virtual Machine", filters={"server": server}, pluck="name")
 	]
+	console_logs = frappe.get_all(
+		"Metal Server Console Log",
+		filters={"servers": ("like", f"%{server}%")},
+		fields=["name", "status", "owner", "creation", "script"],
+		order_by="creation desc",
+		limit=RECENT_LIMIT,
+	)
+	owners = display_ids(log.owner for log in console_logs)
 	return {
 		"host": {field: document.get(field) for field in HOST_FIELDS},
 		"virtual_machines": [
 			{"name": vm.name, "tenant_id": vm.tenant_id, "current_state": vm.current_state, "error": vm.error}
 			for vm in virtual_machines
 		],
-		"recent_console_logs": frappe.get_all(
-			"Metal Server Console Log",
-			filters={"servers": ("like", f"%{server}%")},
-			fields=["name", "status", "owner", "creation", "script"],
-			order_by="creation desc",
-			limit=RECENT_LIMIT,
-		),
+		"recent_console_logs": [{**log, "owner": owners[log.owner]} for log in console_logs],
 		"recent_ssh_tasks": _recent_ssh_tasks("Metal Server", server),
 		"recent_drains": frappe.get_all(
 			"Metal Server Drain",
@@ -164,21 +166,23 @@ def get_host_changes(
 	such as maintenance, SSH tasks, drains, and Metald Updates."""
 	server = get_host_name(host)
 	since = add_to_date(now_datetime(), hours=-hours)
+	versions = frappe.get_all(
+		"Version",
+		filters={"ref_doctype": "Metal Server", "docname": server, "creation": (">", since)},
+		fields=["creation", "owner", "data"],
+		order_by="creation desc",
+		limit=RECENT_LIMIT,
+	)
+	authors = display_ids(version.owner for version in versions)
 	return {
 		"reported_by_host": TelemetryQuery().get_changes(server, hours).as_dict(),
 		"field_changes": [
 			{
 				"changed_at": version.creation,
-				"by": get_user_display_id(version.owner),
+				"by": authors[version.owner],
 				"changed": json.loads(version.data).get("changed"),
 			}
-			for version in frappe.get_all(
-				"Version",
-				filters={"ref_doctype": "Metal Server", "docname": server, "creation": (">", since)},
-				fields=["creation", "owner", "data"],
-				order_by="creation desc",
-				limit=RECENT_LIMIT,
-			)
+			for version in versions
 		],
 		"ssh_tasks": frappe.get_all(
 			"SSH Task",
@@ -218,3 +222,12 @@ def _recent_ssh_tasks(target_type: str, target: str) -> list[dict]:
 		order_by="creation desc",
 		limit=RECENT_LIMIT,
 	)
+
+
+def display_ids(users) -> dict[str, str]:
+	"""How to refer to each of `users`, as `get_user_display_id` does, in one query."""
+	users = set(users)
+	emails = dict(
+		frappe.get_all("User", filters={"name": ("in", list(users))}, fields=["name", "email"], as_list=True)
+	)
+	return {user: user if user in frappe.STANDARD_USERS else emails.get(user) or user for user in users}
