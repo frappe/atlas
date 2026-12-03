@@ -170,6 +170,8 @@ Lock contention never creates a host. Only a full pool does.
 
 ## Limits and recovery
 
+The Beacon rule `host-pool-running-out` watches each pool: the running hosts of one kind (sleepy or regular) and one architecture. It alerts when a pool uses more than 75% of its CPU, memory or storage for 1 hour. It notifies at most once a day.
+
 A healthy host drops out of the pool when its sample gets older than 2 minutes, for example after failed host syncs. An uncertain create keeps its capacity reserved until Metal confirms presence or absence. Check sample age and draft reservations before you change the strategy.
 
 ## Experimental

@@ -114,7 +114,16 @@ class AtlasGauges:
 	def add_hosts(self) -> None:
 		"""Count hosts by status, name each host, and report its latest capacity and use."""
 		servers = frappe.get_all(
-			"Metal Server", fields=["name", "title", "status", "is_sleepy_vm_host", "architecture", "bmc_url"]
+			"Metal Server",
+			fields=[
+				"name",
+				"title",
+				"status",
+				"is_in_maintenance",
+				"is_sleepy_vm_host",
+				"architecture",
+				"bmc_url",
+			],
 		)
 		self.add_counts("atlas_metal_servers", Counter(server.status for server in servers), "status")
 		has_bmc_driver = frappe.get_cached_doc("Atlas Settings").server_provider_controller.has_bmc_driver
@@ -125,6 +134,7 @@ class AtlasGauges:
 				server=server.name,
 				title=server.title or server.name,
 				status=server.status,
+				maintenance=str(bool(server.is_in_maintenance)).lower(),
 				architecture=server.architecture or "",
 				sleepy=str(bool(server.is_sleepy_vm_host)).lower(),
 				bmc=str(has_bmc_driver and bool(server.bmc_url)).lower(),
