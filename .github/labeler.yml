@@ -1,0 +1,3 @@
+formal-model:
+  - changed-files:
+      - any-glob-to-any-file: ['metal/formal/*.tla', 'metal/formal/*.cfg']
