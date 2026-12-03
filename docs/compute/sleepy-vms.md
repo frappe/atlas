@@ -48,6 +48,8 @@ Metal can fail to read host memory, for example when a VM record is unreadable. 
 
 [Automatic host rebalancing](#automatic-host-rebalancing) in Atlas moves VMs away from a host that stays above 80%, so held wakes are a short-term state.
 
+metald reports held wakes in `metal_vm_wakes_held` and `metal_vm_oldest_held_wake_seconds`, not as pending changes. It counts early sleep requests in `metal_vm_early_sleeps_total`. The Beacon rule `sleepy-wakes-held` alerts when a wake waits more than 1 minute, and `sleepy-host-pressured` alerts when a sleepy host stays above 80% memory for 30 minutes.
+
 ## What the state looks like
 
 | Record | While sleeping |
@@ -197,7 +199,7 @@ Atlas submits a selected-only [Metal Server Drain](migration.md#drain-a-host) wi
 
 Destinations must be ready sleepy hosts outside maintenance. After the batch, a destination must stay at 75% or less of memory and of real disk use. Destination memory counts the full memory of each moved VM. Atlas also checks affinity and memory compatibility through the existing placement and migration code. Planning counts the whole batch and existing incoming reservations. Placement rechecks capacity under its normal lock.
 
-When a VM finds no destination and the whole sleepy pool is above 75% on memory or disk, Atlas queues one new sleepy host. This needs auto-spawn and **Use Dedicated Sleepy VM Hosts** in Atlas Settings. Atlas starts no second host while one is pending.
+Atlas queues one new sleepy host when a VM finds no destination and the sleepy pool is full. The pool is full when it is above 75% on memory or real disk use. It is also full when no other host has provisioned room for the VM. This needs auto-spawn and **Use Dedicated Sleepy VM Hosts** in Atlas Settings. Atlas starts no second host while one is pending.
 
 Host capacity and cached VM states must be at most two minutes old and match the current host. An unknown VM state stops the check for that host. Metal confirms each candidate's sleep state. Draft, terminating, protected, service, and already migrating VMs are excluded. A host with a running drain gets no second drain.
 
