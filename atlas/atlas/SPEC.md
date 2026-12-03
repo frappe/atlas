@@ -26,7 +26,7 @@ Behavior: [provider guide](../../docs/region/provider-guide.md), [configuration]
 ## Settings validation
 
 - The placement strategy must be a registered name. The default is `balanced`.
-- `sleepy_vm_overcommit_factor` must be finite and at least `1.0`.
+- `sleepy_vm_overcommit_factor` and `sleepy_vm_disk_overcommit_factor` must be finite and at least `1.0`.
 - `default_metal_machine_size` and `default_metal_machine_image` select the catalog entries for an auto-spawned host.
 
 ## Provider boundary

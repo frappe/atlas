@@ -109,23 +109,27 @@ class TestRegionID(UnitTestCase):
 
 
 class TestSleepyVMOvercommitFactor(UnitTestCase):
+	FIELDS = ("sleepy_vm_overcommit_factor", "sleepy_vm_disk_overcommit_factor")
+
 	def test_valid_factors_are_stored_as_numbers(self) -> None:
 		from atlas.atlas.doctype.atlas_settings.atlas_settings import AtlasSettings
 
-		for value in (1, 1.5, "2.5"):
-			with self.subTest(value=value):
-				settings = SimpleNamespace(sleepy_vm_overcommit_factor=value)
-				AtlasSettings._validate_sleepy_vm_overcommit_factor(settings)
-				self.assertEqual(settings.sleepy_vm_overcommit_factor, float(value))
+		for fieldname in self.FIELDS:
+			for value in (1, 1.5, "2.5"):
+				with self.subTest(fieldname=fieldname, value=value):
+					settings = SimpleNamespace(**dict.fromkeys(self.FIELDS, 1.0) | {fieldname: value})
+					AtlasSettings._validate_sleepy_vm_overcommit_factors(settings)
+					self.assertEqual(getattr(settings, fieldname), float(value))
 
 	def test_invalid_factors_are_rejected(self) -> None:
 		from atlas.atlas.doctype.atlas_settings.atlas_settings import AtlasSettings
 
-		for value in (None, 0, 0.5, -1, float("nan"), float("inf"), float("-inf"), "invalid"):
-			with self.subTest(value=value):
-				settings = SimpleNamespace(sleepy_vm_overcommit_factor=value)
-				with self.assertRaises(frappe.ValidationError):
-					AtlasSettings._validate_sleepy_vm_overcommit_factor(settings)
+		for fieldname in self.FIELDS:
+			for value in (None, 0, 0.5, -1, float("nan"), float("inf"), float("-inf"), "invalid"):
+				with self.subTest(fieldname=fieldname, value=value):
+					settings = SimpleNamespace(**dict.fromkeys(self.FIELDS, 1.0) | {fieldname: value})
+					with self.assertRaises(frappe.ValidationError):
+						AtlasSettings._validate_sleepy_vm_overcommit_factors(settings)
 
 
 class TestSignedURLExpiry(UnitTestCase):

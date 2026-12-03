@@ -95,6 +95,17 @@ SERVER_MESH_ADDRESS = "fdab:1:e209:70ad:a183:dda2:a727:cd8b"
 
 
 class TestServer(UnitTestCase):
+	def test_only_a_dedicated_sleepy_host_overcommits_storage(self) -> None:
+		for is_sleepy, is_dedicated, factor in ((1, 1, 2.0), (1, 0, 1.0), (0, 1, 1.0)):
+			with self.subTest(is_sleepy=is_sleepy, is_dedicated=is_dedicated):
+				server = SimpleNamespace(
+					is_sleepy_vm_host=is_sleepy,
+					settings=SimpleNamespace(
+						use_dedicated_sleepy_vm_hosts=is_dedicated, sleepy_vm_disk_overcommit_factor=2.0
+					),
+				)
+				self.assertEqual(MetalServer.storage_overcommit_factor.fget(server), factor)
+
 	def test_before_validate_takes_the_architecture_without_provider_creation(self) -> None:
 		provider = SimpleNamespace(validate_settings=Mock(), validate_server=Mock(), ensure_server=Mock())
 		server = SimpleNamespace(

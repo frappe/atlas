@@ -10,7 +10,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.model.naming import make_autoname
-from frappe.utils import add_days, cint, now_datetime
+from frappe.utils import add_days, cint, flt, now_datetime
 from frappe.utils.background_jobs import is_job_enqueued
 
 from atlas.atlas.core.background_jobs import run_as_admin
@@ -109,6 +109,14 @@ class MetalServer(Document):
 			self._settings = frappe.get_single("Atlas Settings")
 
 		return self._settings
+
+	@property
+	def storage_overcommit_factor(self) -> float:
+		"""Return how many times its pool VM disks can provision. Only a dedicated sleepy host overcommits."""
+		if self.is_sleepy_vm_host and self.settings.use_dedicated_sleepy_vm_hosts:
+			return flt(self.settings.sleepy_vm_disk_overcommit_factor) or 1.0
+
+		return 1.0
 
 	@property
 	def setup_job_id(self) -> str:

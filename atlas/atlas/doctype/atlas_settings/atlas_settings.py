@@ -152,6 +152,7 @@ class AtlasSettings(Document):
 			"pl-waw-3",
 		]
 		server_provider: DF.Literal["Generic", "Scaleway", "AWS"]
+		sleepy_vm_disk_overcommit_factor: DF.Float
 		sleepy_vm_overcommit_factor: DF.Float
 		telemetry_query_database: DF.Data | None
 		telemetry_query_password: DF.Password | None
@@ -278,7 +279,7 @@ class AtlasSettings(Document):
 		if self.placement_strategy not in PlacementStrategy.registered_names():
 			frappe.throw(_("Unknown placement strategy: {0}.").format(self.placement_strategy))
 
-		self._validate_sleepy_vm_overcommit_factor()
+		self._validate_sleepy_vm_overcommit_factors()
 		self._validate_vm_migration_network_change()
 		self._validate_signed_url_expiry()
 		self._validate_wireguard_tunnel_count()
@@ -366,12 +367,13 @@ class AtlasSettings(Document):
 		if not re.fullmatch(r"[0-9a-f]{64}", self.firecracker_release_hash):
 			frappe.throw(_("Firecracker Release SHA-256 must be 64 lowercase hexadecimal characters."))
 
-	def _validate_sleepy_vm_overcommit_factor(self) -> None:
-		factor = flt(self.sleepy_vm_overcommit_factor)
-		if not isfinite(factor) or factor < 1.0:
-			frappe.throw(_("Sleepy VM overcommit factor must be a finite number of at least 1."))
-
-		self.sleepy_vm_overcommit_factor = factor
+	def _validate_sleepy_vm_overcommit_factors(self) -> None:
+		self.sleepy_vm_overcommit_factor = _overcommit_factor(
+			self.sleepy_vm_overcommit_factor, _("Sleepy VM memory overcommit factor")
+		)
+		self.sleepy_vm_disk_overcommit_factor = _overcommit_factor(
+			self.sleepy_vm_disk_overcommit_factor, _("Sleepy VM disk overcommit factor")
+		)
 
 	def on_update(self) -> None:
 		"""Skip provider checks when the empty settings document is created."""
@@ -640,3 +642,11 @@ def rotate_cluster_passwords() -> None:
 	settings: AtlasSettings = frappe.get_single("Atlas Settings")
 	for service in CLUSTER_SERVICES:
 		settings._rotate_cluster_password(service)
+
+
+def _overcommit_factor(value: object, label: str) -> float:
+	factor = flt(value)
+	if not isfinite(factor) or factor < 1.0:
+		frappe.throw(_("{0} must be a finite number of at least 1.").format(label))
+
+	return factor

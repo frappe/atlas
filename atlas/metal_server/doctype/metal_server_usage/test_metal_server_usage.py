@@ -153,7 +153,7 @@ class TestServerUsage(UnitTestCase):
 		self.assertEqual(log_error.call_args.args[1], "Metal synchronization failed for Server server-1")
 
 	def test_sync_logs_an_invalid_capacity_response(self) -> None:
-		server = SimpleNamespace(name="server-1")
+		server = SimpleNamespace(name="server-1", storage_overcommit_factor=1.0)
 		client = Mock()
 		client.sync.return_value = {"capacity": {}}
 
@@ -168,7 +168,7 @@ class TestServerUsage(UnitTestCase):
 		self.assertEqual(log_error.call_args.args[1], "Invalid synchronization response from Server server-1")
 
 	def test_sync_logs_an_invalid_virtual_machine_response(self) -> None:
-		server = SimpleNamespace(name="server-1")
+		server = SimpleNamespace(name="server-1", storage_overcommit_factor=1.0)
 		client = Mock()
 		client.sync.return_value = {"capacity": CAPACITY, "virtual_machines": {"vm-00001": {}}}
 
@@ -361,6 +361,8 @@ class TestServerUsage(UnitTestCase):
 		}
 
 		self.assertEqual(get_usage_values(capacity)["available_cpu_millicores"], 6000)
+		self.assertEqual(get_usage_values(capacity)["used_storage_mib"], 0)
+		self.assertEqual(get_usage_values(capacity | {"used_storage_mib": 20000})["used_storage_mib"], 20000)
 
 	def test_capacity_rejects_boolean_values(self) -> None:
 		capacity = {
