@@ -161,8 +161,8 @@ func (manager *Manager) reconcileActive(
 		}
 		defer manager.releaseWake(desired.ID)
 
-		// Without its saved state the VM cold boots, so host capacity must count it before a later step can fail.
-		if discardSavedState {
+		// Without a saved state the VM cold boots, so host capacity must count it before a later step can fail.
+		if !status.HasSavedState && !hasCurrentRemoteSleepState(desired, observed) {
 			observed.SleepState = SleepStateAwake
 			if err := manager.store.writeObserved(desired.ID, observed); err != nil {
 				return err
@@ -231,8 +231,7 @@ func (manager *Manager) reconcileSavedState(
 	operationID string,
 	status RuntimeStatus,
 ) (RuntimeStatus, bool, error) {
-	hasRemoteState := observed.hasRemoteSleepState() &&
-		desired.SpecificationGeneration == observed.SpecificationGeneration && desired.RestartGeneration == observed.RestartGeneration
+	hasRemoteState := hasCurrentRemoteSleepState(desired, *observed)
 	if !status.HasSavedState && !hasRemoteState {
 		// Inspect removes a local save that this Firecracker cannot resume, such as after an upgrade.
 		// The VM stays asleep, and its next wake cold boots the disk.
@@ -296,6 +295,12 @@ func (manager *Manager) isWaitingForTraffic(desired DesiredRecord, observed Obse
 	return desired.State == StateRunning && desired.Specification.SleepAfterIdleSeconds > 0 && manager.traffic != nil &&
 		desired.Generation == observed.Generation && desired.SpecificationGeneration == observed.SpecificationGeneration &&
 		desired.RestartGeneration == observed.RestartGeneration
+}
+
+// hasCurrentRemoteSleepState reports whether a remote checkpoint can restore the current specification.
+func hasCurrentRemoteSleepState(desired DesiredRecord, observed ObservedRecord) bool {
+	return observed.hasRemoteSleepState() &&
+		desired.SpecificationGeneration == observed.SpecificationGeneration && desired.RestartGeneration == observed.RestartGeneration
 }
 
 // sleepUntilTraffic keeps a VM stopped and wakes it on its next packet.

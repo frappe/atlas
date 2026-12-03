@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/frappe/atlas/metal/internal/network/traffic"
 	"github.com/frappe/atlas/metal/internal/telemetry"
 )
 
@@ -78,6 +79,56 @@ func TestARestartOfASleepingVMCountsInHostCapacityBeforeItBoots(t *testing.T) {
 	}
 }
 
+func TestAWakeWithoutASavedStateCountsInHostCapacityBeforeItBoots(t *testing.T) {
+	manager, runtime, storage, _ := sleepRestoreManager(t, SleepStateSleeping)
+	manager.availableMemory = func(context.Context) (int, error) { return 4096, nil }
+	runtime.hasSavedState = false
+	// A step after the cold boot can fail and drop the reservation, so the record must already count the VM.
+	storage.onDiskUsage = func() {
+		information, err := manager.Information(t.Context(), "vm-1")
+		if err != nil || information.SleepState != SleepStateAwake {
+			t.Errorf("a cold-booted VM is not recorded awake: %+v, %v", information, err)
+		}
+	}
+
+	if err := wakeTestSleep(t.Context(), manager); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.starts != 1 || runtime.state != StateRunning {
+		t.Fatalf("the wake did not cold boot the VM: %+v", runtime)
+	}
+}
+
+func TestAnEarlySleepRequestShortensTheIdleTimeoutUntilThePassEnds(t *testing.T) {
+	manager, _, _, _ := sleepRestoreManager(t, SleepStateSleeping)
+	manager.availableMemory = func(context.Context) (int, error) { return 4096, nil }
+	if err := wakeTestSleep(t.Context(), manager); err != nil {
+		t.Fatal(err)
+	}
+	desired, observed, err := manager.newVirtualMachine("vm-1").records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if timeout, isEarlySleep := manager.sleepIdleTimeout(desired); isEarlySleep || timeout != time.Minute {
+		t.Fatalf("a VM without a request has timeout %v, early sleep %v", timeout, isEarlySleep)
+	}
+
+	manager.wakeAdmission.evictions["vm-1"] = eviction{memoryMiB: 1024, requestedAt: time.Now()}
+	if timeout, isEarlySleep := manager.sleepIdleTimeout(desired); !isEarlySleep || timeout != minimumEvictionIdle {
+		t.Fatalf("a requested VM has timeout %v, early sleep %v", timeout, isEarlySleep)
+	}
+
+	// The fake traffic monitor has no idle sample, as for a VM that served a request, so the VM stays awake.
+	manager.traffic = &traffic.Monitor{}
+	stopped, err := manager.stopAfterIdle(t.Context(), desired, runtimeMachine(desired, observed.NetworkInterface), RuntimeStatus{State: StateRunning}, &observed, "test")
+	if err != nil || stopped {
+		t.Fatalf("a VM without an idle sample slept: %v, %v", stopped, err)
+	}
+	if manager.isEvictionRequested("vm-1") {
+		t.Fatal("a VM that stayed awake kept its request, so the next held wake cannot ask another VM")
+	}
+}
+
 func TestConcurrentWakesNeverReserveMoreThanAvailableMemory(t *testing.T) {
 	manager, _, _, _ := newTestManager(t)
 	manager.availableMemory = func(context.Context) (int, error) { return 4096, nil }
@@ -120,6 +171,7 @@ func TestChooseEvictionsTakesTheLongestIdleUntilTheShortfallIsCovered(t *testing
 		{id: "recent", memoryMiB: 4096, idleFor: time.Minute},
 		{id: "oldest", memoryMiB: 1024, idleFor: time.Hour},
 		{id: "older", memoryMiB: 1024, idleFor: 10 * time.Minute},
+		{id: "busy", memoryMiB: 8192, idleFor: minimumEvictionIdle - time.Second},
 	}
 	for _, test := range []struct {
 		shortfallMiB int
@@ -129,6 +181,7 @@ func TestChooseEvictionsTakesTheLongestIdleUntilTheShortfallIsCovered(t *testing
 		{shortfallMiB: 1024, want: []string{"oldest"}},
 		{shortfallMiB: 1500, want: []string{"oldest", "older"}},
 		{shortfallMiB: 9000, want: []string{"oldest", "older", "recent"}},
+		{shortfallMiB: 20000, want: []string{"oldest", "older", "recent"}},
 	} {
 		var chosen []string
 		for _, candidate := range chooseEvictions(slices.Clone(candidates), test.shortfallMiB) {

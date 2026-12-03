@@ -135,7 +135,7 @@ func (manager *Manager) forgetEviction(virtualMachineID string) {
 	delete(manager.wakeAdmission.evictions, virtualMachineID)
 }
 
-// evictionCandidates lists awake Sleepy VMs idle for at least minimumEvictionIdle.
+// evictionCandidates lists awake Sleepy VMs that can sleep early, with their idle time.
 // The caller holds the admission mutex.
 func (manager *Manager) evictionCandidates(admission *wakeAdmission) []evictionCandidate {
 	identifiers, err := manager.store.listIDs()
@@ -156,7 +156,7 @@ func (manager *Manager) evictionCandidates(admission *wakeAdmission) []evictionC
 	return candidates
 }
 
-// evictionCandidate reports one VM when it can sleep early and has been idle for minimumEvictionIdle.
+// evictionCandidate reports one VM when it can sleep early.
 func (manager *Manager) evictionCandidate(identifier string) (evictionCandidate, bool) {
 	desired, observed, err := manager.newVirtualMachine(identifier).records()
 	if err != nil || !manager.isEvictable(desired, observed) {
@@ -164,7 +164,7 @@ func (manager *Manager) evictionCandidate(identifier string) (evictionCandidate,
 	}
 
 	sample, err := manager.traffic.Sample(traffic.Target{VirtualMachineID: identifier, UserID: desired.UserID})
-	if err != nil || sample.IdleFor < minimumEvictionIdle {
+	if err != nil {
 		return evictionCandidate{}, false
 	}
 	return evictionCandidate{id: identifier, memoryMiB: desired.Specification.MemoryMiB, idleFor: sample.IdleFor}, true
@@ -195,14 +195,15 @@ func (manager *Manager) isEvictable(desired DesiredRecord, observed ObservedReco
 		manager.canSleepAfterIdle(desired, observed, observed.State)
 }
 
-// chooseEvictions picks the longest-idle candidates until their memory covers the shortfall.
+// chooseEvictions picks the longest-idle candidates, idle for at least minimumEvictionIdle,
+// until their memory covers the shortfall.
 func chooseEvictions(candidates []evictionCandidate, shortfallMiB int) []evictionCandidate {
 	slices.SortFunc(candidates, func(left, right evictionCandidate) int {
 		return cmp.Or(cmp.Compare(right.idleFor, left.idleFor), cmp.Compare(left.id, right.id))
 	})
 	var chosen []evictionCandidate
 	for _, candidate := range candidates {
-		if shortfallMiB <= 0 {
+		if shortfallMiB <= 0 || candidate.idleFor < minimumEvictionIdle {
 			break
 		}
 		chosen = append(chosen, candidate)
