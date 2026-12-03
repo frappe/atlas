@@ -330,6 +330,15 @@ func (manager *Manager) restoreSavedState(
 		if err != nil {
 			return err
 		}
+		if observed.hasRemoteSleepState() {
+			// The installed save has the checkpoint identity. Recording it as a local save stops the
+			// remote checkpoint from counting, so a guest that runs and dies before writeAppliedState
+			// never resumes the remote memory over the disk it changed.
+			observed.SleepState = SleepStateSleeping
+			if err := manager.store.writeObserved(desired.ID, *observed); err != nil {
+				return err
+			}
+		}
 		if err := restore(ctx, machine); err != nil {
 			return manager.recoverSleepRestore(ctx, machine, observed, resultState, err)
 		}
