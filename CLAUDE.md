@@ -50,6 +50,10 @@ Atlas is in production. Existing clients, hosts and data must keep working after
 - When a break cannot be avoided, explain the break and the upgrade path to the user before you implement it.
 - Add a migration patch when you change stored data or a schema: a Frappe patch for the Atlas database, a [metald patch](docs/develop/metal.md#change-stored-state-with-a-patch) for host state, and a [map layout patch](docs/networking/wg-mesh/operations.md#change-a-map) for a pinned WG Mesh map.
 
+## Formal models
+
+- [NON-NEGOTIABLE] Before you change behavior that a model in `metal/formal/` covers, change the model first: host memory and wake admission, the VM lifecycle and memory snapshots, or migration. Show the model change and the TLC result to a person, and get approval before you change the model or the code. See [formal models](docs/develop/formal-models.md).
+
 ## Environments
 
 Act freely in development. Ask the user before each write in staging. Never act on production or on a resource that is not declared. See [environments and access](llm/engineering-playbook/references/environments.md).
