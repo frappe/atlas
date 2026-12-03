@@ -6,7 +6,7 @@ from typing import Annotated
 import frappe
 from frappe import _
 from frappe.flow import ToolContext
-from frappe.utils import add_to_date, now_datetime
+from frappe.utils import add_to_date, get_user_display_id, now_datetime
 
 from atlas.operations.investigator.telemetry import TelemetryQuery
 from atlas.operations.investigator.tools.decorators import read_tool
@@ -169,7 +169,7 @@ def get_host_changes(
 		"field_changes": [
 			{
 				"changed_at": version.creation,
-				"by": version.owner,
+				"by": get_user_display_id(version.owner),
 				"changed": json.loads(version.data).get("changed"),
 			}
 			for version in frappe.get_all(
