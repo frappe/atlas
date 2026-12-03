@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/frappe/atlas/metal/internal/telemetry"
 )
 
 func TestAHeldWakeKeepsTheVMAsleepUntilMemoryFrees(t *testing.T) {
@@ -27,6 +29,14 @@ func TestAHeldWakeKeepsTheVMAsleepUntilMemoryFrees(t *testing.T) {
 	if !manager.HasPendingChange("vm-1") {
 		t.Fatal("a held wake lost its pending change")
 	}
+	samples, err := manager.CollectTelemetry(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A held wake is reported on its own, not as a pending change that metald fails to apply.
+	if held, pending := sampleValue(samples, "metal_vm_wakes_held"), sampleValue(samples, "metal_vm_pending"); held != 1 || pending != 0 {
+		t.Fatalf("a held wake reported %v held and %v pending, want 1 and 0", held, pending)
+	}
 
 	availableMiB.Store(4096)
 	// Host capacity counts the VM once it is recorded awake, so a kept reservation would count it twice.
@@ -42,8 +52,8 @@ func TestAHeldWakeKeepsTheVMAsleepUntilMemoryFrees(t *testing.T) {
 	if err != nil || information.State != StateRunning || information.SleepState != SleepStateAwake || runtime.restores != 1 {
 		t.Fatalf("the wake did not resume after memory freed: %+v, restores=%d, %v", information, runtime.restores, err)
 	}
-	if len(manager.wakeAdmission.admitted) != 0 {
-		t.Fatalf("a finished wake kept its reservation: %v", manager.wakeAdmission.admitted)
+	if len(manager.wakeAdmission.admitted) != 0 || len(manager.heldWakes()) != 0 {
+		t.Fatalf("a finished wake kept its reservation or hold: %v", manager.wakeAdmission.admitted)
 	}
 }
 
@@ -128,4 +138,13 @@ func TestChooseEvictionsTakesTheLongestIdleUntilTheShortfallIsCovered(t *testing
 			t.Fatalf("shortfall %d MiB chose %v, want %v", test.shortfallMiB, chosen, test.want)
 		}
 	}
+}
+
+func sampleValue(samples []telemetry.Sample, metric string) float64 {
+	for _, sample := range samples {
+		if sample.Metric == metric {
+			return sample.Value
+		}
+	}
+	return -1
 }
