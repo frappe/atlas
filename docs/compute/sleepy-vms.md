@@ -165,19 +165,31 @@ An explicit stop, restart, or shape change recovers an offloaded disk before it 
 
 ## Automatic host rebalancing
 
-Every minute, Atlas checks ready sleepy hosts, including hosts in maintenance. It adds the configured memory of running and paused VMs and compares the sum with host memory. It does not use guest RSS or discount the sum by the sleepy overcommit factor.
+Every minute, Atlas checks ready sleepy hosts, including hosts in maintenance. It measures two resources on each host:
 
-At 85% or more, Atlas selects sleepy VMs that are sleeping, deep-sleeping, or in coma. Above 90%, it also selects running sleepy VMs. Paused VMs count toward pressure but do not move automatically.
+| Resource | Used share |
+| --- | --- |
+| Awake memory | The configured memory of VMs that run, pause, boot, or failed, divided by host memory. It does not use guest RSS or the sleepy overcommit factor. |
+| Disk | Pool total minus pool available from the host sample. Metal counts the full provisioned size of each VM disk and the pool reserve as used. |
 
-Running candidates rank by the fewest completed migrations in the last 24 hours, then largest memory, then VM name. Atlas selects enough running candidates to bring projected source pressure toward 85%. Sleeping candidates follow, largest memory first. There is no fixed VM-count cap.
+A host above 80% on either resource starts a rebalance. Atlas moves VMs until the projected share of the source is 75% or less. The gap stops a host from switching on and off at each check.
+
+| Resource over 75% | VMs that move | Order |
+| --- | --- | --- |
+| Awake memory | Running sleepy VMs, then sleepers | Running VMs: fewest completed migrations in the last 24 hours, then largest memory. Sleepers: largest memory. |
+| Disk only | Sleepers (sleeping, deep-sleeping, or coma) | Largest disk |
+
+Paused VMs count toward pressure but do not move automatically. There is no fixed VM-count cap.
 
 Atlas submits a selected-only [Metal Server Drain](migration.md#drain-a-host) with four parallel migrations, memory snapshots enabled, and disk-only fallback disabled. Automatic drains leave the source maintenance flag unchanged. Manual drains keep their normal maintenance behavior.
 
-Destinations must be emptier, ready sleepy hosts outside maintenance. Atlas checks projected destination memory, disk space, affinity, and memory compatibility through the existing placement and migration code. Planning counts the whole batch and existing incoming reservations. Placement rechecks capacity under its normal lock.
+Destinations must be ready sleepy hosts outside maintenance. After the batch, a destination must stay at 75% or less of memory and disk. Destination memory counts the full memory of each moved VM. Atlas also checks affinity and memory compatibility through the existing placement and migration code. Planning counts the whole batch and existing incoming reservations. Placement rechecks capacity under its normal lock.
 
-Host capacity and cached VM states must be at most two minutes old and match the current host. Metal confirms each candidate's sleep state. Draft, terminating, protected, service, and already migrating VMs are excluded. A host with a running drain gets no second drain.
+When a VM finds no destination and the whole sleepy pool is above 75% on memory or disk, Atlas queues one new sleepy host. This needs auto-spawn and **Use Dedicated Sleepy VM Hosts** in Atlas Settings. Atlas starts no second host while one is pending.
 
-Automatic drains recheck eligibility before starting migrations. A queued migration is aborted before placement if the VM wakes below the running-move threshold or the source no longer meets the policy. A drain can complete with selected VMs still on the source when they no longer qualify. Started migrations use the normal recovery path.
+Host capacity and cached VM states must be at most two minutes old and match the current host. An unknown VM state stops the check for that host. Metal confirms each candidate's sleep state. Draft, terminating, protected, service, and already migrating VMs are excluded. A host with a running drain gets no second drain.
+
+Automatic drains recheck eligibility before starting migrations. A queued migration is aborted before placement if the source is at 75% or less, or the VM no longer qualifies. A drain can complete with selected VMs still on the source when they no longer qualify. Started migrations use the normal recovery path.
 
 Follow automatic moves in Metal Server Drain and Virtual Machine Migration. The hidden `is_sleepy_rebalance` field identifies automatic drains. Pausing VM migrations also pauses new rebalance drains and migration starts.
 
