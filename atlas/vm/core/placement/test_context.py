@@ -753,7 +753,7 @@ class TestPlacementSnapshot(IntegrationTestCase):
 		self.now = now_datetime()
 		self.host_name = self.insert_host()
 
-	def insert_host(self) -> str:
+	def insert_host(self, **values: object) -> str:
 		name = str(uuid7())
 		frappe.get_doc(
 			{
@@ -762,11 +762,14 @@ class TestPlacementSnapshot(IntegrationTestCase):
 				"status": "Running",
 				"is_provisioning_completed": 1,
 				"architecture": "amd64",
+				**values,
 			}
 		).db_insert()
 		return name
 
-	def insert_sample(self, host_name: str, seconds_ago: int, available_memory_mib: int = 8192) -> None:
+	def insert_sample(
+		self, host_name: str, seconds_ago: int, available_memory_mib: int = 8192, **values: object
+	) -> None:
 		sample = frappe.get_doc(
 			{
 				"doctype": "Metal Server Usage",
@@ -774,6 +777,7 @@ class TestPlacementSnapshot(IntegrationTestCase):
 				"server": host_name,
 				"available_memory_mib": available_memory_mib,
 				"available_storage_mib": 20480,
+				**values,
 			}
 		)
 		sample.db_insert()
@@ -811,6 +815,21 @@ class TestPlacementSnapshot(IntegrationTestCase):
 
 		self.assertNotIn(stale_host, snapshot)
 		self.assertEqual(snapshot[self.host_name].free_memory_mib, 7000)
+
+	def test_a_sleepy_host_offers_disk_only_up_to_the_target_share_of_real_use(self) -> None:
+		sleepy_host = self.insert_host(is_sleepy_vm_host=1)
+		storage = {"total_storage_mib": 100000, "available_storage_mib": 50000}
+		self.insert_sample(sleepy_host, seconds_ago=30, used_storage_mib=70000, **storage)
+		self.insert_sample(self.host_name, seconds_ago=30, used_storage_mib=70000, **storage)
+		placement = object.__new__(PlacementContext)
+		placement.requirements = TestPlacementContext.requirements()
+		placement.use_dedicated_sleepy_vm_hosts = False
+		placement._created_at = self.now
+
+		snapshot = {row.name: row for row in placement._load_snapshot_rows()}
+
+		self.assertEqual(snapshot[sleepy_host].free_storage_mib, 75000 - 70000)
+		self.assertEqual(snapshot[self.host_name].free_storage_mib, 50000)
 
 	def test_free_memory_subtracts_what_the_sample_cannot_include(self) -> None:
 		self.insert_sample(self.host_name, seconds_ago=30)

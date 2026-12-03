@@ -289,6 +289,7 @@ class TestMetalClientPaths(UnitTestCase):
 				"wireguard_gateway_routes": [],
 				"unicast": True,
 				"wireguard_tunnel_count": 16,
+				"storage_overcommit_factor": 1.0,
 			},
 		)
 
@@ -496,6 +497,7 @@ class TestMetalClientVirtualMachineRoutes(UnitTestCase):
 				"wireguard_gateway_routes": [{"destination": "fdac:1:1::/48", "via": "fdaa:1::7"}],
 				"unicast": False,
 				"wireguard_tunnel_count": 16,
+				"storage_overcommit_factor": 1.0,
 			},
 		)
 

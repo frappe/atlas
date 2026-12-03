@@ -15,9 +15,10 @@ const bytesToMiBShift = 20
 // readySnapshotSuffix marks the snapshot a clone boots from.
 const readySnapshotSuffix = "@ready"
 
-// Capacity describes usable and available pool space in MiB.
+// Capacity describes usable, used and available pool space in MiB.
 type Capacity struct {
 	TotalMiB     uint64
+	UsedMiB      uint64
 	AvailableMiB uint64
 }
 
@@ -43,7 +44,11 @@ func (pool *ZFSPool) Capacity(ctx context.Context) (Capacity, error) {
 		return Capacity{}, fmt.Errorf("parse storage pool available space: %w", err)
 	}
 
-	return Capacity{TotalMiB: (used + available) >> bytesToMiBShift, AvailableMiB: available >> bytesToMiBShift}, nil
+	return Capacity{
+		TotalMiB:     (used + available) >> bytesToMiBShift,
+		UsedMiB:      used >> bytesToMiBShift,
+		AvailableMiB: available >> bytesToMiBShift,
+	}, nil
 }
 
 // imagesDataset is the parent of every base image.

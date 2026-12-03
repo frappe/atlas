@@ -27,6 +27,8 @@ type syncRequest struct {
 	Unicast bool `json:"unicast"`
 	// WireGuardTunnelCount is the number of mesh tunnels wg1 to wgN on each host.
 	WireGuardTunnelCount int `json:"wireguard_tunnel_count"`
+	// StorageOvercommitFactor lets VM disks provision this many times the pool. Omitted means 1, no overcommit.
+	StorageOvercommitFactor *float64 `json:"storage_overcommit_factor,omitempty" minimum:"1"`
 }
 
 // wireGuardPeerRequest is one desired WireGuard peer.
@@ -83,7 +85,9 @@ type capacityResponse struct {
 	TotalMemoryMiB         int `json:"total_memory_mib"`
 	AvailableMemoryMiB     int `json:"available_memory_mib"`
 	TotalStorageMiB        int `json:"total_storage_mib"`
-	AvailableStorageMiB    int `json:"available_storage_mib"`
+	// UsedStorageMiB is the space that pool data uses now. Thin VM disks use less than their size.
+	UsedStorageMiB      int `json:"used_storage_mib"`
+	AvailableStorageMiB int `json:"available_storage_mib"`
 }
 
 // @Summary	Exchange controller and host state
@@ -127,6 +131,10 @@ func (s *Server) exchangeControllerState(c *echo.Context) error {
 	if err := request.validateMeshPeers(); err != nil {
 		return badRequest(err.Error())
 	}
+	storageOvercommitFactor, err := request.storageOvercommitFactor()
+	if err != nil {
+		return badRequest(err.Error())
+	}
 
 	result, err := s.hostService.Synchronize(c.Request().Context(), host.DesiredState{
 		WireGuardPeers: request.wireGuardPeers(), Images: request.imagePolicies(),
@@ -134,6 +142,7 @@ func (s *Server) exchangeControllerState(c *echo.Context) error {
 		WireGuardGatewayRoutes:            toRouteSpecifications(request.WireGuardGatewayRoutes),
 		UnicastEnabled:                    request.Unicast,
 		WireGuardTunnelCount:              request.WireGuardTunnelCount,
+		StorageOvercommitFactor:           storageOvercommitFactor,
 	})
 	if err != nil {
 		return synchronizationFailure(err)
@@ -169,6 +178,17 @@ func (request syncRequest) imagePolicies() []vm.Image {
 
 // validateMeshPeers rejects a peer set that atlas-wg-mesh would refuse. WireGuard
 // applies the set before the mesh reads it, so the whole set is checked first.
+// storageOvercommitFactor returns the requested factor, or 1 when the controller omits it.
+func (request syncRequest) storageOvercommitFactor() (float64, error) {
+	if request.StorageOvercommitFactor == nil {
+		return 1, nil
+	}
+	if *request.StorageOvercommitFactor < 1 {
+		return 0, errors.New("storage_overcommit_factor must be at least 1")
+	}
+	return *request.StorageOvercommitFactor, nil
+}
+
 func (request syncRequest) validateMeshPeers() error {
 	seen := make(map[string]struct{}, 2*len(request.WireGuardPeers))
 	for _, peer := range request.WireGuardPeers {
@@ -222,6 +242,7 @@ func capacityResponseFromHost(capacity host.Capacity) capacityResponse {
 		TotalMemoryMiB:         capacity.TotalMemoryMiB,
 		AvailableMemoryMiB:     capacity.AvailableMemoryMiB,
 		TotalStorageMiB:        capacity.TotalStorageMiB,
+		UsedStorageMiB:         capacity.UsedStorageMiB,
 		AvailableStorageMiB:    capacity.AvailableStorageMiB,
 	}
 }

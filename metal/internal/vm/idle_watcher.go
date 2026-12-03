@@ -49,6 +49,16 @@ func (manager *Manager) RestoreAfterTraffic(ctx context.Context, event traffic.E
 	return nil
 }
 
+// sleepIdleTimeout returns how long a Sleepy VM must be idle to sleep, and whether a wake that waits
+// for memory asked it to sleep early, which shortens the timeout.
+func (manager *Manager) sleepIdleTimeout(desired DesiredRecord) (time.Duration, bool) {
+	idleTimeout := time.Duration(desired.Specification.SleepAfterIdleSeconds) * time.Second
+	if manager.isEvictionRequested(desired.ID) {
+		return min(idleTimeout, minimumEvictionIdle), true
+	}
+	return idleTimeout, false
+}
+
 // stopAfterIdle saves and stops a Sleepy VM when network traffic remains idle.
 func (manager *Manager) stopAfterIdle(
 	ctx context.Context,
@@ -58,25 +68,21 @@ func (manager *Manager) stopAfterIdle(
 	observed *ObservedRecord,
 	operationID string,
 ) (bool, error) {
-	if manager.traffic == nil ||
-		observed.IsInRescueMode || desired.Specification.RescueImage != nil ||
-		desired.State != StateRunning ||
-		desired.Specification.SleepAfterIdleSeconds <= 0 ||
-		status.State != StateRunning ||
-		observed.Generation != desired.Generation ||
-		observed.SpecificationGeneration != desired.SpecificationGeneration ||
-		observed.RestartGeneration != desired.RestartGeneration ||
-		observed.Error != nil {
+	if !manager.canSleepAfterIdle(desired, *observed, status.State) {
 		return false, nil
 	}
 
+	idleTimeout, isEarlySleep := manager.sleepIdleTimeout(desired)
+	if isEarlySleep {
+		// The request counts as pending memory until the save ends, so a held wake does not ask a second VM.
+		defer manager.forgetEviction(desired.ID)
+	}
 	target := traffic.Target{VirtualMachineID: desired.ID, UserID: desired.UserID}
 	initialSample, err := manager.traffic.Sample(target)
 	if err != nil {
 		manager.logTrafficError(desired.ID, err)
 		return false, nil
 	}
-	idleTimeout := time.Duration(desired.Specification.SleepAfterIdleSeconds) * time.Second
 	if initialSample.IdleFor < idleTimeout {
 		return false, nil
 	}
@@ -113,6 +119,16 @@ func (manager *Manager) stopAfterIdle(
 	}
 
 	return true, manager.writeAppliedState(desired, observed, StateStopped, SleepStateSleeping)
+}
+
+// canSleepAfterIdle reports whether a Sleepy VM in runtime state can save and stop after idle traffic.
+func (manager *Manager) canSleepAfterIdle(desired DesiredRecord, observed ObservedRecord, state State) bool {
+	return manager.traffic != nil && state == StateRunning &&
+		desired.State == StateRunning && desired.Specification.SleepAfterIdleSeconds > 0 &&
+		desired.Specification.RescueImage == nil && !observed.IsInRescueMode && observed.Error == nil &&
+		observed.Generation == desired.Generation &&
+		observed.SpecificationGeneration == desired.SpecificationGeneration &&
+		observed.RestartGeneration == desired.RestartGeneration
 }
 
 // resetIdle starts the idle time of a Sleepy VM again after it starts.

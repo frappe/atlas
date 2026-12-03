@@ -1109,6 +1109,12 @@ func TestSyncRejectsAPeerWithoutAPublicIPv4Address(t *testing.T) {
 	do(t, server, http.MethodPost, "/v1/sync", request, http.StatusBadRequest)
 }
 
+func TestSyncRejectsAStorageOvercommitFactorBelowOne(t *testing.T) {
+	server := newTestServer(t)
+	do(t, server, http.MethodPost, "/v1/sync", `{"wireguard_peers":[],"images":[],"privileged_vm_addresses":[],
+		"wireguard_gateway_routes":[],"storage_overcommit_factor":0.5}`, http.StatusBadRequest)
+}
+
 func TestSyncStoresTheWireGuardGatewayRoutes(t *testing.T) {
 	services := newFakeRuntimeServices()
 	driver := &fakeVirtualMachineManager{virtualMachines: map[string]*fakeVM{}}

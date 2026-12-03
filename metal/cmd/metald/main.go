@@ -332,6 +332,8 @@ func serve(options options, logger *slog.Logger) (serveError error) {
 	if err != nil {
 		return fmt.Errorf("configure metrics store: %w", err)
 	}
+	// The host service needs the VM manager, so the wake check reads it after both exist.
+	var hostService *host.Service
 	virtualMachineManager, err := vm.NewManager(
 		vm.ManagerConfig{
 			MachinesDirectory: options.cfg.MachinesDir,
@@ -345,6 +347,9 @@ func serve(options options, logger *slog.Logger) (serveError error) {
 			Metrics:   metricsStore,
 			Logger:    logger,
 			Telemetry: registry,
+			AvailableMemory: func(ctx context.Context) (int, error) {
+				return hostService.AvailableMemoryMiB(ctx)
+			},
 		},
 	)
 	if err != nil {
@@ -419,7 +424,7 @@ func serve(options options, logger *slog.Logger) (serveError error) {
 	if mesh != nil {
 		hostDependencies.Mesh = mesh
 	}
-	hostService, err := host.NewService(hostDependencies)
+	hostService, err = host.NewService(hostDependencies)
 	if err != nil {
 		return fmt.Errorf("configure host service: %w", err)
 	}

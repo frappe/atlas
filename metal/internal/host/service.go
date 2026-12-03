@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"sync"
 
 	"github.com/frappe/atlas/metal/internal/network"
 	"github.com/frappe/atlas/metal/internal/storage"
@@ -23,6 +24,8 @@ type DesiredState struct {
 	UnicastEnabled bool
 	// WireGuardTunnelCount is the number of mesh tunnels wg1 to wgN.
 	WireGuardTunnelCount int
+	// StorageOvercommitFactor lets VM disks provision this many times the pool. 0 or 1 turns overcommit off.
+	StorageOvercommitFactor float64
 }
 
 // SyncResult contains what the controller reads back from one sync exchange.
@@ -44,6 +47,7 @@ type Capacity struct {
 	TotalMemoryMiB         int
 	AvailableMemoryMiB     int
 	TotalStorageMiB        int
+	UsedStorageMiB         int
 	AvailableStorageMiB    int
 }
 
@@ -121,6 +125,10 @@ type Service struct {
 	migrationReservations MigrationReservations
 	reserve               Reserve
 	wake                  func()
+
+	// storageOvercommitFactor is the last factor the controller sent. It is 1 until the first sync.
+	storageOvercommitMutex  sync.Mutex
+	storageOvercommitFactor float64
 }
 
 // NewService returns a host service with explicit dependencies.
@@ -131,16 +139,17 @@ func NewService(dependencies Dependencies) (*Service, error) {
 	}
 
 	return &Service{
-		compatibility:         dependencies.Compatibility,
-		mesh:                  dependencies.Mesh,
-		wireGuard:             dependencies.WireGuard,
-		images:                dependencies.Images,
-		gatewayRoutes:         dependencies.GatewayRoutes,
-		virtualMachines:       dependencies.VirtualMachines,
-		storage:               dependencies.Storage,
-		migrationReservations: dependencies.MigrationReservations,
-		reserve:               dependencies.Reserve,
-		wake:                  dependencies.Wake,
+		compatibility:           dependencies.Compatibility,
+		mesh:                    dependencies.Mesh,
+		wireGuard:               dependencies.WireGuard,
+		images:                  dependencies.Images,
+		gatewayRoutes:           dependencies.GatewayRoutes,
+		virtualMachines:         dependencies.VirtualMachines,
+		storage:                 dependencies.Storage,
+		migrationReservations:   dependencies.MigrationReservations,
+		reserve:                 dependencies.Reserve,
+		wake:                    dependencies.Wake,
+		storageOvercommitFactor: 1,
 	}, nil
 }
 
@@ -150,6 +159,9 @@ func (service *Service) Synchronize(ctx context.Context, desired DesiredState) (
 	if service.mesh == nil && desired.UnicastEnabled {
 		return SyncResult{}, fmt.Errorf("enable unicast transport: Atlas WG Mesh is disabled")
 	}
+	service.storageOvercommitMutex.Lock()
+	service.storageOvercommitFactor = max(desired.StorageOvercommitFactor, 1)
+	service.storageOvercommitMutex.Unlock()
 	tunnels, err := service.wireGuard.Apply(ctx, desired.WireGuardPeers, desired.WireGuardTunnelCount)
 	if err != nil {
 		return SyncResult{}, fmt.Errorf("apply WireGuard peers: %w", err)
@@ -221,6 +233,21 @@ func (service *Service) Capacity(ctx context.Context) (Capacity, error) {
 	return service.capacityOf(ctx, virtualMachines, invalidVirtualMachineIDs)
 }
 
+// AvailableMemoryMiB returns the memory a waking VM can use. Unlike Capacity,
+// it fails when a VM record is unreadable, because that VM's memory is unknown.
+func (service *Service) AvailableMemoryMiB(ctx context.Context) (int, error) {
+	virtualMachines, invalidVirtualMachineIDs, err := service.virtualMachines.List(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("list virtual machine reservations: %w", err)
+	}
+	if len(invalidVirtualMachineIDs) > 0 {
+		return 0, fmt.Errorf("virtual machine records are unreadable: %v", invalidVirtualMachineIDs)
+	}
+
+	capacity, err := service.capacityOf(ctx, virtualMachines, nil)
+	return capacity.AvailableMemoryMiB, err
+}
+
 // capacityOf reports capacity against reservations the caller already listed.
 // Incoming destinations reserve capacity before their data arrives. A VM whose
 // records cannot be read holds an unknown shape, so the host offers nothing.
@@ -266,7 +293,10 @@ func (service *Service) capacityOf(ctx context.Context, virtualMachines []vm.Inf
 
 	totalCPUMillicores := runtime.NumCPU() * 1000
 	totalStorageMiB := int(storageCapacity.TotalMiB)
-	availableStorageMiB := min(int(storageCapacity.AvailableMiB), totalStorageMiB-provisionedStorageMiB) -
+	service.storageOvercommitMutex.Lock()
+	provisionableStorageMiB := int(float64(totalStorageMiB) * service.storageOvercommitFactor)
+	service.storageOvercommitMutex.Unlock()
+	availableStorageMiB := min(int(storageCapacity.AvailableMiB), provisionableStorageMiB-provisionedStorageMiB) -
 		reservedStorageMiB - totalStorageMiB*service.reserve.StoragePercent/100
 
 	capacity := Capacity{
@@ -276,6 +306,7 @@ func (service *Service) capacityOf(ctx context.Context, virtualMachines []vm.Inf
 		TotalMemoryMiB:         totalMemoryMiB,
 		AvailableMemoryMiB:     max(min(availableMemoryMiB, totalMemoryMiB-committedMemoryMiB)-reservedMemoryMiB, 0),
 		TotalStorageMiB:        totalStorageMiB,
+		UsedStorageMiB:         int(storageCapacity.UsedMiB),
 		AvailableStorageMiB:    max(availableStorageMiB, 0),
 	}
 	if len(invalidVirtualMachineIDs) > 0 {
