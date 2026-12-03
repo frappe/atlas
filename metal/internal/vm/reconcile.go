@@ -216,7 +216,12 @@ func (manager *Manager) reconcileActive(
 	observed.SleepState = SleepStateAwake
 	observed.completeOperation()
 
-	return manager.store.writeObserved(desired.ID, observed)
+	if err := manager.store.writeObserved(desired.ID, observed); err != nil {
+		return err
+	}
+	// A wake whose awake write failed after the restore is recorded here.
+	manager.releaseWake(desired.ID)
+	return nil
 }
 
 // reconcileSavedState applies the desired state when saved state is present.

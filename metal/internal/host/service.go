@@ -192,12 +192,13 @@ func (service *Service) Synchronize(ctx context.Context, desired DesiredState) (
 
 	service.wake()
 
+	wakeReservedMiB := service.wakeReservedMemoryMiB()
 	virtualMachines, invalidVirtualMachineIDs, err := service.virtualMachines.List(ctx)
 	if err != nil {
 		return SyncResult{}, fmt.Errorf("list virtual machine reservations: %w", err)
 	}
 
-	capacity, err := service.reportedCapacityOf(ctx, virtualMachines, invalidVirtualMachineIDs)
+	capacity, err := service.reportedCapacityOf(ctx, virtualMachines, invalidVirtualMachineIDs, wakeReservedMiB)
 	if err != nil {
 		return SyncResult{}, err
 	}
@@ -230,12 +231,13 @@ func (service *Service) Synchronize(ctx context.Context, desired DesiredState) (
 // the smaller of free pool space and the pool size less every provisioned disk,
 // because thin disks can grow to their full size.
 func (service *Service) Capacity(ctx context.Context) (Capacity, error) {
+	wakeReservedMiB := service.wakeReservedMemoryMiB()
 	virtualMachines, invalidVirtualMachineIDs, err := service.virtualMachines.List(ctx)
 	if err != nil {
 		return Capacity{}, fmt.Errorf("list virtual machine reservations: %w", err)
 	}
 
-	return service.reportedCapacityOf(ctx, virtualMachines, invalidVirtualMachineIDs)
+	return service.reportedCapacityOf(ctx, virtualMachines, invalidVirtualMachineIDs, wakeReservedMiB)
 }
 
 // AvailableMemoryMiB returns the memory a waking VM can use. Unlike Capacity,
@@ -256,14 +258,23 @@ func (service *Service) AvailableMemoryMiB(ctx context.Context) (int, error) {
 
 // reportedCapacityOf is the capacity that Atlas placement, VM resizes and incoming
 // migrations see. It also subtracts admitted wakes, so none of them can take
-// memory that a waking VM is about to use.
-func (service *Service) reportedCapacityOf(ctx context.Context, virtualMachines []vm.Information, invalidVirtualMachineIDs []string) (Capacity, error) {
+// memory that a waking VM is about to use. Callers read wakeReservedMiB before
+// they list the VMs. A wake records the VM before it drops its reservation, so a
+// wake that finishes in between is counted twice, never zero times.
+func (service *Service) reportedCapacityOf(ctx context.Context, virtualMachines []vm.Information, invalidVirtualMachineIDs []string, wakeReservedMiB int) (Capacity, error) {
 	capacity, err := service.capacityOf(ctx, virtualMachines, invalidVirtualMachineIDs)
-	if err != nil || service.wakeReservations == nil {
+	if err != nil {
 		return capacity, err
 	}
-	capacity.AvailableMemoryMiB = max(capacity.AvailableMemoryMiB-service.wakeReservations(), 0)
+	capacity.AvailableMemoryMiB = max(capacity.AvailableMemoryMiB-wakeReservedMiB, 0)
 	return capacity, nil
+}
+
+func (service *Service) wakeReservedMemoryMiB() int {
+	if service.wakeReservations == nil {
+		return 0
+	}
+	return service.wakeReservations()
 }
 
 // capacityOf reports capacity against reservations the caller already listed.

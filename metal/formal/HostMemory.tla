@@ -47,6 +47,8 @@ define
   AccountingWithinHost == SumMemory(recorded \cup admitted \cup migrationReserved) <= Total
   \* A reservation never outlives a VM that holds no memory after its pass ends.
   NoStaleReservation == \A v \in admitted : v \in running \/ pc[v] # "Reconcile"
+  \* After its pass, a VM is counted once: by its record or by its wake reservation.
+  CountedOnce == \A v \in admitted \cap recorded : pc[v] # "Reconcile"
 end define;
 
 \* Traffic, timers, the sleep transfer workers and Atlas.
@@ -94,12 +96,17 @@ end process;
 
 \* migration.Manager.reserveAndReconstructDestination, then the cut-over.
 process incoming \in Incoming
+variables seenWakes = 0;
 begin
   LockAllocation:
     await allocation = "none";
     allocation := self;
+  ReadWakeReservations:
+    \* host.Service.Capacity reads wake reservations before it lists the VMs. A wake
+    \* that finishes in between is counted twice, never zero times.
+    seenWakes := SumMemory(admitted);
   ReserveShape:
-    if Free < Memory(self) then
+    if Total - SumMemory(recorded) - SumMemory(migrationReserved) - seenWakes < Memory(self) then
       allocation := "none";
       goto Done;
     end if;
@@ -187,10 +194,12 @@ begin
       \* A running VM without an awake record: this pass writes its applied state.
       await self \in running /\ self \notin recorded;
       RecordRunning:
+        \* The last writeObserved in reconcileRecords.
         recorded := recorded \cup {self};
         hasSave := hasSave \ {self};
-        admitted := admitted \ {self};
         wakeRequested := wakeRequested \ {self};
+      ReleaseRecordedWake:
+        admitted := admitted \ {self};
     or
       \* A recorded VM whose boot failed: applyDesiredState boots it again.
       await self \in recorded /\ self \notin running /\ self \notin hasSave /\ self \notin offloaded /\ self \notin stopRequested;
