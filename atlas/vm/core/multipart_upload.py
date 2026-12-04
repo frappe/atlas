@@ -8,14 +8,10 @@ if TYPE_CHECKING:
 
 MEBIBYTE = 1 << 20
 GIBIBYTE_IN_MIB = 1024
-MULTIPART_PART_LIMIT = 10_000
-# Larger artifacts use larger parts to stay under the part limit.
-MULTIPART_PART_SIZE_TIERS_MIB = (
-	(500 * GIBIBYTE_IN_MIB, 64),
-	(1024 * GIBIBYTE_IN_MIB, 128),
-	(2048 * GIBIBYTE_IN_MIB, 256),
-)
-LARGEST_MULTIPART_PART_SIZE_MIB = GIBIBYTE_IN_MIB
+# Metal rejects an upload request over 1 MiB, and 800 signed parts use about 0.4 MiB.
+MAXIMUM_MULTIPART_PART_COUNT = 800
+MINIMUM_MULTIPART_PART_SIZE_MIB = 64
+MAXIMUM_MULTIPART_PART_SIZE_MIB = 4 * GIBIBYTE_IN_MIB
 
 
 class MultipartUploadError(Exception):
@@ -130,11 +126,14 @@ def bytes_to_mib(size_bytes: int) -> int:
 
 
 def get_multipart_part_size_mib(size_mib: int) -> int:
-	"""Return the part size for an artifact of this uncompressed size."""
-	for largest_size_mib, part_size_mib in MULTIPART_PART_SIZE_TIERS_MIB:
-		if size_mib <= largest_size_mib:
-			return part_size_mib
-	return LARGEST_MULTIPART_PART_SIZE_MIB
+	"""Return the smallest power-of-two part size that keeps the artifact within the part count."""
+	part_size_mib = MINIMUM_MULTIPART_PART_SIZE_MIB
+	while (
+		part_size_mib * MAXIMUM_MULTIPART_PART_COUNT < size_mib
+		and part_size_mib < MAXIMUM_MULTIPART_PART_SIZE_MIB
+	):
+		part_size_mib *= 2
+	return part_size_mib
 
 
 def get_multipart_part_count(size_mib: int) -> int:
@@ -143,6 +142,8 @@ def get_multipart_part_count(size_mib: int) -> int:
 		raise MultipartUploadError("Artifact size must be positive")
 	part_size_mib = get_multipart_part_size_mib(size_mib)
 	part_count = (size_mib + part_size_mib - 1) // part_size_mib
-	if part_count >= MULTIPART_PART_LIMIT:
-		raise MultipartUploadError(f"Artifact needs {MULTIPART_PART_LIMIT} or more multipart upload parts")
+	if part_count > MAXIMUM_MULTIPART_PART_COUNT:
+		raise MultipartUploadError(
+			f"Artifact needs more than {MAXIMUM_MULTIPART_PART_COUNT} multipart upload parts"
+		)
 	return part_count

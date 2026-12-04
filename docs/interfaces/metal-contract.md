@@ -51,6 +51,7 @@ The Atlas app sends signed multipart URLs and an `upload_id` for each artifact. 
 
 - Progress belongs to the upload ID. A resumed upload sends only the missing parts.
 - Metal compresses each artifact with zstd, so it can use fewer parts than signed. Atlas signs one spare part.
+- Metal rejects a request body over 1 MiB. So Atlas keeps an artifact at 800 parts or fewer: the part size starts at 64 MiB and doubles up to 4 GiB.
 - `size_bytes` is the uncompressed size. `stored_size_bytes` is the stored size. The SHA-256 digest covers the uncompressed data.
 - A reader detects compression from the content: a zstd artifact starts with `28 B5 2F FD`.
 
