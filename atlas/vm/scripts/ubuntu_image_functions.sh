@@ -181,6 +181,37 @@ AuthorizedKeysCommandUser nobody
 EOF
 }
 
+# The cloud image keeps OpenSSH and kernel defaults that CIS Ubuntu 5.1 and 3.3 tighten. sshd uses the first value
+# it reads, and 10- sorts before the cloud image's 60-cloudimg-settings.conf.
+# eth0 exists before systemd-sysctl runs, so the redirect keys use * to reach it as well as all and default.
+install_hardening() {
+	install -d -m 0755 "$rootfs_directory/etc/ssh/sshd_config.d"
+	cat > "$rootfs_directory/etc/ssh/sshd_config.d/10-atlas-hardening.conf" <<'EOF'
+MaxAuthTries 4
+LoginGraceTime 60
+ClientAliveInterval 300
+ClientAliveCountMax 3
+X11Forwarding no
+EOF
+
+	install -d -m 0755 "$rootfs_directory/etc/sysctl.d"
+	cat > "$rootfs_directory/etc/sysctl.d/60-atlas-hardening.conf" <<'EOF'
+net.ipv4.conf.*.accept_redirects = 0
+net.ipv4.conf.*.secure_redirects = 0
+net.ipv4.conf.*.send_redirects = 0
+net.ipv6.conf.*.accept_redirects = 0
+net.ipv4.conf.all.accept_source_route = 0
+net.ipv4.conf.default.accept_source_route = 0
+net.ipv6.conf.all.accept_source_route = -1
+net.ipv6.conf.default.accept_source_route = -1
+net.ipv4.conf.all.log_martians = 1
+net.ipv4.conf.default.log_martians = 1
+net.ipv4.icmp_ignore_bogus_error_responses = 1
+net.ipv4.icmp_echo_ignore_broadcasts = 1
+net.ipv4.tcp_syncookies = 1
+EOF
+}
+
 # metald asks the guest agent over vsock. systemd starts one agent process for each
 # connection, so nothing runs between requests. The ports match metal/internal/guestagent.
 install_guest_agent_sockets() {
@@ -251,6 +282,7 @@ build_rootfs() {
 	install_metadata_service
 	install_serial_console
 	install_ssh_metadata
+	install_hardening
 	install_guest_agent_sockets
 }
 
