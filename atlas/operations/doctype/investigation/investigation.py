@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import add_to_date, now_datetime
+from frappe.utils import add_to_date, get_user_by_email, get_user_display_id, now_datetime
 
 from atlas.atlas.core.scrub import scrub, scrub_value
 from atlas.operations.doctype.investigation_entry.investigation_entry import InvestigationEntry
@@ -107,7 +107,7 @@ class Investigation(Document):
 						"status": "Running",
 						"title": title,
 						"problem": problem,
-						"requested_by": chat.owner,
+						"requested_by": get_user_display_id(chat.owner),
 						"flow_session": session,
 					}
 				)
@@ -294,17 +294,19 @@ def record_flow_run(run: FlowRun) -> None:
 
 def ensure_investigator_user() -> str:
 	"""Return the user that runs Central investigations, with only the investigator roles."""
-	if not frappe.db.exists("User", INVESTIGATOR_USER):
-		user = frappe.get_doc(
-			{
-				"doctype": "User",
-				"email": INVESTIGATOR_USER,
-				"first_name": "Atlas Investigator",
-				"user_type": "System User",
-				"send_welcome_email": 0,
-			}
-		)
-		user.flags.no_welcome_mail = True
-		user.insert(ignore_permissions=True)
-		user.add_roles(*INVESTIGATOR_ROLES)
-	return INVESTIGATOR_USER
+	if user := get_user_by_email(INVESTIGATOR_USER):
+		return user
+
+	user = frappe.get_doc(
+		{
+			"doctype": "User",
+			"email": INVESTIGATOR_USER,
+			"first_name": "Atlas Investigator",
+			"user_type": "System User",
+			"send_welcome_email": 0,
+		}
+	)
+	user.flags.no_welcome_mail = True
+	user.insert(ignore_permissions=True)
+	user.add_roles(*INVESTIGATOR_ROLES)
+	return user.name
