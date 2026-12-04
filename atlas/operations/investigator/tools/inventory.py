@@ -227,6 +227,8 @@ def _recent_ssh_tasks(target_type: str, target: str) -> list[dict]:
 def display_ids(users) -> dict[str, str]:
 	"""How to refer to each of `users`, as `get_user_display_id` does, in one query."""
 	users = set(users)
+	if not users:
+		return {}
 	emails = dict(
 		frappe.get_all("User", filters={"name": ("in", list(users))}, fields=["name", "email"], as_list=True)
 	)
