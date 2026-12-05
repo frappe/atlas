@@ -9,6 +9,7 @@ from frappe.utils import now_datetime
 
 from atlas.vm.core.metal_models import sleep_state_field, timestamp_field
 from atlas.vm.core.placement.transaction import use_read_committed
+from atlas.vm.core.reconciliation import NETWORK_OWNER_DOCTYPES
 
 LIVE_STATES = frozenset({"running", "stopped", "paused"})
 SLEEP_STATES = ("sleeping", "deep-sleeping", "coma")
@@ -91,7 +92,11 @@ def report_unknown_virtual_machines(server_name: str, reported_names: list[str])
 	"""Log, once an hour, the VMs a host runs that have no Atlas record."""
 	if not reported_names:
 		return
-	known = set(frappe.get_all("Virtual Machine", filters={"name": ["in", reported_names]}, pluck="name"))
+	known = {
+		name
+		for doctype in NETWORK_OWNER_DOCTYPES
+		for name in frappe.get_all(doctype, filters={"name": ["in", reported_names]}, pluck="name")
+	}
 	if unknown := sorted(set(reported_names) - known):
 		log_host_report(
 			f"atlas:unknown-virtual-machines:{server_name}",

@@ -25,15 +25,15 @@ class TestReconciliation(UnitTestCase):
 		client = MagicMock()
 		client.get_virtual_machine.side_effect = side_effect
 
+		virtual_machine.network_service.metal_client = client
+
 		with (
 			patch.object(reconciliation.frappe, "get_doc", return_value=virtual_machine),
-			patch.object(reconciliation, "VirtualMachineService") as service,
 			patch.object(reconciliation.frappe, "log_error") as log_error,
 			patch.object(reconciliation.frappe, "get_traceback", return_value=""),
 			patch.object(reconciliation.frappe, "db") as database,
 		):
-			service.return_value.metal_client = client
-			reconciliation.settle("VM-00001", "draft reconciliation", on_present)
+			reconciliation.settle("Virtual Machine", "VM-00001", "draft reconciliation", on_present)
 
 		virtual_machine.log_error = log_error
 		virtual_machine.database = database
@@ -80,22 +80,16 @@ class TestReconciliation(UnitTestCase):
 	def test_stale_draft_reconciliation_clears_the_draft_flag(self) -> None:
 		virtual_machine = MagicMock()
 
-		with (
-			patch.object(reconciliation.frappe, "get_doc", return_value=virtual_machine),
-			patch.object(reconciliation, "VirtualMachineService"),
-		):
-			reconciliation.reconcile_stale_draft("VM-00001")
+		with patch.object(reconciliation.frappe, "get_doc", return_value=virtual_machine):
+			reconciliation.reconcile_stale_draft("Virtual Machine", "VM-00001")
 
 		virtual_machine.db_set.assert_called_once_with("is_draft", 0)
 
 	def test_terminating_reconciliation_leaves_a_present_virtual_machine(self) -> None:
 		virtual_machine = MagicMock()
 
-		with (
-			patch.object(reconciliation.frappe, "get_doc", return_value=virtual_machine),
-			patch.object(reconciliation, "VirtualMachineService"),
-		):
-			reconciliation.reconcile_terminating("VM-00001")
+		with patch.object(reconciliation.frappe, "get_doc", return_value=virtual_machine):
+			reconciliation.reconcile_terminating("Virtual Machine", "VM-00001")
 
 		virtual_machine.db_set.assert_not_called()
 		virtual_machine.delete.assert_not_called()

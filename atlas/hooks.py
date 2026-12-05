@@ -223,7 +223,7 @@ scheduler_events = {
 			"atlas.operations.doctype.metal_server_drain.metal_server_drain.run_metal_server_drain_steps",
 		],
 		"* * * * * */10": [
-			"atlas.vm.doctype.virtual_machine.virtual_machine.reconcile_terminating_virtual_machines",
+			"atlas.vm.core.reconciliation.reconcile_terminating_records",
 			"atlas.metal_server.doctype.public_ip_pool.public_ip_pool.enqueue_pending_pool_reconciliation",
 			"atlas.metal_server.doctype.public_ip_allocation.public_ip_allocation.enqueue_pending_allocation_reconciliation",
 			"atlas.metal_server.doctype.public_ip_allocation.public_ip_allocation.enqueue_allocation_moves",
@@ -256,7 +256,7 @@ scheduler_events = {
 			"atlas.vm.core.vm_migration.reconcile_migrations",
 			"atlas.vm.core.vm_sleep.enqueue_sleep_state_reconciliation",
 			"atlas.vm.core.sleepy_rebalance.enqueue_sleepy_host_rebalances",
-			"atlas.vm.doctype.virtual_machine.virtual_machine.reconcile_stale_drafts",
+			"atlas.vm.core.reconciliation.reconcile_stale_drafts",
 			"atlas.service.doctype.cargo_server.cargo_server.enqueue_pending_cargo_provisioning",
 			"atlas.service.core.cargo.bucket.enqueue_pending_bucket_provisioning",
 			"atlas.service.doctype.cargo_server.cargo_server.enqueue_pending_pilot_release_tracker_enable",

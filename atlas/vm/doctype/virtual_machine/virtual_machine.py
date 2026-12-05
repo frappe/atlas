@@ -24,7 +24,6 @@ from atlas.vm.core.models import VirtualMachineCreateRequest, validate_sleep_tim
 from atlas.vm.core.network_owner_document import PRIVILEGED_TENANT_ID, NetworkOwnerDocument
 from atlas.vm.core.vm_service import VirtualMachineService
 
-DRAFT_EXPIRY_MINUTES = 2
 IMAGE_TYPES = ("machine", "system")
 # The guest address inside the Metal namespace metal-<id>.
 GUEST_IP_ADDRESS = "172.16.0.2"
@@ -503,37 +502,6 @@ def create(request: str | dict[str, Any] | VirtualMachineCreateRequest) -> dict[
 		frappe.throw(_(str(error)))
 		raise AssertionError from error
 	return VirtualMachineService.create(request_value)
-
-
-@run_as_admin
-def reconcile_stale_drafts() -> None:
-	"""Resolve old drafts without deletion when the result is uncertain."""
-	cutoff = add_to_date(now_datetime(), minutes=-DRAFT_EXPIRY_MINUTES)
-	names = frappe.get_all(
-		"Virtual Machine",
-		filters={"is_draft": 1, "creation": ["<", cutoff]},
-		pluck="name",
-	)
-	for name in names:
-		reconcile_stale_draft(name)
-
-
-def reconcile_stale_draft(name: str) -> None:
-	"""Finalize a present VM or delete a confirmed absent draft."""
-	reconciliation.reconcile_stale_draft(name)
-
-
-@run_as_admin
-def reconcile_terminating_virtual_machines() -> None:
-	"""Delete terminated VMs that Metal reports as absent."""
-	names = frappe.get_all("Virtual Machine", filters={"is_terminating": 1}, pluck="name")
-	for name in names:
-		reconcile_terminating_virtual_machine(name)
-
-
-def reconcile_terminating_virtual_machine(name: str) -> None:
-	"""Delete a terminated VM once Metal confirms it is absent."""
-	reconciliation.reconcile_terminating(name)
 
 
 def on_doctype_update() -> None:

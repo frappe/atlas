@@ -1,0 +1,66 @@
+function showCreateVirtualInterfaceDialog() {
+	const dialog = new frappe.ui.Dialog({
+		title: __("Create Virtual Interface"),
+		fields: [
+			{
+				fieldname: "tenant_id",
+				fieldtype: "Int",
+				label: __("Tenant ID"),
+				reqd: 1,
+				default: 0,
+			},
+			{
+				fieldname: "server",
+				fieldtype: "Link",
+				label: __("Server"),
+				options: "Metal Server",
+				reqd: 1,
+				get_query: () => ({ filters: { status: "Running" } }),
+			},
+			{
+				fieldname: "is_privileged",
+				fieldtype: "Check",
+				label: __("Is Privileged"),
+				depends_on: "eval: doc.tenant_id === 0",
+			},
+			{
+				fieldname: "is_termination_protected",
+				fieldtype: "Check",
+				label: __("Is Termination Protected"),
+			},
+		],
+		primary_action_label: __("Create"),
+		primary_action(values) {
+			frappe.call({
+				method: "atlas.vm.doctype.virtual_interface.virtual_interface.create",
+				args: values,
+				freeze: true,
+				freeze_message: __("Sending Virtual Interface request"),
+				callback(response) {
+					dialog.hide();
+					if (response.message.is_draft) {
+						frappe.show_alert({
+							message: __(
+								"Metal did not confirm the request. Atlas kept the draft."
+							),
+							indicator: "orange",
+						});
+					}
+					frappe.set_route("Form", "Virtual Interface", response.message.name);
+				},
+			});
+		},
+	});
+	dialog.show();
+}
+
+frappe.listview_settings["Virtual Interface"] = {
+	refresh(listview) {
+		listview.page.clear_primary_action();
+		if (!has_common(frappe.user_roles, ["System Manager"])) return;
+		listview.page.set_primary_action(
+			__("Create Virtual Interface"),
+			showCreateVirtualInterfaceDialog
+		);
+	},
+};

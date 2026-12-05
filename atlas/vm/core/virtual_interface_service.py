@@ -1,0 +1,66 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, cast
+
+import frappe
+
+from atlas.atlas.core.mesh_address import get_virtual_machine_mesh_address
+from atlas.vm.core.metal_client import MetalClientError
+from atlas.vm.core.models import DEFAULT_ROUTES, FirewallConfiguration
+from atlas.vm.core.network_owner_service import NetworkOwnerService
+
+if TYPE_CHECKING:
+	from atlas.vm.doctype.virtual_interface.virtual_interface import VirtualInterface
+
+
+class VirtualInterfaceService(NetworkOwnerService):
+	"""Own Atlas orchestration for one Virtual Interface. Metal stores it as a VM record of kind interface."""
+
+	allocation_field = "virtual_interface"
+
+	@classmethod
+	def create(
+		cls, tenant_id: int, server: str, is_privileged: bool, is_termination_protected: bool
+	) -> dict[str, str | bool]:
+		"""Commit a draft before the Metal request, the same as for a Virtual Machine."""
+		interface = frappe.get_doc(
+			{
+				"doctype": "Virtual Interface",
+				"is_draft": 1,
+				"tenant_id": tenant_id,
+				"server": server,
+				"is_privileged": is_privileged,
+				"is_termination_protected": is_termination_protected,
+			}
+		)
+		interface.flags.created_by_virtual_interface_api = True
+		interface.insert()
+		frappe.db.commit()  # nosemgrep
+
+		name = cast(str, interface.name)
+		service = cls(interface)
+		try:
+			service.metal_client.put_virtual_machine(name, service.get_metal_request())
+		except MetalClientError as error:
+			if error.uncertain:
+				return {"name": name, "is_draft": True}
+			service.raise_metal_error(error)
+
+		interface.is_draft = 0
+		interface.save()
+		return {"name": name, "is_draft": False}
+
+	def get_metal_request(self) -> dict[str, Any]:
+		"""Return the Metal create request. An interface has only a network."""
+		return {
+			"kind": "interface",
+			"network": {
+				"public_ipv4": "",
+				"wireguard_mesh_ipv6": get_virtual_machine_mesh_address(self.document),
+				"is_network_gateway": False,
+				"private_network_throughput_mibps": 0,
+				"public_network_throughput_mibps": 0,
+				"routes": [route.as_dict() for route in DEFAULT_ROUTES],
+				"firewall": FirewallConfiguration().as_dict(),
+			},
+		}
