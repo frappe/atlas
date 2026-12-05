@@ -164,6 +164,7 @@ after_migrate = [
 
 permission_query_conditions = {
 	"Public IP Allocation": "atlas.auth.overrides.get_permission_query_conditions",
+	"Virtual Interface": "atlas.auth.overrides.get_permission_query_conditions",
 	"Virtual Machine": "atlas.auth.overrides.get_permission_query_conditions",
 	"Virtual Machine Image": "atlas.auth.overrides.get_permission_query_conditions",
 	"Virtual Machine Migration": "atlas.auth.overrides.get_permission_query_conditions",
@@ -171,6 +172,7 @@ permission_query_conditions = {
 
 has_permission = {
 	"Public IP Allocation": "atlas.auth.overrides.has_permission",
+	"Virtual Interface": "atlas.auth.overrides.has_permission",
 	"Virtual Machine": "atlas.auth.overrides.has_permission",
 	"Virtual Machine Image": "atlas.auth.overrides.has_permission",
 	"Virtual Machine Migration": "atlas.auth.overrides.has_permission",

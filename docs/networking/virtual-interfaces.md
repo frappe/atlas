@@ -23,8 +23,8 @@ The name takes its number from the tenant's VM series, so `vif-0-0008` never sha
 
 ## Create one
 
-1. In Desk, open **Virtual Interface** and click **Create Virtual Interface**. Set the tenant and the Metal Server.
-2. Wait until **Current State** is `running`.
+1. In Desk, open **Virtual Interface** and click **Create Virtual Interface**. Set the tenant and the Metal Server. Automation uses `POST /api/atlas/virtual-interfaces` with a `host_id` from `GET /api/atlas/hosts`. The routes need scope `*` and tenant 0.
+2. Wait until **Current State** is `running`. The host sync writes it, so it can be one sync interval old.
 3. Run the process in the namespace `/run/netns/<name>`:
 
    ```ini
@@ -41,6 +41,8 @@ The name takes its number from the tenant's VM series, so `vif-0-0008` never sha
    After a reboot, `/run/netns` is empty until metald creates the namespace again. `Restart=on-failure` retries the start.
 
 The form has the network actions of a VM: firewall, throughput, public IPs, routes, WireGuard gateway access, termination protection, privilege and network gateway.
+
+The API has the same network routes as a VM: network, public IPv4 and IPv6, and termination protection. Upgrade metald on every host before you create Virtual Interfaces, because an older metald rejects the request.
 
 ## Rules
 

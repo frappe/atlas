@@ -19,6 +19,8 @@ from .console_token_payload import ConsoleTokenPayload
 from .console_token_payload_mode import ConsoleTokenPayloadMode
 from .console_token_response import ConsoleTokenResponse
 from .console_token_response_mode import ConsoleTokenResponseMode
+from .create_virtual_interface_payload import CreateVirtualInterfacePayload
+from .create_virtual_interface_payload_tags import CreateVirtualInterfacePayloadTags
 from .create_virtual_machine_payload import CreateVirtualMachinePayload
 from .create_virtual_machine_payload_metadata import CreateVirtualMachinePayloadMetadata
 from .create_virtual_machine_payload_tags import CreateVirtualMachinePayloadTags
@@ -67,6 +69,7 @@ from .page_host_response import PageHostResponse
 from .page_image_response import PageImageResponse
 from .page_kernel_response import PageKernelResponse
 from .page_public_ip_response import PagePublicIPResponse
+from .page_virtual_interface_response import PageVirtualInterfaceResponse
 from .page_virtual_machine_list_response import PageVirtualMachineListResponse
 from .placement_busy_error import PlacementBusyError
 from .public_ip_assignment_payload import PublicIPAssignmentPayload
@@ -83,6 +86,10 @@ from .snapshot_payload_image_type import SnapshotPayloadImageType
 from .snapshot_payload_tags import SnapshotPayloadTags
 from .ssh_keys_replacement_payload import SSHKeysReplacementPayload
 from .termination_protection_payload import TerminationProtectionPayload
+from .virtual_interface_detail_response import VirtualInterfaceDetailResponse
+from .virtual_interface_detail_response_tags import VirtualInterfaceDetailResponseTags
+from .virtual_interface_response import VirtualInterfaceResponse
+from .virtual_interface_response_tags import VirtualInterfaceResponseTags
 from .virtual_machine_compute import VirtualMachineCompute
 from .virtual_machine_compute_usage import VirtualMachineComputeUsage
 from .virtual_machine_detail_response import VirtualMachineDetailResponse
@@ -128,6 +135,8 @@ __all__ = (
     "ConsoleTokenPayloadMode",
     "ConsoleTokenResponse",
     "ConsoleTokenResponseMode",
+    "CreateVirtualInterfacePayload",
+    "CreateVirtualInterfacePayloadTags",
     "CreateVirtualMachinePayload",
     "CreateVirtualMachinePayloadMetadata",
     "CreateVirtualMachinePayloadTags",
@@ -176,6 +185,7 @@ __all__ = (
     "PageImageResponse",
     "PageKernelResponse",
     "PagePublicIPResponse",
+    "PageVirtualInterfaceResponse",
     "PageVirtualMachineListResponse",
     "PlacementBusyError",
     "PublicIPAssignmentPayload",
@@ -192,6 +202,10 @@ __all__ = (
     "SnapshotPayloadTags",
     "SSHKeysReplacementPayload",
     "TerminationProtectionPayload",
+    "VirtualInterfaceDetailResponse",
+    "VirtualInterfaceDetailResponseTags",
+    "VirtualInterfaceResponse",
+    "VirtualInterfaceResponseTags",
     "VirtualMachineCompute",
     "VirtualMachineComputeUsage",
     "VirtualMachineDetailResponse",

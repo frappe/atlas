@@ -50,12 +50,14 @@
   {
    "fieldname": "current_state",
    "fieldtype": "Data",
+   "in_standard_filter": 1,
    "label": "Current State",
    "read_only": 1
   },
   {
    "fieldname": "desired_state",
    "fieldtype": "Data",
+   "in_standard_filter": 1,
    "label": "Desired State",
    "read_only": 1
   },
@@ -230,7 +232,7 @@
    "link_fieldname": "virtual_interface"
   }
  ],
- "modified": "2026-12-05 18:43:29.796190",
+ "modified": "2026-12-05 18:56:03.087536",
  "modified_by": "Administrator",
  "module": "VM",
  "name": "Virtual Interface",

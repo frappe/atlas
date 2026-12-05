@@ -435,6 +435,48 @@
         "title": "ConsoleTokenResponse",
         "type": "object"
       },
+      "CreateVirtualInterfacePayload": {
+        "additionalProperties": false,
+        "description": "Values that create one Virtual Interface.",
+        "properties": {
+          "host_id": {
+            "description": "Metal host ID from the hosts route.",
+            "minLength": 1,
+            "title": "Host Id",
+            "type": "string"
+          },
+          "is_privileged": {
+            "default": false,
+            "description": "Whether the process can reach every tenant through the mesh.",
+            "title": "Is Privileged",
+            "type": "boolean"
+          },
+          "is_termination_protected": {
+            "default": false,
+            "description": "Whether deletion is blocked.",
+            "title": "Is Termination Protected",
+            "type": "boolean"
+          },
+          "tags": {
+            "additionalProperties": {
+              "maxLength": 1000,
+              "type": "string"
+            },
+            "description": "Resource tags as key-value pairs.",
+            "maxProperties": 32,
+            "propertyNames": {
+              "maxLength": 128
+            },
+            "title": "Tags",
+            "type": "object"
+          }
+        },
+        "required": [
+          "host_id"
+        ],
+        "title": "CreateVirtualInterfacePayload",
+        "type": "object"
+      },
       "CreateVirtualMachinePayload": {
         "additionalProperties": false,
         "description": "Values that create one virtual machine.",
@@ -1980,6 +2022,65 @@
         "title": "Page[PublicIPResponse]",
         "type": "object"
       },
+      "Page[VirtualInterfaceResponse]": {
+        "examples": [
+          {
+            "has_more": false,
+            "items": [
+              {
+                "created_at": 1788834165,
+                "current_state": "running",
+                "desired_state": "running",
+                "host_id": "01a0f3e4-a305-77e1-9e93-18b07224f795",
+                "id": "vif-0-0008",
+                "is_privileged": false,
+                "is_termination_protected": false,
+                "public_ipv4": null,
+                "public_ipv6": null,
+                "tags": {
+                  "role": "postgres"
+                },
+                "tenant_id": 0
+              }
+            ],
+            "limit": 20,
+            "offset": 0
+          }
+        ],
+        "properties": {
+          "has_more": {
+            "description": "Whether another page follows this page.",
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "Resources in this page.",
+            "items": {
+              "$ref": "#/components/schemas/VirtualInterfaceResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "description": "Requested maximum page size.",
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "description": "Number of matching resources skipped before this page.",
+            "title": "Offset",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "offset",
+          "limit",
+          "has_more"
+        ],
+        "title": "Page[VirtualInterfaceResponse]",
+        "type": "object"
+      },
       "Page[VirtualMachineListResponse]": {
         "examples": [
           {
@@ -2173,6 +2274,19 @@
             ],
             "title": "Version",
             "type": "integer"
+          },
+          "virtual_interface_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Attached Virtual Interface ID, or null when detached.",
+            "title": "Virtual Interface Id"
           },
           "virtual_machine_id": {
             "anyOf": [
@@ -2456,6 +2570,254 @@
           "enabled"
         ],
         "title": "TerminationProtectionPayload",
+        "type": "object"
+      },
+      "VirtualInterfaceDetailResponse": {
+        "description": "One Virtual Interface with its live network from the host.",
+        "examples": [
+          {
+            "created_at": 1788834165,
+            "current_state": "running",
+            "desired_state": "running",
+            "host_id": "01a0f3e4-a305-77e1-9e93-18b07224f795",
+            "id": "vif-0-0008",
+            "is_privileged": false,
+            "is_termination_protected": false,
+            "public_ipv4": null,
+            "public_ipv6": null,
+            "tags": {
+              "role": "postgres"
+            },
+            "tenant_id": 0
+          }
+        ],
+        "properties": {
+          "created_at": {
+            "description": "Creation time as Unix seconds.",
+            "minimum": 0,
+            "title": "Created At",
+            "type": "integer"
+          },
+          "current_state": {
+            "description": "State the host last reported, or an Atlas transition state.",
+            "title": "Current State",
+            "type": "string"
+          },
+          "desired_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "State that Atlas requested, or null.",
+            "title": "Desired State"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Current host-reported error, or null.",
+            "title": "Error"
+          },
+          "host_id": {
+            "description": "Metal host that holds the network namespace.",
+            "title": "Host Id",
+            "type": "string"
+          },
+          "id": {
+            "description": "Virtual Interface ID. The host process joins the network namespace `/run/netns/<id>`.",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_privileged": {
+            "description": "Whether the process can reach every tenant through the mesh.",
+            "title": "Is Privileged",
+            "type": "boolean"
+          },
+          "is_termination_protected": {
+            "description": "Whether deletion is blocked.",
+            "title": "Is Termination Protected",
+            "type": "boolean"
+          },
+          "network": {
+            "$ref": "#/components/schemas/VirtualMachineNetwork",
+            "description": "Network configuration and addresses."
+          },
+          "public_ipv4": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicIPResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Attached public IPv4 allocation, or null."
+          },
+          "public_ipv6": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicIPResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Attached public IPv6 allocation, or null."
+          },
+          "tags": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Resource tags as key-value pairs.",
+            "title": "Tags",
+            "type": "object"
+          },
+          "tenant_id": {
+            "description": "Tenant that owns the Virtual Interface.",
+            "title": "Tenant Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "tenant_id",
+          "host_id",
+          "desired_state",
+          "current_state",
+          "is_privileged",
+          "is_termination_protected",
+          "public_ipv4",
+          "public_ipv6",
+          "tags",
+          "created_at",
+          "error",
+          "network"
+        ],
+        "title": "VirtualInterfaceDetailResponse",
+        "type": "object"
+      },
+      "VirtualInterfaceResponse": {
+        "description": "A stored Virtual Interface with the state its host last reported.",
+        "examples": [
+          {
+            "created_at": 1788834165,
+            "current_state": "running",
+            "desired_state": "running",
+            "host_id": "01a0f3e4-a305-77e1-9e93-18b07224f795",
+            "id": "vif-0-0008",
+            "is_privileged": false,
+            "is_termination_protected": false,
+            "public_ipv4": null,
+            "public_ipv6": null,
+            "tags": {
+              "role": "postgres"
+            },
+            "tenant_id": 0
+          }
+        ],
+        "properties": {
+          "created_at": {
+            "description": "Creation time as Unix seconds.",
+            "minimum": 0,
+            "title": "Created At",
+            "type": "integer"
+          },
+          "current_state": {
+            "description": "State the host last reported, or an Atlas transition state.",
+            "title": "Current State",
+            "type": "string"
+          },
+          "desired_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "State that Atlas requested, or null.",
+            "title": "Desired State"
+          },
+          "host_id": {
+            "description": "Metal host that holds the network namespace.",
+            "title": "Host Id",
+            "type": "string"
+          },
+          "id": {
+            "description": "Virtual Interface ID. The host process joins the network namespace `/run/netns/<id>`.",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_privileged": {
+            "description": "Whether the process can reach every tenant through the mesh.",
+            "title": "Is Privileged",
+            "type": "boolean"
+          },
+          "is_termination_protected": {
+            "description": "Whether deletion is blocked.",
+            "title": "Is Termination Protected",
+            "type": "boolean"
+          },
+          "public_ipv4": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicIPResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Attached public IPv4 allocation, or null."
+          },
+          "public_ipv6": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicIPResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Attached public IPv6 allocation, or null."
+          },
+          "tags": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Resource tags as key-value pairs.",
+            "title": "Tags",
+            "type": "object"
+          },
+          "tenant_id": {
+            "description": "Tenant that owns the Virtual Interface.",
+            "title": "Tenant Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "tenant_id",
+          "host_id",
+          "desired_state",
+          "current_state",
+          "is_privileged",
+          "is_termination_protected",
+          "public_ipv4",
+          "public_ipv6",
+          "tags",
+          "created_at"
+        ],
+        "title": "VirtualInterfaceResponse",
         "type": "object"
       },
       "VirtualMachineCompute": {
@@ -5714,6 +6076,1035 @@
         ]
       }
     },
+    "/api/atlas/virtual-interfaces": {
+      "get": {
+        "description": "Returns one page in newest-first order, with the state each host last reported. This request does not contact the host.",
+        "operationId": "list_virtual_interfaces",
+        "parameters": [
+          {
+            "description": "Tenant that owns the resource, from 0 through 4294967295. A regional token must send the tenant of its own claim, and a Central token (tenant=*) names the tenant it acts for.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "required": true,
+            "schema": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of matching resources to skip.",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Number of matching resources to skip.",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Maximum number of resources to return.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "Maximum number of resources to return.",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Comma separated key:value tags. A resource must carry every pair, such as tag=os:Ubuntu,channel:lts.",
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Comma separated key:value tags. A resource must carry every pair, such as tag=os:Ubuntu,channel:lts.",
+              "title": "Tag"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page[VirtualInterfaceResponse]"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request is not valid."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication is required."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The caller cannot use this resource."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request could not be completed."
+          }
+        },
+        "summary": "List Virtual Interfaces",
+        "tags": [
+          "Interface Lifecycle"
+        ]
+      },
+      "post": {
+        "description": "Gives a process on the host the network of a VM: a mesh address, routes, a firewall and throughput limits. Atlas does not run the process. Run it in the network namespace `/run/netns/<id>`, for example with systemd `NetworkNamespacePath`.\n\nUpgrade metald on the host first. An older metald rejects the request.",
+        "operationId": "create_virtual_interface",
+        "parameters": [
+          {
+            "description": "Tenant that owns the resource, from 0 through 4294967295. A regional token must send the tenant of its own claim, and a Central token (tenant=*) names the tenant it acts for.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "required": true,
+            "schema": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "host_id": "01a0f3e4-a305-77e1-9e93-18b07224f795",
+                "tags": {
+                  "role": "postgres"
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/CreateVirtualInterfacePayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VirtualInterfaceResponse"
+                }
+              }
+            },
+            "description": "The request is accepted. Poll the Virtual Interface route."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request is not valid."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication is required."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The caller cannot use this resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The host does not exist."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The host is not running or is in maintenance."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request could not be completed."
+          }
+        },
+        "summary": "Create Virtual Interface",
+        "tags": [
+          "Interface Lifecycle"
+        ]
+      }
+    },
+    "/api/atlas/virtual-interfaces/{virtual_interface_id}": {
+      "delete": {
+        "description": "Removes the network and both namespaces, and detaches its public IP addresses without releasing the tenant reservation. Stop the processes in the namespace first, because a process that stays loses its network. Poll until this route returns 404.\n\nA Virtual Interface with `is_termination_protected` returns `409`. Clear the protection first.",
+        "operationId": "delete_virtual_interface",
+        "parameters": [
+          {
+            "description": "Virtual interface id.",
+            "in": "path",
+            "name": "virtual_interface_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant that owns the resource, from 0 through 4294967295. A regional token must send the tenant of its own claim, and a Central token (tenant=*) names the tenant it acts for.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "required": true,
+            "schema": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VirtualInterfaceResponse"
+                }
+              }
+            },
+            "description": "Termination started. Poll the Virtual Interface route."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication is required."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The caller cannot use this resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The resource does not exist."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The Virtual Interface is termination protected."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request could not be completed."
+          }
+        },
+        "summary": "Delete Virtual Interface",
+        "tags": [
+          "Interface Lifecycle"
+        ]
+      },
+      "get": {
+        "description": "Returns the stored record together with its live network from the host.",
+        "operationId": "get_virtual_interface",
+        "parameters": [
+          {
+            "description": "Virtual interface id.",
+            "in": "path",
+            "name": "virtual_interface_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant that owns the resource, from 0 through 4294967295. A regional token must send the tenant of its own claim, and a Central token (tenant=*) names the tenant it acts for.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "required": true,
+            "schema": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VirtualInterfaceDetailResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication is required."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The caller cannot use this resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The resource does not exist."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request could not be completed."
+          }
+        },
+        "summary": "Get Virtual Interface",
+        "tags": [
+          "Interface Lifecycle"
+        ]
+      }
+    },
+    "/api/atlas/virtual-interfaces/{virtual_interface_id}/network": {
+      "patch": {
+        "description": "Changes IPv4 internet access, WireGuard gateway access, network throughput limits, or firewall fields, the same as for a VM.",
+        "operationId": "update_virtual_interface_network",
+        "parameters": [
+          {
+            "description": "Virtual interface id.",
+            "in": "path",
+            "name": "virtual_interface_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant that owns the resource, from 0 through 4294967295. A regional token must send the tenant of its own claim, and a Central token (tenant=*) names the tenant it acts for.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "required": true,
+            "schema": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "firewall": {
+                  "enabled": true,
+                  "inbound": [
+                    {
+                      "cidrs": [
+                        "fdaa:1::/64"
+                      ],
+                      "ports": "5432",
+                      "protocol": "tcp"
+                    }
+                  ]
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/NetworkUpdatePayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VirtualInterfaceResponse"
+                }
+              }
+            },
+            "description": "The change is accepted. Poll the Virtual Interface route."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request is not valid."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication is required."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The caller cannot use this resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The resource does not exist."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request could not be completed."
+          }
+        },
+        "summary": "Update network",
+        "tags": [
+          "Interface Configuration"
+        ]
+      }
+    },
+    "/api/atlas/virtual-interfaces/{virtual_interface_id}/public-ipv4": {
+      "delete": {
+        "description": "Detaches the public IPv4 allocation. A reserved allocation stays with the tenant.",
+        "operationId": "detach_virtual_interface_public_ipv4",
+        "parameters": [
+          {
+            "description": "Virtual interface id.",
+            "in": "path",
+            "name": "virtual_interface_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant that owns the resource, from 0 through 4294967295. A regional token must send the tenant of its own claim, and a Central token (tenant=*) names the tenant it acts for.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "required": true,
+            "schema": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VirtualInterfaceResponse"
+                }
+              }
+            },
+            "description": "The change is accepted. Poll the Virtual Interface route."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication is required."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The caller cannot use this resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The resource does not exist."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request could not be completed."
+          }
+        },
+        "summary": "Detach public IPv4",
+        "tags": [
+          "Interface Configuration"
+        ]
+      },
+      "put": {
+        "description": "Attaches an automatic allocation or one direct allocation that the tenant reserved.",
+        "operationId": "attach_virtual_interface_public_ipv4",
+        "parameters": [
+          {
+            "description": "Virtual interface id.",
+            "in": "path",
+            "name": "virtual_interface_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant that owns the resource, from 0 through 4294967295. A regional token must send the tenant of its own claim, and a Central token (tenant=*) names the tenant it acts for.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "required": true,
+            "schema": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "public_ip": "auto"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/PublicIPAssignmentPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VirtualInterfaceResponse"
+                }
+              }
+            },
+            "description": "The change is accepted. Poll the Virtual Interface route."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request is not valid."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication is required."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The caller cannot use this resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The resource does not exist."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "A different address is attached, or no compatible shared allocation is available."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request could not be completed."
+          }
+        },
+        "summary": "Attach public IPv4",
+        "tags": [
+          "Interface Configuration"
+        ]
+      }
+    },
+    "/api/atlas/virtual-interfaces/{virtual_interface_id}/public-ipv6": {
+      "delete": {
+        "description": "Detaches the public IPv6 allocation. A reserved allocation stays with the tenant.",
+        "operationId": "detach_virtual_interface_public_ipv6",
+        "parameters": [
+          {
+            "description": "Virtual interface id.",
+            "in": "path",
+            "name": "virtual_interface_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant that owns the resource, from 0 through 4294967295. A regional token must send the tenant of its own claim, and a Central token (tenant=*) names the tenant it acts for.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "required": true,
+            "schema": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VirtualInterfaceResponse"
+                }
+              }
+            },
+            "description": "The change is accepted. Poll the Virtual Interface route."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication is required."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The caller cannot use this resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The resource does not exist."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request could not be completed."
+          }
+        },
+        "summary": "Detach public IPv6",
+        "tags": [
+          "Interface Configuration"
+        ]
+      },
+      "put": {
+        "description": "Attaches automatic direct or routed IPv6, or one direct allocation that the tenant reserved. A direct IPv6 block larger than one address is not supported.",
+        "operationId": "attach_virtual_interface_public_ipv6",
+        "parameters": [
+          {
+            "description": "Virtual interface id.",
+            "in": "path",
+            "name": "virtual_interface_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant that owns the resource, from 0 through 4294967295. A regional token must send the tenant of its own claim, and a Central token (tenant=*) names the tenant it acts for.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "required": true,
+            "schema": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "public_ip": "auto"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/PublicIPAssignmentPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VirtualInterfaceResponse"
+                }
+              }
+            },
+            "description": "The change is accepted. Poll the Virtual Interface route."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request is not valid."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication is required."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The caller cannot use this resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The resource does not exist."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "A different address is attached, or no compatible shared allocation is available."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request could not be completed."
+          }
+        },
+        "summary": "Attach public IPv6",
+        "tags": [
+          "Interface Configuration"
+        ]
+      }
+    },
+    "/api/atlas/virtual-interfaces/{virtual_interface_id}/termination-protection": {
+      "patch": {
+        "description": "Sets or clears termination protection. Deletion of a protected Virtual Interface is refused until a later request clears it.",
+        "operationId": "update_virtual_interface_termination_protection",
+        "parameters": [
+          {
+            "description": "Virtual interface id.",
+            "in": "path",
+            "name": "virtual_interface_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant that owns the resource, from 0 through 4294967295. A regional token must send the tenant of its own claim, and a Central token (tenant=*) names the tenant it acts for.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "required": true,
+            "schema": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "enabled": true
+              },
+              "schema": {
+                "$ref": "#/components/schemas/TerminationProtectionPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VirtualInterfaceResponse"
+                }
+              }
+            },
+            "description": "The change is accepted. Poll the Virtual Interface route."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request is not valid."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication is required."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The caller cannot use this resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The resource does not exist."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request could not be completed."
+          }
+        },
+        "summary": "Update termination protection",
+        "tags": [
+          "Interface Configuration"
+        ]
+      }
+    },
     "/api/atlas/virtual-machines": {
       "get": {
         "description": "Returns one page of tenant VM records in newest-first order, with the state each host last reported. This request does not contact the host.",
@@ -8472,6 +9863,21 @@
       "description": "Change virtual machine compute, storage, network, and guest settings.",
       "name": "VM Configuration",
       "parent": "Virtual Machines"
+    },
+    {
+      "description": "Give a process on a Metal host the network of a virtual machine. Tenant 0 only.",
+      "kind": "nav",
+      "name": "Virtual Interfaces"
+    },
+    {
+      "description": "Create, read, and terminate Virtual Interfaces.",
+      "name": "Interface Lifecycle",
+      "parent": "Virtual Interfaces"
+    },
+    {
+      "description": "Change Virtual Interface network settings and termination protection.",
+      "name": "Interface Configuration",
+      "parent": "Virtual Interfaces"
     },
     {
       "description": "Reserve, inspect, and release public IPs for one tenant.",

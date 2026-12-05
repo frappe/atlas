@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, cast
 import frappe
 from frappe import _
 
+from atlas.atlas.core.exceptions import AtlasConflictError
 from atlas.atlas.core.mesh_address import get_virtual_machine_mesh_address
 from atlas.vm.core.metal_client import MetalClientError
 from atlas.vm.core.models import DEFAULT_ROUTES, FirewallConfiguration
@@ -21,15 +22,25 @@ class VirtualInterfaceService(NetworkOwnerService):
 
 	@classmethod
 	def create(
-		cls, tenant_id: int, server: str, is_privileged: bool, is_termination_protected: bool
+		cls,
+		tenant_id: int,
+		server: str,
+		is_privileged: bool,
+		is_termination_protected: bool,
+		tags: dict[str, str] | None = None,
 	) -> dict[str, str | bool]:
 		"""Commit a draft before the Metal request, the same as for a Virtual Machine."""
 		# The server row lock orders this create against a drain submit for the same server.
 		host = frappe.db.get_value(
 			"Metal Server", server, ["status", "is_in_maintenance"], as_dict=True, for_update=True
 		)
-		if not host or host.status != "Running" or host.is_in_maintenance:
-			frappe.throw(_("Metal Server {0} must be running and not in maintenance.").format(server))
+		if not host:
+			raise frappe.DoesNotExistError(_("Metal Server {0} does not exist.").format(server))
+		if host.status != "Running" or host.is_in_maintenance:
+			frappe.throw(
+				_("Metal Server {0} must be running and not in maintenance.").format(server),
+				exc=AtlasConflictError,
+			)
 
 		interface = frappe.get_doc(
 			{
@@ -40,6 +51,7 @@ class VirtualInterfaceService(NetworkOwnerService):
 				"server": server,
 				"is_privileged": is_privileged,
 				"is_termination_protected": is_termination_protected,
+				"tags": [{"key": key, "value": value} for key, value in (tags or {}).items()],
 			}
 		)
 		interface.flags.created_by_virtual_interface_api = True

@@ -45,6 +45,24 @@ virtual_machine_configuration = virtual_machine_group.subrouter(
 	tag_parent="Virtual Machines",
 )
 
+virtual_interface_group = atlas_router.subrouter(
+	"virtual-interfaces",
+	name="Virtual Interfaces",
+	description="Give a process on a Metal host the network of a virtual machine. Tenant 0 only.",
+	tag_kind="nav",
+)
+virtual_interfaces = virtual_interface_group.subrouter(
+	"",
+	name="Interface Lifecycle",
+	description="Create, read, and terminate Virtual Interfaces.",
+	tag_parent="Virtual Interfaces",
+)
+virtual_interface_configuration = virtual_interface_group.subrouter(
+	"",
+	name="Interface Configuration",
+	description="Change Virtual Interface network settings and termination protection.",
+	tag_parent="Virtual Interfaces",
+)
 public_ips = atlas_router.subrouter(
 	"public-ips",
 	name="Public IP",
@@ -109,6 +127,7 @@ def register_atlas_api() -> None:
 	import atlas.api.routes.jwks
 	import atlas.api.routes.kernels
 	import atlas.api.routes.public_ips
+	import atlas.api.routes.virtual_interfaces
 	import atlas.api.routes.virtual_machines
 	import atlas.api.routes.warpgate
 	import atlas.api.routes.webhooks

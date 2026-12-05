@@ -25,6 +25,7 @@ def allocation(**values) -> SimpleNamespace:
 				"status": "Reserved",
 				"is_reserved": 1,
 				"virtual_machine": None,
+				"virtual_interface": None,
 				"creation": "2026-09-08T10:00:00+05:30",
 				"reserve": Mock(),
 				"release_reservation": Mock(),
