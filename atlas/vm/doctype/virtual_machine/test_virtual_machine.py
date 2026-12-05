@@ -431,6 +431,7 @@ class TestVirtualMachineDocument(UnitTestCase):
 class TestVirtualMachineResize(UnitTestCase):
 	def build_virtual_machine(self, *, is_terminating: int = 0) -> VirtualMachine:
 		virtual_machine = VirtualMachine.__new__(VirtualMachine)
+		virtual_machine.doctype = "Virtual Machine"
 		virtual_machine.name = "VM-00001"
 		virtual_machine.is_draft = 0
 		virtual_machine.is_terminating = is_terminating
@@ -574,6 +575,7 @@ class TestVirtualMachineService(UnitTestCase):
 class TestVirtualMachineVirtualFields(UnitTestCase):
 	def test_the_public_address_comes_from_the_atlas_record(self) -> None:
 		virtual_machine = VirtualMachine.__new__(VirtualMachine)
+		virtual_machine.doctype = "Virtual Machine"
 		virtual_machine.name = "vm-0000001"
 
 		with patch(
@@ -587,6 +589,7 @@ class TestVirtualMachineVirtualFields(UnitTestCase):
 
 	def test_virtual_fields_read_the_nested_model(self) -> None:
 		virtual_machine = VirtualMachine.__new__(VirtualMachine)
+		virtual_machine.doctype = "Virtual Machine"
 		virtual_machine.is_draft = 0
 		virtual_machine.is_terminating = 0
 		information = MetalVirtualMachine.from_dict(METAL_VIRTUAL_MACHINE_RESPONSE)
@@ -616,6 +619,7 @@ class TestVirtualMachineNetwork(UnitTestCase):
 
 	def build_virtual_machine(self, network: dict) -> tuple[VirtualMachine, Mock]:
 		virtual_machine = VirtualMachine.__new__(VirtualMachine)
+		virtual_machine.doctype = "Virtual Machine"
 		virtual_machine.name = "VM-00001"
 		virtual_machine.server = "node-1"
 		virtual_machine.is_draft = 0
@@ -655,6 +659,7 @@ class TestVirtualMachineNetwork(UnitTestCase):
 
 	def test_update_firewall_passes_one_dictionary_shape(self) -> None:
 		virtual_machine = VirtualMachine.__new__(VirtualMachine)
+		virtual_machine.doctype = "Virtual Machine"
 		virtual_machine.update_network = Mock(return_value={})
 		firewall = {"enabled": True, "inbound": [], "outbound": []}
 
@@ -1001,6 +1006,7 @@ class TestVirtualMachineTerminationProtection(UnitTestCase):
 
 	def build_virtual_machine(self, *, is_termination_protected: int = 0) -> VirtualMachine:
 		virtual_machine = VirtualMachine.__new__(VirtualMachine)
+		virtual_machine.doctype = "Virtual Machine"
 		virtual_machine.name = "VM-00001"
 		virtual_machine.is_terminating = 0
 		virtual_machine.is_termination_protected = is_termination_protected
@@ -1064,6 +1070,7 @@ class TestVirtualMachinePrivilege(UnitTestCase):
 
 	def build_virtual_machine(self, *, tenant_id: int, is_privileged: int = 0) -> VirtualMachine:
 		virtual_machine = VirtualMachine.__new__(VirtualMachine)
+		virtual_machine.doctype = "Virtual Machine"
 		virtual_machine.name = "VM-00001"
 		virtual_machine.tenant_id = tenant_id
 		virtual_machine.is_privileged = is_privileged
@@ -1146,6 +1153,7 @@ class TestSystemImageCreation(UnitTestCase):
 	def create_image(self, *, tenant_id: int, **options):
 		"""Run one snapshot request for one tenant."""
 		virtual_machine = VirtualMachine.__new__(VirtualMachine)
+		virtual_machine.doctype = "Virtual Machine"
 		virtual_machine.name = "VM-00001"
 		virtual_machine.tenant_id = tenant_id
 		virtual_machine.is_draft = 0

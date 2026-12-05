@@ -11,7 +11,7 @@ from frappe import _
 
 from atlas.atlas.core.mesh_address import get_region_mesh_address_prefix, get_virtual_machine_mesh_address
 from atlas.service.core.control_cluster import ControlClusterCredentials
-from atlas.vm.doctype.virtual_machine.virtual_machine import PRIVILEGED_TENANT_ID
+from atlas.vm.core.network_owner_document import PRIVILEGED_TENANT_ID
 
 if TYPE_CHECKING:
 	from atlas.atlas.doctype.atlas_settings.atlas_settings import AtlasSettings

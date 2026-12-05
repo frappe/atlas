@@ -245,6 +245,13 @@ class NetworkOwnerService:
 			for route in self.get_routes()
 		]
 
+	def get_public_ipv4(self) -> str | None:
+		"""Return the public IPv4 address that Atlas assigned."""
+		prefix = frappe.db.get_value(
+			"Public IP Allocation", {self.allocation_field: self.document.name, "version": "4"}, "prefix"
+		)
+		return prefix.partition("/")[0] if prefix else None
+
 	def get_public_ipv6(self) -> str:
 		"""Return the public IPv6 prefix that Atlas assigned."""
 		return (
@@ -253,6 +260,18 @@ class NetworkOwnerService:
 			)
 			or ""
 		)
+
+	def get_routed_ipv6(self) -> str:
+		"""Return the routed public address, or an empty string."""
+		row = frappe.db.get_value(
+			"Public IP Allocation",
+			{self.allocation_field: self.document.name, "version": "6"},
+			["prefix", "pool"],
+			as_dict=True,
+		)
+		if not row or not frappe.db.get_value("Public IP Pool", row.pool, "gateway"):
+			return ""
+		return row.prefix.partition("/")[0]
 
 	def release_public_addresses(self) -> None:
 		"""Set a detach intent for every public allocation of a record that is going away."""
