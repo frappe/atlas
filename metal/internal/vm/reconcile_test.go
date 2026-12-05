@@ -48,3 +48,39 @@ func TestReconcileFailsWhenObservedRecordIsMissing(t *testing.T) {
 		t.Fatalf("error = %v, want ErrNotFound", err)
 	}
 }
+
+func TestInterfaceReconcilesOnlyItsNetwork(t *testing.T) {
+	manager, runtime, network, storage := newTestManager(t)
+	ctx := context.Background()
+	specification := Specification{Kind: KindInterface, Network: NetworkConfiguration{WireGuardMeshIPv6: "fdaa:1:0:2a::8"}}
+	if _, err := manager.Create(ctx, "vif-42-0008", specification); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := manager.Reconcile(ctx, "vif-42-0008"); err != nil {
+		t.Fatal(err)
+	}
+	information, err := manager.Information(ctx, "vif-42-0008")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if information.State != StateRunning || !network.lastEnsure.HasProcessNamespace {
+		t.Fatalf("state %s, process namespace %t", information.State, network.lastEnsure.HasProcessNamespace)
+	}
+	if runtime.starts+runtime.coldStarts+runtime.restores != 0 {
+		t.Fatal("an interface started a guest")
+	}
+
+	if err := manager.Delete(ctx, "vif-42-0008"); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Reconcile(ctx, "vif-42-0008"); err != nil {
+		t.Fatal(err)
+	}
+	if !network.lastRelease.HasProcessNamespace || runtime.removes != 0 || storage.releases != 0 {
+		t.Fatalf("release %+v, runtime removes %d, storage releases %d", network.lastRelease, runtime.removes, storage.releases)
+	}
+	if _, err := manager.Information(ctx, "vif-42-0008"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("records remain after delete: %v", err)
+	}
+}
