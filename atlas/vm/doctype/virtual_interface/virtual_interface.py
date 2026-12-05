@@ -45,11 +45,6 @@ class VirtualInterface(NetworkOwnerDocument, Document):
 	def network_service(self) -> VirtualInterfaceService:
 		return VirtualInterfaceService(self)
 
-	@property
-	def network_namespace_path(self) -> str:
-		"""Return the namespace that Metal connects to the interface network."""
-		return f"/run/netns/{self.name}"
-
 	def before_insert(self) -> None:
 		"""Reject a record created outside the Virtual Interface API."""
 		if not getattr(self.flags, "created_by_virtual_interface_api", False):

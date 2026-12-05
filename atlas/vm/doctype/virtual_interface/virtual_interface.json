@@ -10,7 +10,6 @@
   "tenant_id",
   "server",
   "column_break_status",
-  "network_namespace_path",
   "error",
   "is_termination_protected",
   "section_break_network",
@@ -26,7 +25,6 @@
   "is_accessible_via_wireguard_gateway",
   "section_break_rules",
   "routes",
-  "column_break_rules",
   "firewall_summary",
   "section_break_tags",
   "tags"
@@ -81,14 +79,6 @@
   {
    "fieldname": "column_break_status",
    "fieldtype": "Column Break"
-  },
-  {
-   "description": "Use in the systemd unit as NetworkNamespacePath.",
-   "fieldname": "network_namespace_path",
-   "fieldtype": "Data",
-   "is_virtual": 1,
-   "label": "Network Namespace Path",
-   "read_only": 1
   },
   {
    "fieldname": "error",
@@ -204,10 +194,6 @@
    "show_description_on_click": 1
   },
   {
-   "fieldname": "column_break_rules",
-   "fieldtype": "Column Break"
-  },
-  {
    "fieldname": "firewall_summary",
    "fieldtype": "Code",
    "is_virtual": 1,
@@ -237,7 +223,7 @@
    "link_fieldname": "virtual_interface"
   }
  ],
- "modified": "2026-12-05 18:00:00.000000",
+ "modified": "2026-12-05 18:03:46.323056",
  "modified_by": "Administrator",
  "module": "VM",
  "name": "Virtual Interface",

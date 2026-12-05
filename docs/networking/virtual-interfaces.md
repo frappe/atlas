@@ -25,7 +25,7 @@ The name takes its number from the tenant's VM series, so `vif-0-0008` never sha
 
 1. In Desk, open **Virtual Interface** and click **Create Virtual Interface**. Set the tenant and the Metal Server.
 2. Wait until **Current State** is `running`.
-3. Run the process in the namespace that **Network Namespace Path** shows:
+3. Run the process in the namespace `/run/netns/<name>`:
 
    ```ini
    [Unit]
