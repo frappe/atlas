@@ -101,6 +101,8 @@ A **privileged VM** is a tenant-0 VM that can talk to every tenant. Atlas sends 
 | IPv6 router | Carries public IPv6 traffic for every tenant's VMs. |
 | WireGuard gateway | Carries each customer's tunnel into that customer's own tenant VMs. |
 
+A process on a host can get the same network as a VM. See [Virtual Interfaces](virtual-interfaces.md).
+
 ## Gateway routes
 
 A gateway route tells Atlas where one VM sends traffic for a destination prefix. A route can use the host uplink or a gateway VM's mesh address. Atlas saves the route with the VM network request, and Metal applies it on the host.

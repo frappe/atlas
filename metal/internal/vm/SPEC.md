@@ -45,6 +45,8 @@ machines/<id>/metrics/     seven days of daily VM usage files
 | `stopped` | Hard stop and delete saved state. |
 | `destroyed` | Remove runtime, network, storage, and records. |
 
+A record with `kind: "interface"` has only a network. `reconcileInterface` converges it with the process namespace and reports `running`. It has no runtime, storage, sleep or metrics. See [Virtual Interfaces](../../../docs/networking/virtual-interfaces.md).
+
 Idle behavior is in [Sleepy VMs](../../../docs/compute/sleepy-vms.md).
 
 `wake_admission.go` checks host memory before a sleeping VM wakes. `ManagerDependencies.AvailableMemory` supplies the memory, from `host.Service.AvailableMemoryMiB`. The `wakeAdmission` mutex orders checks. It owns two in-memory maps. One holds admitted wakes that have not written their awake state. The other holds early sleep requests, until `stopAfterIdle` saves the VM or keeps it awake. A held wake does not change the desired record, so its pending change stays. See [wake memory check](../../../docs/compute/sleepy-vms.md#wake-memory-check).
