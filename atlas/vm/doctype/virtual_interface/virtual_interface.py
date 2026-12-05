@@ -25,6 +25,8 @@ class VirtualInterface(NetworkOwnerDocument, Document):
 
 		from atlas.atlas.doctype.atlas_tag.atlas_tag import AtlasTag
 
+		current_state: DF.Data | None
+		desired_state: DF.Data | None
 		firewall_summary: DF.Code | None
 		is_draft: DF.Check
 		is_network_gateway: DF.Check

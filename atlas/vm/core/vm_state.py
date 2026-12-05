@@ -28,6 +28,7 @@ def store_reported_states(server_name: str, reported: object) -> None:
 	"""
 	states = get_reported_states(reported)
 	report_unknown_virtual_machines(server_name, list(states))
+	store_interface_states(server_name, states)
 	names = frappe.get_all("Virtual Machine", filters={"server": server_name}, pluck="name")
 	if not names:
 		return
@@ -73,6 +74,22 @@ def store_reported_states(server_name: str, reported: object) -> None:
 
 	if unchanged:
 		update_reported_states(unchanged, synced_at)
+
+
+def store_interface_states(server_name: str, states: dict[str, frappe._dict]) -> None:
+	"""Write the reported state of each Virtual Interface of one host when it changed."""
+	interfaces = frappe.get_all(
+		"Virtual Interface", filters={"server": server_name}, fields=["name", "current_state"]
+	)
+	changed = [
+		row.name for row in interfaces if row.name in states and row.current_state != states[row.name].status
+	]
+	for name in changed:
+		frappe.db.set_value(
+			"Virtual Interface", name, "current_state", states[name].status, update_modified=False
+		)
+	if changed:
+		frappe.db.commit()  # nosemgrep
 
 
 def update_reported_states(states: dict[str, frappe._dict], synced_at: datetime) -> None:

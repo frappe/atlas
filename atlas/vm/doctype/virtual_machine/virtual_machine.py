@@ -128,6 +128,18 @@ class VirtualMachine(NetworkOwnerDocument, Document):
 			)
 
 	@property
+	def current_state(self) -> str:
+		"""Return the state a user sees. A draft is pending, an absent record is unknown."""
+		if self.is_draft:
+			return "pending"
+
+		if self.is_terminating:
+			return "terminating"
+
+		information = self.get_metal_vm_info()
+		return information.observed.state if information else "unknown"
+
+	@property
 	def is_in_rescue_mode(self) -> bool:
 		"""Return whether the last boot used the rescue image."""
 		information = self.get_metal_vm_info()

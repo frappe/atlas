@@ -1,15 +1,16 @@
 {
  "actions": [],
- "creation": "2026-12-05 18:00:00.000000",
+ "creation": "2026-12-05 18:03:56.292290",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
   "is_draft",
   "is_terminating",
   "current_state",
+  "desired_state",
   "tenant_id",
-  "server",
   "column_break_status",
+  "server",
   "error",
   "is_termination_protected",
   "section_break_network",
@@ -49,14 +50,20 @@
   {
    "fieldname": "current_state",
    "fieldtype": "Data",
-   "is_virtual": 1,
    "label": "Current State",
+   "read_only": 1
+  },
+  {
+   "fieldname": "desired_state",
+   "fieldtype": "Data",
+   "label": "Desired State",
    "read_only": 1
   },
   {
    "description": "Virtual Machines and interfaces in the same tenant can connect through the mesh.",
    "fieldname": "tenant_id",
    "fieldtype": "Int",
+   "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Tenant ID",
    "read_only": 1,
@@ -68,6 +75,7 @@
   {
    "fieldname": "server",
    "fieldtype": "Link",
+   "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Server",
    "options": "Metal Server",
@@ -215,7 +223,6 @@
   }
  ],
  "in_create": 1,
- "index_web_pages_for_search": 0,
  "link_display_mode": "Search",
  "links": [
   {
@@ -223,7 +230,7 @@
    "link_fieldname": "virtual_interface"
   }
  ],
- "modified": "2026-12-05 18:03:46.323056",
+ "modified": "2026-12-05 18:43:29.796190",
  "modified_by": "Administrator",
  "module": "VM",
  "name": "Virtual Interface",

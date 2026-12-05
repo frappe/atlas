@@ -35,6 +35,7 @@ class VirtualInterfaceService(NetworkOwnerService):
 			{
 				"doctype": "Virtual Interface",
 				"is_draft": 1,
+				"desired_state": "running",
 				"tenant_id": tenant_id,
 				"server": server,
 				"is_privileged": is_privileged,
@@ -57,6 +58,11 @@ class VirtualInterfaceService(NetworkOwnerService):
 		interface.is_draft = 0
 		interface.save()
 		return {"name": name, "is_draft": False}
+
+	def terminate(self) -> None:
+		"""Atlas owns the desired state of an interface. The host sync reports only the current state."""
+		super().terminate()
+		self.document.db_set("desired_state", "destroyed")
 
 	def get_metal_request(self) -> dict[str, Any]:
 		"""Return the Metal create request. An interface has only a network."""

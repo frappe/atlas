@@ -54,6 +54,14 @@ function showCreateVirtualInterfaceDialog() {
 }
 
 frappe.listview_settings["Virtual Interface"] = {
+	add_fields: ["is_draft", "is_terminating", "current_state", "desired_state"],
+	get_indicator(doc) {
+		if (doc.is_draft) return [__("Draft"), "orange", "is_draft,=,1"];
+		if (doc.is_terminating) return [__("Terminating"), "red", "is_terminating,=,1"];
+		const state = doc.current_state || "unknown";
+		const color = state === doc.desired_state ? "green" : "orange";
+		return [__(state), color, `current_state,=,${state}`];
+	},
 	refresh(listview) {
 		listview.page.clear_primary_action();
 		if (!has_common(frappe.user_roles, ["System Manager"])) return;

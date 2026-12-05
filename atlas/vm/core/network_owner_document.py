@@ -67,18 +67,6 @@ class NetworkOwnerDocument:
 		"""Reject a change that Metal refuses in rescue mode. Only a Virtual Machine has rescue mode."""
 
 	@property
-	def current_state(self) -> str:
-		"""Return the state a user sees. A draft is pending, an absent record is unknown."""
-		if self.is_draft:
-			return "pending"
-
-		if self.is_terminating:
-			return "terminating"
-
-		information = self.get_metal_vm_info()
-		return information.observed.state if information else "unknown"
-
-	@property
 	def error(self) -> str | None:
 		"""Return the last reconciliation failure message, when there is one."""
 		information = self.get_metal_vm_info()
