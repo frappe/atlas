@@ -70,6 +70,10 @@ func TestInterfaceReconcilesOnlyItsNetwork(t *testing.T) {
 	if runtime.starts+runtime.coldStarts+runtime.restores != 0 {
 		t.Fatal("an interface started a guest")
 	}
+	runtime.cpuLimit = 1000
+	if err := manager.LimitCPUBursts(ctx); err != nil || runtime.cpuLimitSets != 0 {
+		t.Fatalf("CPU burst pass: %v, %d CPU limit sets", err, runtime.cpuLimitSets)
+	}
 
 	if err := manager.Delete(ctx, "vif-42-0008"); err != nil {
 		t.Fatal(err)

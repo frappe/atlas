@@ -121,7 +121,7 @@ func (manager *Manager) limitCPUBurst(ctx context.Context, identifier string) er
 	if err != nil {
 		return err
 	}
-	if desired.State != StateRunning || observed.State != StateRunning {
+	if desired.Specification.IsInterface() || desired.State != StateRunning || observed.State != StateRunning {
 		return nil
 	}
 	return manager.applyCPULimit(ctx, desired, observed)
