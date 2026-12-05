@@ -61,6 +61,14 @@ class TestMetalServerDrain(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "at least 1"):
 			drain.insert()
 
+	def test_a_full_drain_refuses_a_host_with_a_virtual_interface(self) -> None:
+		interface = frappe.get_doc({"doctype": "Virtual Interface", "tenant_id": 0, "server": self.source})
+		interface.flags.created_by_virtual_interface_api = True
+		interface.insert()
+
+		with self.assertRaisesRegex(frappe.ValidationError, "cannot move"):
+			self.new_drain([self.destination]).insert()
+
 	def test_start_submits_a_drain_with_the_chosen_options(self) -> None:
 		drain = MetalServerDrain.start(
 			self.source, destinations=[self.destination], retry_failed_migrations=True, parallel_migrations=2

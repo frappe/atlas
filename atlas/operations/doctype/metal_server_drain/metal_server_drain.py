@@ -120,6 +120,7 @@ class MetalServerDrain(Document):
 	def validate_virtual_machines(self) -> None:
 		"""Require distinct, eligible VMs from the source when selection is enabled."""
 		if not self.move_only_selected_vms:
+			self.validate_source_can_empty()
 			return
 		virtual_machines = [row.virtual_machine for row in self.virtual_machines]
 		if not virtual_machines:
@@ -131,6 +132,15 @@ class MetalServerDrain(Document):
 		) != len(virtual_machines):
 			frappe.throw(
 				_("Select Virtual Machines on the Source Metal Server that are not drafts or terminating.")
+			)
+
+	def validate_source_can_empty(self) -> None:
+		"""A Virtual Interface cannot move, so a full drain could never empty its host."""
+		if interface := frappe.db.get_value("Virtual Interface", {"server": self.source_metal_server}):
+			frappe.throw(
+				_("Virtual Interface {0} cannot move. Terminate it, or move only selected VMs.").format(
+					interface
+				)
 			)
 
 	def before_submit(self) -> None:
