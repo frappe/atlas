@@ -9,6 +9,12 @@ from atlas.vm.core.models import Route
 from atlas.vm.core.vm_service import VirtualMachineService
 
 
+def virtual_machine_record(**values) -> SimpleNamespace:
+	record = SimpleNamespace(doctype="Virtual Machine", **values)
+	record.network_service = VirtualMachineService(record)
+	return record
+
+
 def pool(name: str, gateway: str):
 	return SimpleNamespace(name=name, gateway=gateway, prefix="2001:db8::/64", is_routed=True)
 
@@ -116,7 +122,7 @@ class TestAllocationAssignment(UnitTestCase):
 		get_doc.assert_called_once_with("Public IP Allocation", "allocation-1", for_update=True)
 
 	def test_attach_locks_the_vm_before_checking_existing_allocations(self) -> None:
-		virtual_machine = SimpleNamespace(
+		virtual_machine = virtual_machine_record(
 			name="vm-1",
 			is_draft=False,
 			tenant_id=7,
@@ -131,7 +137,7 @@ class TestAllocationAssignment(UnitTestCase):
 			is_reserved=1,
 			is_routed=False,
 			status="Reserved",
-			virtual_machine=None,
+			attached_record=None,
 			begin_attach=Mock(),
 		)
 
@@ -147,10 +153,10 @@ class TestAllocationAssignment(UnitTestCase):
 			result = PublicIPService().attach(virtual_machine, 4, allocation.name)
 
 		self.assertIs(result, allocation)
-		allocation.begin_attach.assert_called_once_with("vm-1", "metal-1", 7)
+		allocation.begin_attach.assert_called_once_with("virtual_machine", "vm-1", "metal-1", 7)
 
 	def test_ipv4_attach_needs_ipv4_internet_access(self) -> None:
-		virtual_machine = SimpleNamespace(
+		virtual_machine = virtual_machine_record(
 			name="vm-1", is_draft=False, ensure_not_migrating=Mock(), validate_network_change=Mock()
 		)
 		with (
@@ -178,7 +184,9 @@ class TestRouteAttachment(UnitTestCase):
 			patch.object(VirtualMachineService, "get_routes", return_value=routes),
 			patch.object(VirtualMachineService, "update_network") as update_network,
 		):
-			PublicIPService()._apply_attach(public_pool, SimpleNamespace(name="vm-1"), prefix, "metal-1")
+			PublicIPService()._apply_attach(
+				public_pool, virtual_machine_record(name="vm-1"), prefix, "metal-1"
+			)
 		return update_network
 
 	def detach(self, public_pool, routes: list[Route], information: object = True) -> MagicMock:
@@ -187,7 +195,9 @@ class TestRouteAttachment(UnitTestCase):
 			patch.object(VirtualMachineService, "get_routes", return_value=routes),
 			patch.object(VirtualMachineService, "update_network") as update_network,
 		):
-			PublicIPService()._apply_detach(public_pool, SimpleNamespace(name="vm-1", is_terminating=0))
+			PublicIPService()._apply_detach(
+				public_pool, virtual_machine_record(name="vm-1", is_terminating=0)
+			)
 		return update_network
 
 	def test_routed_attach_replaces_the_internet_route_and_keeps_other_routes(self) -> None:
@@ -237,9 +247,13 @@ class TestRouteAttachment(UnitTestCase):
 class TestIntentApplication(UnitTestCase):
 	def test_attach_waits_while_metal_has_not_created_the_draft(self) -> None:
 		intent = SimpleNamespace(
-			status="Attaching", virtual_machine="vm-1", server="metal-1", pool="pool-1", version=1
+			status="Attaching",
+			attached_record=("Virtual Machine", "vm-1"),
+			server="metal-1",
+			pool="pool-1",
+			version=1,
 		)
-		draft = SimpleNamespace(name="vm-1", is_draft=1)
+		draft = virtual_machine_record(name="vm-1", is_draft=1)
 		with (
 			patch.object(service_module.frappe, "get_doc", side_effect=[direct_pool("6"), draft]),
 			patch.object(VirtualMachineService, "get_information", return_value=None),

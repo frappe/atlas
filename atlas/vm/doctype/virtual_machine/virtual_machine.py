@@ -329,24 +329,6 @@ class VirtualMachine(NetworkOwnerDocument, Document):
 		return VirtualMachineService(self).replace_metadata(metadata)
 
 	@frappe.whitelist(methods=["POST"])
-	def attach_public_ip(self, version: int, allocation: str) -> None:
-		"""Store one public IP attachment intent."""
-		self.check_permission("write")
-		self.ensure_not_in_rescue_mode()
-		from atlas.metal_server.core.public_ip_service import PublicIPService
-
-		PublicIPService().attach(self, int(version), allocation)
-
-	@frappe.whitelist(methods=["POST"])
-	def detach_public_ip(self, version: int) -> None:
-		"""Store one public IP detach intent."""
-		self.check_permission("write")
-		self.ensure_not_in_rescue_mode()
-		from atlas.metal_server.core.public_ip_service import PublicIPService
-
-		PublicIPService().detach(self, int(version))
-
-	@frappe.whitelist(methods=["POST"])
 	def update_disk_limits(self, disk_throughput_mibps: int, disk_iops: int) -> dict[str, Any]:
 		"""Change the disk limits in MiB/s and IOPS without a VM restart. 0 removes a limit."""
 		return self.update_disk(

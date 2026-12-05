@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 		PublicIPAllocation,
 	)
 	from atlas.metal_server.doctype.public_ip_pool.public_ip_pool import PublicIPPool
-	from atlas.vm.doctype.virtual_machine.virtual_machine import VirtualMachine
+	from atlas.vm.core.network_owner_document import NetworkOwnerDocument
 
 AUTO_ALLOCATION = "auto"
 ALLOCATION_BATCH_SIZE = 1_000
@@ -77,7 +77,7 @@ class PublicIPNotFound(AtlasUserError):
 
 
 class PublicIPService:
-	"""Allocate public prefixes and reconcile their VM network state."""
+	"""Allocate public prefixes and reconcile the network of their Virtual Machine or Virtual Interface."""
 
 	@use_read_committed
 	def reserve(self, tenant_id: int, version: int) -> PublicIPAllocation:
@@ -92,13 +92,13 @@ class PublicIPService:
 		return allocation
 
 	@use_read_committed
-	def attach(self, virtual_machine: VirtualMachine, version: int, selector: str) -> PublicIPAllocation:
-		is_creation = bool(virtual_machine.is_draft)
-		virtual_machine = frappe.get_doc("Virtual Machine", virtual_machine.name, for_update=True)
+	def attach(self, record: NetworkOwnerDocument, version: int, selector: str) -> PublicIPAllocation:
+		is_creation = bool(record.is_draft)
+		record = frappe.get_doc(record.doctype, record.name, for_update=True)
 		if not is_creation:
-			virtual_machine.ensure_not_migrating()
-			virtual_machine.validate_network_change()
-			if version == 4 and not self._has_ipv4_internet_access(virtual_machine):
+			record.ensure_not_migrating()
+			record.validate_network_change()
+			if version == 4 and not self._has_ipv4_internet_access(record):
 				raise IPv4InternetAccessRequired(
 					_("Turn on IPv4 internet access before you attach a public IPv4 address.")
 				)
@@ -107,7 +107,7 @@ class PublicIPService:
 				UUID(selector)
 			except (TypeError, ValueError) as error:
 				raise InvalidIPSelector(_("Public IP must be auto or a reserved public IP UUID.")) from error
-		existing = self.allocation_for_vm(cast(str, virtual_machine.name), version)
+		existing = self.get_allocation(record, version)
 		if existing:
 			if selector == existing.name or selector == AUTO_ALLOCATION:
 				if existing.status == "Detaching":
@@ -118,67 +118,66 @@ class PublicIPService:
 			)
 
 		if selector == AUTO_ALLOCATION:
-			locked = self._automatic_allocation(virtual_machine, version)
+			locked = self._automatic_allocation(record, version)
 		else:
-			locked = self._owned_reserved_allocation(selector, virtual_machine.tenant_id, version)
-		if locked.status not in {"Available", "Reserved"} or locked.virtual_machine:
+			locked = self._owned_reserved_allocation(selector, record.tenant_id, version)
+		if locked.status not in {"Available", "Reserved"} or locked.attached_record:
 			raise PublicIPAllocationInUse(_("This public IP is not available."))
 		locked.begin_attach(
-			cast(str, virtual_machine.name), cast(str, virtual_machine.server), virtual_machine.tenant_id
+			record.network_service.allocation_field,
+			cast(str, record.name),
+			cast(str, record.server),
+			record.tenant_id,
 		)
 		return locked
 
-	def detach(self, virtual_machine: VirtualMachine, version: int) -> PublicIPAllocation | None:
-		virtual_machine = frappe.get_doc("Virtual Machine", virtual_machine.name, for_update=True)
-		virtual_machine.ensure_not_migrating()
-		virtual_machine.validate_network_change()
-		allocation = self.allocation_for_vm(cast(str, virtual_machine.name), version)
+	def detach(self, record: NetworkOwnerDocument, version: int) -> PublicIPAllocation | None:
+		record = frappe.get_doc(record.doctype, record.name, for_update=True)
+		record.ensure_not_migrating()
+		record.validate_network_change()
+		allocation = self.get_allocation(record, version)
 		if not allocation:
 			return None
 		allocation.begin_detach()
 		return allocation
 
-	def _has_ipv4_internet_access(self, virtual_machine: VirtualMachine) -> bool:
-		from atlas.vm.core.vm_service import VirtualMachineService
+	def _has_ipv4_internet_access(self, record: NetworkOwnerDocument) -> bool:
+		return Route(IPV4_INTERNET_DESTINATION, ROUTE_VIA_HOST) in record.network_service.get_routes()
 
-		return (
-			Route(IPV4_INTERNET_DESTINATION, ROUTE_VIA_HOST)
-			in VirtualMachineService(virtual_machine).get_routes()
-		)
-
-	def allocation_for_vm(self, virtual_machine: str, version: int) -> PublicIPAllocation | None:
+	def get_allocation(self, record: NetworkOwnerDocument, version: int) -> PublicIPAllocation | None:
 		name = frappe.db.get_value(
-			"Public IP Allocation", {"virtual_machine": virtual_machine, "version": str(version)}
+			"Public IP Allocation",
+			{record.network_service.allocation_field: record.name, "version": str(version)},
 		)
 		return frappe.get_doc("Public IP Allocation", name) if name else None
 
 	def apply_intent(self, allocation: PublicIPAllocation, intent: AllocationIntent) -> None:
-		from atlas.vm.core.vm_service import VirtualMachineService
-
-		if not intent.virtual_machine or not intent.server:
-			raise ValueError("An allocation intent needs a VM and Metal Server")
+		if not intent.attached_record or not intent.server:
+			raise ValueError(
+				"An allocation intent needs a Virtual Machine or Virtual Interface and a Metal Server"
+			)
 		pool: PublicIPPool = frappe.get_doc("Public IP Pool", intent.pool)
-		virtual_machine: VirtualMachine = frappe.get_doc("Virtual Machine", intent.virtual_machine)
+		record: NetworkOwnerDocument = frappe.get_doc(*intent.attached_record)
 		if intent.status == "Attaching":
-			if virtual_machine.is_draft and not VirtualMachineService(virtual_machine).get_information():
+			if record.is_draft and not record.network_service.get_information():
 				# The create request is still in flight. The pending reconciliation retries.
 				return
-			self._apply_attach(pool, virtual_machine, intent.prefix, intent.server)
+			self._apply_attach(pool, record, intent.prefix, intent.server)
 			self._complete_attach(allocation.name, intent.version)
 			return
 
-		self._apply_detach(pool, virtual_machine)
+		self._apply_detach(pool, record)
 		if pool.source == "Provider" and not pool.is_routed:
 			pool.begin_provider_detach()
 			pool.reconcile()
 		self._complete_detach(allocation.name, intent.version, pool.is_routed, intent.is_reserved)
 
-	def _automatic_allocation(self, virtual_machine: VirtualMachine, version: int) -> PublicIPAllocation:
+	def _automatic_allocation(self, record: NetworkOwnerDocument, version: int) -> PublicIPAllocation:
 		if version == 6 and frappe.get_single("Atlas Settings").use_ipv6_router_for_auto_assignment:
-			pool = self._select_routed_pool(virtual_machine)
-			return self._create_routed_allocation(pool, virtual_machine)
+			pool = self._select_routed_pool(record)
+			return self._create_routed_allocation(pool, record)
 		pool = self._select_direct_pool(version)
-		return self._claim_direct_allocation(pool, virtual_machine.tenant_id, is_reserved=False)
+		return self._claim_direct_allocation(pool, record.tenant_id, is_reserved=False)
 
 	def _select_direct_pool(self, version: int) -> PublicIPPool:
 		return self._random_pool(
@@ -189,7 +188,7 @@ class PublicIPService:
 			)
 		)
 
-	def _select_routed_pool(self, virtual_machine: VirtualMachine) -> PublicIPPool:
+	def _select_routed_pool(self, record: NetworkOwnerDocument) -> PublicIPPool:
 		pool_names = frappe.get_all(
 			"Public IP Pool",
 			filters={"version": "6", "enabled": 1, "gateway": ["is", "set"]},
@@ -205,7 +204,7 @@ class PublicIPService:
 			if not router or router.status != "Active":
 				continue
 			active.append(pool)
-			if router.server == virtual_machine.server:
+			if router.server == record.server:
 				local.append(pool)
 		if local:
 			return random.choice(local)
@@ -288,9 +287,9 @@ class PublicIPService:
 		return allocation
 
 	def _create_routed_allocation(
-		self, pool: PublicIPPool, virtual_machine: VirtualMachine
+		self, pool: PublicIPPool, record: NetworkOwnerDocument
 	) -> PublicIPAllocation:
-		prefix = f"{get_routed_ipv6(pool.prefix, get_virtual_machine_mesh_address(virtual_machine))}/128"
+		prefix = f"{get_routed_ipv6(pool.prefix, get_virtual_machine_mesh_address(record))}/128"
 		if frappe.db.exists("Public IP Allocation", {"prefix": prefix}):
 			raise RuntimeError(f"Routed public IPv6 collision for {prefix}")
 		allocation: PublicIPAllocation = frappe.get_doc(
@@ -322,11 +321,9 @@ class PublicIPService:
 		return allocation
 
 	def _apply_attach(
-		self, pool: PublicIPPool, virtual_machine: VirtualMachine, prefix: str, server: str
+		self, pool: PublicIPPool, record: NetworkOwnerDocument, prefix: str, server: str
 	) -> None:
-		from atlas.vm.core.vm_service import VirtualMachineService
-
-		service = VirtualMachineService(virtual_machine)
+		service = record.network_service
 		with service.change_lock("network"):
 			if pool.is_routed:
 				router = frappe.get_doc("IPv6 Router Server", pool.gateway)
@@ -362,14 +359,12 @@ class PublicIPService:
 		pool.db_set({"provider_status": "Available", "attached_server": None, "host_address": None})
 		pool.reload()
 
-	def _apply_detach(self, pool: PublicIPPool, virtual_machine: VirtualMachine) -> None:
-		from atlas.vm.core.vm_service import VirtualMachineService
-
-		if virtual_machine.is_terminating:
+	def _apply_detach(self, pool: PublicIPPool, record: NetworkOwnerDocument) -> None:
+		if record.is_terminating:
 			return
-		service = VirtualMachineService(virtual_machine)
+		service = record.network_service
 		with service.change_lock("network"):
-			# A VM that Metal does not hold has no network to change.
+			# A record that Metal does not hold has no network to change.
 			if not service.get_information():
 				return
 			if pool.is_routed:
@@ -405,6 +400,7 @@ class PublicIPService:
 					"status": "Available",
 					"tenant_id": UNOWNED_TENANT_ID,
 					"virtual_machine": None,
+					"virtual_interface": None,
 					"server": None,
 				},
 				update_modified=False,
@@ -415,6 +411,7 @@ class PublicIPService:
 			"status": "Reserved" if is_reserved else "Available",
 			"tenant_id": current.tenant_id if is_reserved else UNOWNED_TENANT_ID,
 			"virtual_machine": None,
+			"virtual_interface": None,
 			"server": None,
 			"failure_message": None,
 		}

@@ -147,3 +147,13 @@ class TestPublicIPAllocation(IntegrationTestCase):
 		blocked.reload()
 		blocked.unblock()
 		self.assertEqual(PublicIPService().reserve(7, 4).name, blocked.name)
+
+
+class TestAllocationAttachment(IntegrationTestCase):
+	def test_an_allocation_attaches_to_one_record_only(self) -> None:
+		allocation = frappe.new_doc(
+			"Public IP Allocation", virtual_machine="vm-0-0001", virtual_interface="vif-0-0002"
+		)
+
+		with self.assertRaisesRegex(frappe.ValidationError, "not both"):
+			allocation._validate_attached_record()

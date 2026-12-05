@@ -63,6 +63,9 @@ class NetworkOwnerDocument:
 	def ensure_not_migrating(self) -> None:
 		"""Reject a change while a migration owns this record. Only a Virtual Machine migrates."""
 
+	def ensure_not_in_rescue_mode(self) -> None:
+		"""Reject a change that Metal refuses in rescue mode. Only a Virtual Machine has rescue mode."""
+
 	@property
 	def current_state(self) -> str:
 		"""Return the state a user sees. A draft is pending, an absent record is unknown."""
@@ -221,6 +224,24 @@ class NetworkOwnerDocument:
 				_("{0} {1} is termination protected.").format(self.doctype, self.name),
 				exc=AtlasConflictError,
 			)
+
+	@frappe.whitelist(methods=["POST"])
+	def attach_public_ip(self, version: int, allocation: str) -> None:
+		"""Store one public IP attachment intent."""
+		self.check_permission("write")
+		self.ensure_not_in_rescue_mode()
+		from atlas.metal_server.core.public_ip_service import PublicIPService
+
+		PublicIPService().attach(self, int(version), allocation)
+
+	@frappe.whitelist(methods=["POST"])
+	def detach_public_ip(self, version: int) -> None:
+		"""Store one public IP detach intent."""
+		self.check_permission("write")
+		self.ensure_not_in_rescue_mode()
+		from atlas.metal_server.core.public_ip_service import PublicIPService
+
+		PublicIPService().detach(self, int(version))
 
 	@frappe.whitelist(methods=["POST"])
 	def update_network_throughput(
