@@ -16,6 +16,8 @@ if TYPE_CHECKING:
 
 # Atlas WG Mesh reserves tenant 0 for the privileged tenant.
 PRIVILEGED_TENANT_ID = 0
+# Metal stores both as VM records, so each has a mesh address, a network and a lifecycle.
+NETWORK_OWNER_DOCTYPES = ("Virtual Machine", "Virtual Interface")
 
 
 class NetworkOwnerDocument:

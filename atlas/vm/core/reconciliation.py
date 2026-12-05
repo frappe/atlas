@@ -8,6 +8,7 @@ from frappe.utils import add_to_date, now_datetime
 
 from atlas.atlas.core.background_jobs import run_as_admin
 from atlas.vm.core.metal_client import MetalClientError
+from atlas.vm.core.network_owner_document import NETWORK_OWNER_DOCTYPES
 
 if TYPE_CHECKING:
 	from atlas.vm.doctype.virtual_interface.virtual_interface import VirtualInterface
@@ -15,8 +16,6 @@ if TYPE_CHECKING:
 
 	NetworkOwner = VirtualMachine | VirtualInterface
 
-# Metal stores both as VM records, so both settle the same way.
-NETWORK_OWNER_DOCTYPES = ("Virtual Machine", "Virtual Interface")
 DRAFT_EXPIRY_MINUTES = 2
 # A host outage fails every pass, so a repeated failure is logged once an hour.
 FAILURE_REPEAT_SECONDS = 3600

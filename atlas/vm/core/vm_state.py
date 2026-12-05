@@ -8,8 +8,8 @@ from frappe.query_builder import Case
 from frappe.utils import now_datetime
 
 from atlas.vm.core.metal_models import sleep_state_field, timestamp_field
+from atlas.vm.core.network_owner_document import NETWORK_OWNER_DOCTYPES
 from atlas.vm.core.placement.transaction import use_read_committed
-from atlas.vm.core.reconciliation import NETWORK_OWNER_DOCTYPES
 
 LIVE_STATES = frozenset({"running", "stopped", "paused"})
 SLEEP_STATES = ("sleeping", "deep-sleeping", "coma")
