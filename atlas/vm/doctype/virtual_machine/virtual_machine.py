@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any
 
 import frappe
-from frappe import _, request_cache
+from frappe import _
 from frappe.model.document import Document
 from frappe.model.naming import make_autoname
 from frappe.utils import add_to_date, cint, now_datetime
@@ -19,25 +19,17 @@ from atlas.atlas.core.tags import validate_tags
 from atlas.atlas.doctype.ssh_task.ssh_task import delete_tasks_for_target
 from atlas.metal_server.core.host_diagnostics import HostDiagnostics
 from atlas.vm.core import reconciliation
-from atlas.vm.core.metal_models import MetalVirtualMachine, MetalVirtualMachineMetrics
-from atlas.vm.core.models import (
-	IPV6_INTERNET_DESTINATION,
-	ROUTE_VIA_HOST,
-	Route,
-	VirtualMachineCreateRequest,
-	validate_sleep_times,
-)
+from atlas.vm.core.metal_models import MetalVirtualMachineMetrics
+from atlas.vm.core.models import VirtualMachineCreateRequest, validate_sleep_times
+from atlas.vm.core.network_owner_document import PRIVILEGED_TENANT_ID, NetworkOwnerDocument
 from atlas.vm.core.vm_service import VirtualMachineService
 
-DRAFT_EXPIRY_MINUTES = 2
-# Atlas WG Mesh reserves tenant 0 for the privileged tenant.
-PRIVILEGED_TENANT_ID = 0
 IMAGE_TYPES = ("machine", "system")
 # The guest address inside the Metal namespace metal-<id>.
 GUEST_IP_ADDRESS = "172.16.0.2"
 
 
-class VirtualMachine(Document):
+class VirtualMachine(NetworkOwnerDocument, Document):
 	"""One requested virtual machine. Runtime values read through to Metal."""
 
 	# begin: auto-generated types
@@ -81,16 +73,9 @@ class VirtualMachine(Document):
 		"""Assign a permanent virtual machine ID. Each tenant has its own counter."""
 		self.name = make_autoname(f"vm-{self.tenant_id}-.####", doc=self)
 
-	@request_cache
-	def get_metal_vm_info(self) -> MetalVirtualMachine | None:
-		"""Return the Metal record for this VM, cached for one request.
-
-		A record with no Server holds no Metal state. Frappe reads every virtual
-		field to build the new document template, so this runs before placement.
-		"""
-		if not self.server:
-			return None
-		return VirtualMachineService(self).get_information()
+	@property
+	def network_service(self) -> VirtualMachineService:
+		return VirtualMachineService(self)
 
 	def get_metal_vm_metrics(
 		self, *, start: datetime | None = None, end: datetime | None = None, max_samples: int | None = None
@@ -105,11 +90,6 @@ class VirtualMachine(Document):
 			frappe.throw(_("Create Virtual Machines from the Virtual Machine list."))
 
 	def validate(self) -> None:
-		"""A privileged VM must use tenant 0. Tenant 0 alone is not privileged.
-
-		This runs on every save, because the flag is removable. Removing it drops
-		the address from the next whitelist and ends cross-tenant traffic.
-		"""
 		validate_tags(self)
 		try:
 			validate_sleep_times(
@@ -121,16 +101,7 @@ class VirtualMachine(Document):
 		except ValueError as error:
 			frappe.throw(_(str(error)), exc=AtlasUserError)
 
-		if self.is_privileged and self.tenant_id != PRIVILEGED_TENANT_ID:
-			frappe.throw(_("A privileged Virtual Machine must use tenant {0}.").format(PRIVILEGED_TENANT_ID))
-
-		if self.is_network_gateway:
-			self.validate_network_gateway()
-
-	def validate_network_gateway(self) -> None:
-		"""A gateway carries traffic for other tenants, so it must be privileged."""
-		if not self.is_privileged:
-			frappe.throw(_("A network gateway needs the privileged flag."), exc=AtlasUserError)
+		self.validate_network_flags()
 
 	def on_trash(self) -> None:
 		"""Delete only after Metal confirms that the VM is absent."""
@@ -158,7 +129,7 @@ class VirtualMachine(Document):
 
 	@property
 	def current_state(self) -> str:
-		"""Return the state a user sees. A draft is pending, an absent VM is unknown."""
+		"""Return the state a user sees. A draft is pending, an absent record is unknown."""
 		if self.is_draft:
 			return "pending"
 
@@ -187,12 +158,6 @@ class VirtualMachine(Document):
 		return information.desired.state if information else None
 
 	@property
-	def error(self) -> str | None:
-		"""Return the last reconciliation failure message, when there is one."""
-		information = self.get_metal_vm_info()
-		return information.observed.error.message if information and information.observed.error else None
-
-	@property
 	def hostname(self) -> str | None:
 		"""Return the guest hostname."""
 		information = self.get_metal_vm_info()
@@ -203,50 +168,6 @@ class VirtualMachine(Document):
 		"""Return the guest MAC address the host assigned."""
 		information = self.get_metal_vm_info()
 		return information.observed.network.mac if information else None
-
-	@property
-	def wireguard_mesh_ipv6(self) -> str | None:
-		"""Return the Atlas WG Mesh address of the guest."""
-		information = self.get_metal_vm_info()
-		return information.desired.network.wireguard_mesh_ipv6 if information else None
-
-	@property
-	def public_ipv4(self) -> str | None:
-		"""Return the public IPv4 address assigned in Atlas."""
-		prefix = frappe.db.get_value(
-			"Public IP Allocation", {"virtual_machine": self.name, "version": "4"}, "prefix"
-		)
-		return prefix.partition("/")[0] if prefix else None
-
-	@property
-	def public_ipv6(self) -> str:
-		"""Return the IPv6 block assigned in Atlas."""
-		return VirtualMachineService(self).get_public_ipv6()
-
-	@property
-	def routed_ipv6(self) -> str:
-		"""Return the routed public address of this VM, or an empty string."""
-		row = frappe.db.get_value(
-			"Public IP Allocation",
-			{"virtual_machine": self.name, "version": "6"},
-			["prefix", "pool"],
-			as_dict=True,
-		)
-		if not row or not frappe.db.get_value("Public IP Pool", row.pool, "gateway"):
-			return ""
-		return row.prefix.partition("/")[0]
-
-	@property
-	def routes(self) -> str:
-		"""Return the routes that Metal holds."""
-		information = self.get_metal_vm_info()
-		routes = information.desired.network.routes if information else ()
-		return json.dumps([route.as_dict() for route in routes], indent=2)
-
-	@property
-	def is_accessible_via_wireguard_gateway(self) -> bool:
-		information = self.get_metal_vm_info()
-		return bool(information and information.desired.network.is_accessible_via_wireguard_gateway)
 
 	@property
 	def ssh_host(self) -> str:
@@ -274,26 +195,6 @@ class VirtualMachine(Document):
 		"""Return the disk IOPS limit. Zero applies no limit."""
 		information = self.get_metal_vm_info()
 		return information.desired.disk.iops if information else 0
-
-	@property
-	def private_network_throughput_mibps(self) -> int:
-		"""Return the private network limit. Zero applies no limit."""
-		information = self.get_metal_vm_info()
-		return information.desired.network.private_network_throughput_mibps if information else 0
-
-	@property
-	def public_network_throughput_mibps(self) -> int:
-		"""Return the public network limit. Zero applies no limit."""
-		information = self.get_metal_vm_info()
-		return information.desired.network.public_network_throughput_mibps if information else 0
-
-	@property
-	def firewall_summary(self) -> str:
-		"""Return the desired firewall that Metal holds."""
-		information = self.get_metal_vm_info()
-		if not information:
-			return json.dumps({"enabled": False, "inbound": [], "outbound": []}, indent=2)
-		return json.dumps(information.desired.network.firewall.as_dict(), indent=2)
 
 	@property
 	def ssh_keys(self) -> str:
@@ -326,89 +227,6 @@ class VirtualMachine(Document):
 	def resume(self) -> None:
 		"""Request the running state from paused."""
 		self.set_power_state("running")
-
-	@frappe.whitelist(methods=["POST"])
-	def set_privileged(self, is_privileged: bool | int | str) -> None:
-		"""Set or clear the privileged flag. Only tenant 0 may hold it."""
-		self.check_permission("write")
-		if self.tenant_id != PRIVILEGED_TENANT_ID:
-			frappe.throw(_("Only tenant {0} can hold the privileged flag.").format(PRIVILEGED_TENANT_ID))
-		if self.is_draft or self.is_terminating:
-			frappe.throw(_("Virtual Machine {0} is not ready for this change.").format(self.name))
-		self.ensure_not_migrating()
-
-		self.is_privileged = strict_bool(is_privileged, "is_privileged")
-		self.save()
-
-	@frappe.whitelist(methods=["POST"])
-	def set_routes(self, routes: list[dict[str, str]] | str | None = None) -> None:
-		"""Replace the host or gateway address that carries each destination range."""
-		self.check_permission("write")
-		self.ensure_not_migrating()
-		self.validate_network_change()
-		VirtualMachineService(self).set_routes(frappe.parse_json(routes) or [])
-
-	@frappe.whitelist(methods=["GET"])
-	def read_routes(self) -> list[dict[str, str]]:
-		"""Return the routes with optional gateway VM names for the editor."""
-		self.check_permission("read")
-		return VirtualMachineService(self).get_route_editor_rows()
-
-	@frappe.whitelist(methods=["POST"])
-	def set_network_gateway(self, is_network_gateway: bool | int | str) -> None:
-		"""Let this VM carry traffic for other VMs, or stop it."""
-		self.check_permission("write")
-		self.ensure_not_migrating()
-		self.validate_network_change()
-		service = VirtualMachineService(self)
-		with service.change_lock("network"):
-			self.is_network_gateway = strict_bool(is_network_gateway, "is_network_gateway")
-			changes: dict[str, Any] = {"is_network_gateway": bool(self.is_network_gateway)}
-			if self.is_network_gateway:
-				self.validate_network_gateway()
-				if self.is_accessible_via_wireguard_gateway:
-					frappe.throw(
-						_("Disable WireGuard gateway access before this VM becomes a gateway."),
-						exc=AtlasUserError,
-					)
-				if service.has_gateway_routes():
-					frappe.throw(
-						_("Remove the gateway routes of this VM before it becomes a gateway."),
-						exc=AtlasUserError,
-					)
-				changes["routes"] = service.get_routes_with(Route(IPV6_INTERNET_DESTINATION, ROUTE_VIA_HOST))
-			service.update_network(changes)
-			self.save()
-
-	@frappe.whitelist(methods=["POST"])
-	def set_wireguard_gateway_access(self, is_enabled: bool | int | str) -> None:
-		"""Let customer devices on this tenant's WireGuard gateways reach this VM, or stop it."""
-		self.update_network({"wireguard_gateway_access": strict_bool(is_enabled, "is_enabled")})
-
-	@frappe.whitelist(methods=["POST"])
-	def terminate(self) -> None:
-		"""Ask Metal to remove this VM and release its IP address."""
-		self.check_permission("write")
-		self.ensure_not_termination_protected()
-		self.ensure_not_migrating()
-		VirtualMachineService(self).terminate()
-
-	@frappe.whitelist(methods=["POST"])
-	def set_termination_protection(self, is_protected: bool | int | str) -> None:
-		"""Set or clear termination protection."""
-		self.check_permission("write")
-		if self.is_terminating:
-			frappe.throw(_("Virtual Machine {0} is terminating.").format(self.name), exc=AtlasUserError)
-
-		self.is_termination_protected = strict_bool(is_protected, "is_protected")
-		self.save()
-
-	def ensure_not_termination_protected(self) -> None:
-		"""Reject removal while termination protection holds this VM."""
-		if self.is_termination_protected:
-			frappe.throw(
-				_("Virtual Machine {0} is termination protected.").format(self.name), exc=AtlasConflictError
-			)
 
 	@frappe.whitelist(methods=["POST"])
 	def migrate(
@@ -523,45 +341,6 @@ class VirtualMachine(Document):
 		return VirtualMachineService(self).replace_metadata(metadata)
 
 	@frappe.whitelist(methods=["POST"])
-	def attach_public_ip(self, version: int, allocation: str) -> None:
-		"""Store one public IP attachment intent."""
-		self.check_permission("write")
-		self.ensure_not_in_rescue_mode()
-		from atlas.metal_server.core.public_ip_service import PublicIPService
-
-		PublicIPService().attach(self, int(version), allocation)
-
-	@frappe.whitelist(methods=["POST"])
-	def detach_public_ip(self, version: int) -> None:
-		"""Store one public IP detach intent."""
-		self.check_permission("write")
-		self.ensure_not_in_rescue_mode()
-		from atlas.metal_server.core.public_ip_service import PublicIPService
-
-		PublicIPService().detach(self, int(version))
-
-	@frappe.whitelist(methods=["POST"])
-	def update_network_throughput(
-		self, private_network_throughput_mibps: int, public_network_throughput_mibps: int
-	) -> dict[str, Any]:
-		"""Change the throughput limits in MiB/s without a VM restart. A value of 0 removes the limit."""
-		return self.update_network(
-			{
-				"private_network_throughput_mibps": self.parse_limit(
-					private_network_throughput_mibps, _("Network throughput")
-				),
-				"public_network_throughput_mibps": self.parse_limit(
-					public_network_throughput_mibps, _("Network throughput")
-				),
-			}
-		)
-
-	@frappe.whitelist(methods=["POST"])
-	def update_firewall(self, firewall: dict[str, Any]) -> dict[str, Any]:
-		"""Change the firewall without a VM restart."""
-		return self.update_network({"firewall": firewall})
-
-	@frappe.whitelist(methods=["POST"])
 	def update_disk_limits(self, disk_throughput_mibps: int, disk_iops: int) -> dict[str, Any]:
 		"""Change the disk limits in MiB/s and IOPS without a VM restart. 0 removes a limit."""
 		return self.update_disk(
@@ -570,24 +349,6 @@ class VirtualMachine(Document):
 				"iops": self.parse_limit(disk_iops, _("Disk IOPS")),
 			}
 		)
-
-	def parse_limit(self, value: object, label: str) -> int:
-		"""Return one rate limit. A malformed value is an error, not 0."""
-		try:
-			limit = int(str(value).strip())
-		except TypeError, ValueError:
-			frappe.throw(_("{0} must be a whole number.").format(label), exc=AtlasUserError)
-			raise AssertionError from None
-		if limit < 0:
-			frappe.throw(_("{0} must not be negative.").format(label), exc=AtlasUserError)
-		return limit
-
-	def validate_network_change(self) -> None:
-		"""Reject a network change while the request is not ready."""
-		if self.is_draft:
-			frappe.throw(_("Wait for Virtual Machine creation before a network change."), exc=AtlasUserError)
-		if self.is_terminating:
-			frappe.throw(_("Virtual Machine {0} is terminating.").format(self.name), exc=AtlasUserError)
 
 	@frappe.whitelist(methods=["POST"])
 	def resize_disk(self, disk_mib: int) -> dict[str, Any]:
@@ -651,12 +412,6 @@ class VirtualMachine(Document):
 			frappe.throw(_("Wait for Virtual Machine creation before a disk change."), exc=AtlasUserError)
 
 		return VirtualMachineService(self).update_disk(changes)
-
-	def update_network(self, changes: dict[str, Any]) -> dict[str, Any]:
-		"""Apply selected network changes."""
-		self.check_permission("write")
-		self.ensure_not_migrating()
-		return VirtualMachineService(self).apply_network_changes(changes)
 
 	def set_power_state(self, state: str) -> None:
 		"""Ask Metal to store one desired power state."""
@@ -741,37 +496,6 @@ def create(request: str | dict[str, Any] | VirtualMachineCreateRequest) -> dict[
 		frappe.throw(_(str(error)))
 		raise AssertionError from error
 	return VirtualMachineService.create(request_value)
-
-
-@run_as_admin
-def reconcile_stale_drafts() -> None:
-	"""Resolve old drafts without deletion when the result is uncertain."""
-	cutoff = add_to_date(now_datetime(), minutes=-DRAFT_EXPIRY_MINUTES)
-	names = frappe.get_all(
-		"Virtual Machine",
-		filters={"is_draft": 1, "creation": ["<", cutoff]},
-		pluck="name",
-	)
-	for name in names:
-		reconcile_stale_draft(name)
-
-
-def reconcile_stale_draft(name: str) -> None:
-	"""Finalize a present VM or delete a confirmed absent draft."""
-	reconciliation.reconcile_stale_draft(name)
-
-
-@run_as_admin
-def reconcile_terminating_virtual_machines() -> None:
-	"""Delete terminated VMs that Metal reports as absent."""
-	names = frappe.get_all("Virtual Machine", filters={"is_terminating": 1}, pluck="name")
-	for name in names:
-		reconcile_terminating_virtual_machine(name)
-
-
-def reconcile_terminating_virtual_machine(name: str) -> None:
-	"""Delete a terminated VM once Metal confirms it is absent."""
-	reconciliation.reconcile_terminating(name)
 
 
 def on_doctype_update() -> None:

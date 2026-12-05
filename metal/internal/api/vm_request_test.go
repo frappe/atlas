@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"github.com/frappe/atlas/metal/internal/vm"
 	"strings"
 	"testing"
 )
@@ -129,5 +130,19 @@ func TestGuestValidationBoundsMetadataServiceValues(t *testing.T) {
 	request.UserData += "u"
 	if err := request.validate(); err == nil || !strings.Contains(err.Error(), "user_data") {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestInterfaceCreateCarriesOnlyNetwork(t *testing.T) {
+	network := networkRequest{WireGuardMeshIPv6: "fdaa:1:0:2a::8", Firewall: &firewallRequest{}}
+	if err := (createRequest{Kind: vm.KindInterface, Network: network}).validate(); err != nil {
+		t.Fatalf("a network-only interface is rejected: %v", err)
+	}
+	withCompute := createRequest{Kind: vm.KindInterface, Network: network, Compute: computeRequest{CPUMillicores: 1000, MemoryMiB: 512}}
+	if err := withCompute.validate(); err == nil {
+		t.Fatal("an interface with compute is accepted")
+	}
+	if err := (createRequest{Kind: "container", Network: network}).validate(); err == nil {
+		t.Fatal("an unknown kind is accepted")
 	}
 }

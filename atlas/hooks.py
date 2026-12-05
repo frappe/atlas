@@ -56,7 +56,10 @@ code_only_modules = {
 # page_js = {"page" : "public/js/file.js"}
 
 # include js in doctype views
-# doctype_js = {"doctype" : "public/js/doctype.js"}
+doctype_js = {
+	"Virtual Machine": "public/js/network_owner_form.js",
+	"Virtual Interface": "public/js/network_owner_form.js",
+}
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
@@ -161,6 +164,7 @@ after_migrate = [
 
 permission_query_conditions = {
 	"Public IP Allocation": "atlas.auth.overrides.get_permission_query_conditions",
+	"Virtual Interface": "atlas.auth.overrides.get_permission_query_conditions",
 	"Virtual Machine": "atlas.auth.overrides.get_permission_query_conditions",
 	"Virtual Machine Image": "atlas.auth.overrides.get_permission_query_conditions",
 	"Virtual Machine Migration": "atlas.auth.overrides.get_permission_query_conditions",
@@ -168,6 +172,7 @@ permission_query_conditions = {
 
 has_permission = {
 	"Public IP Allocation": "atlas.auth.overrides.has_permission",
+	"Virtual Interface": "atlas.auth.overrides.has_permission",
 	"Virtual Machine": "atlas.auth.overrides.has_permission",
 	"Virtual Machine Image": "atlas.auth.overrides.has_permission",
 	"Virtual Machine Migration": "atlas.auth.overrides.has_permission",
@@ -223,7 +228,7 @@ scheduler_events = {
 			"atlas.operations.doctype.metal_server_drain.metal_server_drain.run_metal_server_drain_steps",
 		],
 		"* * * * * */10": [
-			"atlas.vm.doctype.virtual_machine.virtual_machine.reconcile_terminating_virtual_machines",
+			"atlas.vm.core.reconciliation.reconcile_terminating_records",
 			"atlas.metal_server.doctype.public_ip_pool.public_ip_pool.enqueue_pending_pool_reconciliation",
 			"atlas.metal_server.doctype.public_ip_allocation.public_ip_allocation.enqueue_pending_allocation_reconciliation",
 			"atlas.metal_server.doctype.public_ip_allocation.public_ip_allocation.enqueue_allocation_moves",
@@ -256,7 +261,7 @@ scheduler_events = {
 			"atlas.vm.core.vm_migration.reconcile_migrations",
 			"atlas.vm.core.vm_sleep.enqueue_sleep_state_reconciliation",
 			"atlas.vm.core.sleepy_rebalance.enqueue_sleepy_host_rebalances",
-			"atlas.vm.doctype.virtual_machine.virtual_machine.reconcile_stale_drafts",
+			"atlas.vm.core.reconciliation.reconcile_stale_drafts",
 			"atlas.service.doctype.cargo_server.cargo_server.enqueue_pending_cargo_provisioning",
 			"atlas.service.core.cargo.bucket.enqueue_pending_bucket_provisioning",
 			"atlas.service.doctype.cargo_server.cargo_server.enqueue_pending_pilot_release_tracker_enable",

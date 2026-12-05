@@ -133,6 +133,17 @@ class MetalServerDrain(Document):
 				_("Select Virtual Machines on the Source Metal Server that are not drafts or terminating.")
 			)
 
+	def validate_source_can_empty(self) -> None:
+		"""A Virtual Interface cannot move, so a full drain could never empty its host."""
+		if interface := frappe.db.get_value(
+			"Virtual Interface", {"server": self.source_metal_server}, for_update=True
+		):
+			frappe.throw(
+				_("Virtual Interface {0} cannot move. Terminate it, or move only selected VMs.").format(
+					interface
+				)
+			)
+
 	def before_submit(self) -> None:
 		"""Allow one running drain per source server."""
 		# The source row lock orders two submits for one server. The locking read sees the
@@ -148,6 +159,9 @@ class MetalServerDrain(Document):
 			frappe.throw(
 				_("Metal Server {0} already has running drain {1}.").format(source_title, running_drain)
 			)
+		# The same lock orders a Virtual Interface create on the source.
+		if not self.move_only_selected_vms:
+			self.validate_source_can_empty()
 
 	def on_submit(self) -> None:
 		"""Start the drain and put manual drain sources in maintenance."""

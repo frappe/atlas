@@ -207,6 +207,22 @@ class TestServerUsage(UnitTestCase):
 			deduplicate=True,
 		)
 
+	def test_a_privileged_virtual_interface_crosses_tenants_like_a_virtual_machine(self) -> None:
+		rows_by_doctype = {
+			"Virtual Machine": [frappe._dict(name="vm-0-0001", tenant_id=0)],
+			"Virtual Interface": [frappe._dict(name="vif-0-0002", tenant_id=0)],
+		}
+		with (
+			patch(
+				"atlas.metal_server.usage.frappe.get_all",
+				side_effect=lambda doctype, **_: rows_by_doctype[doctype],
+			),
+			patch(
+				"atlas.atlas.core.mesh_address.frappe.get_single", return_value=SimpleNamespace(region_id=1)
+			),
+		):
+			self.assertEqual(get_privileged_vm_addresses(), ["fdaa:1::1", "fdaa:1::2"])
+
 	# The queued sync reads the shared sets itself.
 	def test_one_server_exchange_reads_the_shared_sets(self) -> None:
 		peers = [{"node": "server-1"}]
@@ -228,7 +244,10 @@ class TestServerUsage(UnitTestCase):
 		"""Every host holds the same whitelist, so one region-wide set goes out."""
 		rows = [{"name": "vm-00001", "tenant_id": 0}]
 		with (
-			patch("atlas.metal_server.usage.frappe.get_all", return_value=rows) as get_all,
+			patch(
+				"atlas.metal_server.usage.frappe.get_all",
+				side_effect=lambda doctype, **_: rows if doctype == "Virtual Machine" else [],
+			) as get_all,
 			patch(
 				"atlas.metal_server.usage.get_virtual_machine_mesh_address",
 				return_value="fdaa:1:0:0::1",

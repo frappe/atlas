@@ -26,6 +26,7 @@ This package converges one VM network and applies the host WireGuard peer set. I
 - `LinuxAllocator` attaches monitoring after TAP creation and detaches it before TAP removal. `vm.Manager` decides when a VM sleeps. The monitor only reports activity.
 - The TAP eBPF hook counts unicast packets and returns `TCX_NEXT`. IPv6 multicast, replies on TCP connections that the guest started, and UDP replies from ports 53, 123, and 443 must not keep an idle VM awake. Use attachment time as the idle baseline, not wall-clock time.
 - The guest-outgoing TAP hook also counts ICMP, UDP, TCP SYN, and TCP RST packets. Its maps belong to the Metal process; a restart creates new maps and resets all counters.
+- With `HasProcessNamespace`, `tap0` is a veth whose peer is `eth0` in the process namespace named after the VM ID. `ensureProcessNamespace` never recreates a namespace that exists, because a running process keeps the old one. `Release` deletes it after the Metal namespace. See [Virtual Interfaces](../../../docs/networking/virtual-interfaces.md).
 - `withNetworkNamespace` is the only in-process namespace helper. Only TCX attachment uses it.
 
 ## Host sync boundary

@@ -21,7 +21,7 @@ class AllocationIntent:
 	status: str
 	pool: str
 	prefix: str
-	virtual_machine: str | None
+	attached_record: tuple[str, str] | None
 	server: str | None
 	is_reserved: bool
 
@@ -49,6 +49,7 @@ class PublicIPAllocation(Document):
 		tags: DF.Table[AtlasTag]
 		tenant_id: DF.Int
 		version: DF.Literal["4", "6"]
+		virtual_interface: DF.Link | None
 		virtual_machine: DF.Link | None
 	# end: auto-generated types
 
@@ -69,13 +70,22 @@ class PublicIPAllocation(Document):
 			frappe.throw(_("Allocation prefix length does not match its pool."))
 		self.version = pool.version
 		self._validate_state(pool.is_routed)
-		self._validate_virtual_machine()
+		self._validate_attached_record()
 		self._validate_active_owner()
 		self._validate_overlap(prefix)
 
 	def on_trash(self) -> None:
-		if self.status not in {"Available", "Reserved", "Blocked"} or self.virtual_machine:
+		if self.status not in {"Available", "Reserved", "Blocked"} or self.attached_record:
 			frappe.throw(_("Detach this allocation before deletion."))
+
+	@property
+	def attached_record(self) -> tuple[str, str] | None:
+		"""Return the doctype and name of the Virtual Machine or Virtual Interface that holds this allocation."""
+		if self.virtual_machine:
+			return ("Virtual Machine", self.virtual_machine)
+		if self.virtual_interface:
+			return ("Virtual Interface", self.virtual_interface)
+		return None
 
 	@property
 	def is_routed(self) -> bool:
@@ -100,7 +110,7 @@ class PublicIPAllocation(Document):
 		self.check_permission("write")
 		from atlas.metal_server.core.public_ip_service import PublicIPAllocationInUse
 
-		if self.status != "Reserved" or self.virtual_machine:
+		if self.status != "Reserved" or self.attached_record:
 			raise PublicIPAllocationInUse(_("Detach this public IP before you release it."))
 		self.status = "Available"
 		self.tenant_id = UNOWNED_TENANT_ID
@@ -136,11 +146,11 @@ class PublicIPAllocation(Document):
 
 	@frappe.whitelist(methods=["POST"])
 	def detach_from_virtual_machine(self) -> None:
-		"""Detach this public IP from its current virtual machine."""
+		"""Detach this public IP from its current Virtual Machine or Virtual Interface."""
 		self.check_permission("write")
-		if not self.virtual_machine:
-			frappe.throw(_("This public IP is not attached to a virtual machine."))
-		frappe.get_doc("Virtual Machine", self.virtual_machine).detach_public_ip(int(self.version))
+		if not self.attached_record:
+			frappe.throw(_("This public IP is not attached."))
+		frappe.get_doc(*self.attached_record).detach_public_ip(int(self.version))
 
 	@frappe.whitelist(methods=["POST"])
 	def retry_operation(self) -> None:
@@ -150,10 +160,11 @@ class PublicIPAllocation(Document):
 			frappe.throw(_("This public IP has no operation to retry."))
 		self.queue_reconcile()
 
-	def begin_attach(self, virtual_machine: str, server: str, tenant_id: int) -> None:
+	def begin_attach(self, field: str, name: str, server: str, tenant_id: int) -> None:
+		"""Store an attach intent. The field is virtual_machine or virtual_interface."""
 		self.status = "Attaching"
 		self.tenant_id = tenant_id
-		self.virtual_machine = virtual_machine
+		self.set(field, name)
 		self.server = server
 		self.failure_message = None
 		self.intent_version = (self.intent_version or 0) + 1
@@ -188,7 +199,7 @@ class PublicIPAllocation(Document):
 			status=self.status,
 			pool=self.pool,
 			prefix=self.prefix,
-			virtual_machine=self.virtual_machine,
+			attached_record=self.attached_record,
 			server=self.server,
 			is_reserved=bool(self.is_reserved),
 		)
@@ -230,12 +241,12 @@ class PublicIPAllocation(Document):
 
 	def _validate_state(self, is_routed: bool) -> None:
 		owned = self.tenant_id != UNOWNED_TENANT_ID
-		if self.status in {"Available", "Blocked"} and (owned or self.virtual_machine or self.is_reserved):
+		if self.status in {"Available", "Blocked"} and (owned or self.attached_record or self.is_reserved):
 			frappe.throw(_("An available or blocked allocation cannot have an owner or attachment."))
-		if self.status == "Reserved" and (not owned or self.virtual_machine or not self.is_reserved):
+		if self.status == "Reserved" and (not owned or self.attached_record or not self.is_reserved):
 			frappe.throw(_("A reserved allocation needs an owner and no virtual machine."))
 		if self.status in {"Attaching", "Attached", "Detaching"}:
-			if not owned or not self.virtual_machine or not self.server:
+			if not owned or not self.attached_record or not self.server:
 				frappe.throw(_("An attachment intent needs a tenant, virtual machine, and Metal Server."))
 		if is_routed and self.is_reserved:
 			from atlas.metal_server.core.public_ip_service import UnsupportedIPReservation
@@ -249,22 +260,19 @@ class PublicIPAllocation(Document):
 			if prefix.overlaps(ipaddress.ip_network(row.prefix)):
 				frappe.throw(_("This prefix overlaps another allocation in the pool."))
 
-	def _validate_virtual_machine(self) -> None:
-		if not self.virtual_machine:
+	def _validate_attached_record(self) -> None:
+		if not self.attached_record:
 			return
-		vm_tenant = frappe.db.get_value("Virtual Machine", self.virtual_machine, "tenant_id")
-		if vm_tenant != self.tenant_id:
-			frappe.throw(_("The allocation and virtual machine must belong to the same tenant."))
-		other = frappe.db.exists(
-			"Public IP Allocation",
-			{
-				"virtual_machine": self.virtual_machine,
-				"version": self.version,
-				"name": ["!=", self.name],
-			},
-		)
-		if other:
-			frappe.throw(_("A virtual machine can have only one allocation of each IP version."))
+		if self.virtual_machine and self.virtual_interface:
+			frappe.throw(_("An allocation can attach to a Virtual Machine or a Virtual Interface, not both."))
+		doctype, name = self.attached_record
+		if frappe.db.get_value(doctype, name, "tenant_id") != self.tenant_id:
+			frappe.throw(_("The allocation and {0} must belong to the same tenant.").format(doctype))
+		field = frappe.scrub(doctype)
+		if frappe.db.exists(
+			"Public IP Allocation", {field: name, "version": self.version, "name": ["!=", self.name]}
+		):
+			frappe.throw(_("A {0} can have only one allocation of each IP version.").format(doctype))
 
 	def _validate_active_owner(self) -> None:
 		previous = self.get_doc_before_save()

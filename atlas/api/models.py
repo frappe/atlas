@@ -52,6 +52,8 @@ if TYPE_CHECKING:
 	)
 	from atlas.operations.doctype.investigation.investigation import Investigation
 	from atlas.vm.core.metal_models import MetalVirtualMachine, MetalVirtualMachineMetrics
+	from atlas.vm.core.network_owner_document import NetworkOwnerDocument
+	from atlas.vm.doctype.virtual_interface.virtual_interface import VirtualInterface
 	from atlas.vm.doctype.virtual_machine.virtual_machine import VirtualMachine
 	from atlas.vm.doctype.virtual_machine_image.virtual_machine_image import VirtualMachineImage
 
@@ -243,6 +245,9 @@ class PublicIPResponse(BaseModel):
 	reserved: bool = Field(description="Whether the tenant keeps this allocation after detach.")
 	delivery: Literal["direct", "routed"] = Field(description="How traffic reaches the virtual machine.")
 	virtual_machine_id: str | None = Field(description="Attached virtual machine ID, or null when detached.")
+	virtual_interface_id: str | None = Field(
+		default=None, description="Attached Virtual Interface ID, or null when detached."
+	)
 	tags: dict[str, str] = Field(description="Resource tags as key-value pairs.")
 	created_at: int = Field(ge=0, description="Creation time as Unix seconds.")
 
@@ -263,6 +268,7 @@ class PublicIPResponse(BaseModel):
 			reserved=bool(allocation.is_reserved),
 			delivery="routed" if gateway else "direct",
 			virtual_machine_id=allocation.virtual_machine or None,
+			virtual_interface_id=allocation.virtual_interface or None,
 			tags=read_tags(allocation) if tags is None else tags,
 			created_at=to_unix_timestamp(allocation.creation),
 		)
@@ -817,13 +823,13 @@ class ConsoleTokenPayload(StrictModel):
 	mode: Literal["tty", "ssh"] = Field(default="tty", description="Console protocol opened by the token.")
 
 
-def get_current_state(virtual_machine: VirtualMachine, reported_state: str | None) -> str:
+def get_current_state(record: VirtualMachine | VirtualInterface, reported_state: str | None) -> str:
 	"""Return the state a caller sees. An Atlas transition hides the host state."""
-	if virtual_machine.is_draft:
+	if record.is_draft:
 		return "pending"
-	if virtual_machine.is_terminating:
+	if record.is_terminating:
 		return "terminating"
-	if virtual_machine.active_migration:
+	if getattr(record, "active_migration", None):
 		return "migrating"
 	return reported_state or "unknown"
 
@@ -1006,6 +1012,41 @@ class VirtualMachineNetwork(BaseModel):
 	)
 	firewall: FirewallResponse = Field(description="Desired firewall configuration.")
 
+	@classmethod
+	def from_metal(
+		cls, record: NetworkOwnerDocument, information: MetalVirtualMachine | None
+	) -> VirtualMachineNetwork:
+		"""Build the network of a Virtual Machine or Virtual Interface from the live Metal state."""
+		public_ipv6 = record.public_ipv6 or None
+		if information is None:
+			return cls(
+				ipv4_internet_access=False,
+				public_ipv4=None,
+				public_ipv6=public_ipv6,
+				mesh_ipv6=None,
+				mac=None,
+				private_network_throughput_mibps=0,
+				public_network_throughput_mibps=0,
+				wireguard_gateway_access=False,
+				firewall=FirewallResponse.model_validate({"enabled": False, "inbound": [], "outbound": []}),
+			)
+
+		network = information.desired.network
+		return cls(
+			ipv4_internet_access=any(
+				route.destination == IPV4_INTERNET_DESTINATION and route.is_via_host
+				for route in network.routes
+			),
+			public_ipv4=network.public_ipv4 or None,
+			public_ipv6=public_ipv6,
+			mesh_ipv6=network.wireguard_mesh_ipv6 or None,
+			mac=information.observed.network.mac or None,
+			private_network_throughput_mibps=network.private_network_throughput_mibps,
+			public_network_throughput_mibps=network.public_network_throughput_mibps,
+			wireguard_gateway_access=network.is_accessible_via_wireguard_gateway,
+			firewall=FirewallResponse.model_validate(network.firewall.as_dict()),
+		)
+
 
 class VirtualMachineGuest(BaseModel):
 	"""The guest configuration of one virtual machine."""
@@ -1136,34 +1177,7 @@ class VirtualMachineDetailResponse(BaseModel):
 				iops=desired.disk.iops if desired else 0,
 				used_mib=observed.disk.used_mib if observed else None,
 			),
-			network=VirtualMachineNetwork(
-				ipv4_internet_access=bool(desired)
-				and any(
-					route.destination == IPV4_INTERNET_DESTINATION and route.is_via_host
-					for route in desired.network.routes
-				),
-				public_ipv4=desired.network.public_ipv4 or None if desired else None,
-				public_ipv6=virtual_machine.public_ipv6 or None,
-				mesh_ipv6=desired.network.wireguard_mesh_ipv6 or None if desired else None,
-				mac=observed.network.mac or None if observed else None,
-				private_network_throughput_mibps=(
-					desired.network.private_network_throughput_mibps if desired else 0
-				),
-				public_network_throughput_mibps=(
-					desired.network.public_network_throughput_mibps if desired else 0
-				),
-				wireguard_gateway_access=bool(desired)
-				and desired.network.is_accessible_via_wireguard_gateway,
-				firewall=FirewallResponse.model_validate(
-					desired.network.firewall.as_dict()
-					if desired
-					else {
-						"enabled": False,
-						"inbound": [],
-						"outbound": [],
-					}
-				),
-			),
+			network=VirtualMachineNetwork.from_metal(virtual_machine, information),
 			guest=VirtualMachineGuest(
 				hostname=desired.guest.hostname or None if desired else None,
 				ssh_keys=list(desired.guest.ssh_keys) if desired else [],
@@ -1172,11 +1186,11 @@ class VirtualMachineDetailResponse(BaseModel):
 		)
 
 
-def public_ip_allocations_for(virtual_machine: str) -> dict[int, PublicIPResponse]:
-	"""Return each public IP version that belongs to one virtual machine."""
+def public_ip_allocations_for(name: str, field: str = "virtual_machine") -> dict[int, PublicIPResponse]:
+	"""Return each public IP version that belongs to one Virtual Machine or Virtual Interface."""
 	rows = frappe.get_all(
 		"Public IP Allocation",
-		filters={"virtual_machine": virtual_machine},
+		filters={field: name},
 		fields=[
 			"name",
 			"tenant_id",
@@ -1186,11 +1200,100 @@ def public_ip_allocations_for(virtual_machine: str) -> dict[int, PublicIPRespons
 			"status",
 			"is_reserved",
 			"virtual_machine",
+			"virtual_interface",
 			"creation",
 		],
 	)
 	tags = read_tags_for("Public IP Allocation", [row.name for row in rows])
 	return {int(row.version): PublicIPResponse.from_document(row, tags[row.name]) for row in rows}
+
+
+class CreateVirtualInterfacePayload(StrictModel):
+	"""Values that create one Virtual Interface."""
+
+	host_id: str = Field(min_length=1, description="Metal host ID from the hosts route.")
+	is_privileged: bool = Field(
+		default=False, description="Whether the process can reach every tenant through the mesh."
+	)
+	is_termination_protected: bool = Field(default=False, description="Whether deletion is blocked.")
+	tags: TagMap = Field(default_factory=dict)
+
+
+class VirtualInterfaceResponse(BaseModel):
+	"""A stored Virtual Interface with the state its host last reported."""
+
+	model_config = ConfigDict(
+		json_schema_extra={
+			"examples": [
+				{
+					"id": "vif-0-0008",
+					"tenant_id": 0,
+					"host_id": "01a0f3e4-a305-77e1-9e93-18b07224f795",
+					"desired_state": "running",
+					"current_state": "running",
+					"is_privileged": False,
+					"is_termination_protected": False,
+					"public_ipv4": None,
+					"public_ipv6": None,
+					"tags": {"role": "postgres"},
+					"created_at": 1788834165,
+				}
+			]
+		}
+	)
+
+	id: str = Field(
+		description="Virtual Interface ID. The host process joins the network namespace `/run/netns/<id>`."
+	)
+	tenant_id: int = Field(description="Tenant that owns the Virtual Interface.")
+	host_id: str = Field(description="Metal host that holds the network namespace.")
+	desired_state: str | None = Field(description="State that Atlas requested, or null.")
+	current_state: str = Field(description="State the host last reported, or an Atlas transition state.")
+	is_privileged: bool = Field(description="Whether the process can reach every tenant through the mesh.")
+	is_termination_protected: bool = Field(description="Whether deletion is blocked.")
+	public_ipv4: PublicIPResponse | None = Field(description="Attached public IPv4 allocation, or null.")
+	public_ipv6: PublicIPResponse | None = Field(description="Attached public IPv6 allocation, or null.")
+	tags: dict[str, str] = Field(description="Resource tags as key-value pairs.")
+	created_at: int = Field(ge=0, description="Creation time as Unix seconds.")
+
+	@classmethod
+	def from_document(
+		cls, interface: VirtualInterface, tags: dict[str, str] | None = None
+	) -> VirtualInterfaceResponse:
+		"""Build a response from a Virtual Interface document, or from a query row with its tags."""
+		allocations = public_ip_allocations_for(interface.name, "virtual_interface")
+		return cls(
+			id=interface.name,
+			tenant_id=interface.tenant_id,
+			host_id=interface.server,
+			desired_state=interface.desired_state or None,
+			current_state=get_current_state(interface, interface.current_state),
+			is_privileged=bool(interface.is_privileged),
+			is_termination_protected=bool(interface.is_termination_protected),
+			public_ipv4=allocations.get(4),
+			public_ipv6=allocations.get(6),
+			tags=read_tags(interface) if tags is None else tags,
+			created_at=to_unix_timestamp(interface.creation),
+		)
+
+
+class VirtualInterfaceDetailResponse(VirtualInterfaceResponse):
+	"""One Virtual Interface with its live network from the host."""
+
+	error: str | None = Field(description="Current host-reported error, or null.")
+	network: VirtualMachineNetwork = Field(description="Network configuration and addresses.")
+
+	@classmethod
+	def from_document_and_metal(
+		cls, interface: VirtualInterface, information: MetalVirtualMachine | None
+	) -> VirtualInterfaceDetailResponse:
+		"""Build a detailed response from Atlas storage and the live Metal state."""
+		observed = information.observed if information else None
+		return cls(
+			**VirtualInterfaceResponse.from_document(interface).model_dump(),
+			error=observed.error.message if observed and observed.error else None,
+			network=VirtualMachineNetwork.from_metal(interface, information),
+		)
 
 
 class VirtualMachineComputeUsage(BaseModel):

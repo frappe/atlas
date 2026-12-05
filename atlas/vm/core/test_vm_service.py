@@ -8,13 +8,9 @@ from frappe.tests import UnitTestCase
 from atlas.atlas.core.exceptions import AtlasConflictError
 from atlas.vm.core.metal_client import MetalClientError
 from atlas.vm.core.models import Route, VirtualMachineCreateRequest
+from atlas.vm.core.network_owner_service import InsufficientHostCapacity, MetalOperationError
 from atlas.vm.core.placement import OutOfCapacity, PlacementStrategy
-from atlas.vm.core.vm_service import (
-	InsufficientHostCapacity,
-	MetalOperationError,
-	VirtualMachineCreateError,
-	VirtualMachineService,
-)
+from atlas.vm.core.vm_service import VirtualMachineCreateError, VirtualMachineService
 from atlas.vm.doctype.virtual_machine_image.virtual_machine_image import VirtualMachineImage
 
 AFFINITY_RULES = [{"resource": "virtual_machine", "operator": "has_not", "tags": {"role": "cargo-server"}}]
@@ -352,7 +348,7 @@ class TestVirtualMachineNetworkChanges(UnitTestCase):
 
 	def test_a_concurrent_network_change_gets_a_conflict(self) -> None:
 		with (
-			patch("atlas.vm.core.vm_service.CHANGE_LOCK_TIMEOUT_SECONDS", 0),
+			patch("atlas.vm.core.network_owner_service.CHANGE_LOCK_TIMEOUT_SECONDS", 0),
 			self.build_service(None).change_lock("network"),
 			self.assertRaises(AtlasConflictError),
 		):

@@ -1,0 +1,277 @@
+{
+ "actions": [],
+ "creation": "2026-12-05 18:03:56.292290",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "is_draft",
+  "is_terminating",
+  "current_state",
+  "desired_state",
+  "tenant_id",
+  "column_break_status",
+  "server",
+  "error",
+  "is_termination_protected",
+  "section_break_network",
+  "public_ipv4",
+  "public_ipv6",
+  "routed_ipv6",
+  "is_privileged",
+  "is_network_gateway",
+  "column_break_network",
+  "wireguard_mesh_ipv6",
+  "private_network_throughput_mibps",
+  "public_network_throughput_mibps",
+  "is_accessible_via_wireguard_gateway",
+  "section_break_rules",
+  "routes",
+  "firewall_summary",
+  "section_break_tags",
+  "tags"
+ ],
+ "fields": [
+  {
+   "default": "0",
+   "fieldname": "is_draft",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Draft",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "is_terminating",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Terminating",
+   "read_only": 1
+  },
+  {
+   "fieldname": "current_state",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Current State",
+   "read_only": 1
+  },
+  {
+   "fieldname": "desired_state",
+   "fieldtype": "Data",
+   "in_standard_filter": 1,
+   "label": "Desired State",
+   "read_only": 1
+  },
+  {
+   "description": "Virtual Machines and interfaces in the same tenant can connect through the mesh.",
+   "fieldname": "tenant_id",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Tenant ID",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1,
+   "set_only_once": 1,
+   "show_description_on_click": 1
+  },
+  {
+   "fieldname": "server",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Server",
+   "options": "Metal Server",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "column_break_status",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "error",
+   "fieldtype": "Data",
+   "is_virtual": 1,
+   "label": "Error",
+   "length": 512,
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "description": "Termination and deletion are refused while this is set.",
+   "fieldname": "is_termination_protected",
+   "fieldtype": "Check",
+   "label": "Is Termination Protected",
+   "read_only": 1,
+   "show_description_on_click": 1
+  },
+  {
+   "fieldname": "section_break_network",
+   "fieldtype": "Section Break",
+   "label": "Network"
+  },
+  {
+   "fieldname": "public_ipv4",
+   "fieldtype": "Data",
+   "is_virtual": 1,
+   "label": "Public IPv4",
+   "read_only": 1
+  },
+  {
+   "fieldname": "public_ipv6",
+   "fieldtype": "Data",
+   "is_virtual": 1,
+   "label": "Public IPv6",
+   "read_only": 1
+  },
+  {
+   "fieldname": "routed_ipv6",
+   "fieldtype": "Data",
+   "is_virtual": 1,
+   "label": "Routed IPv6",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "description": "Reaches every tenant, and every tenant reaches it. Needs tenant 0.",
+   "fieldname": "is_privileged",
+   "fieldtype": "Check",
+   "label": "Is Privileged",
+   "read_only": 1,
+   "show_description_on_click": 1
+  },
+  {
+   "default": "0",
+   "description": "This VM carries traffic for other VMs, so it may send a source address it does not own.",
+   "fieldname": "is_network_gateway",
+   "fieldtype": "Check",
+   "label": "Network Gateway",
+   "read_only": 1,
+   "show_description_on_click": 1
+  },
+  {
+   "fieldname": "column_break_network",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "wireguard_mesh_ipv6",
+   "fieldtype": "Data",
+   "is_virtual": 1,
+   "label": "WireGuard Mesh IPv6",
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval: doc.private_network_throughput_mibps",
+   "fieldname": "private_network_throughput_mibps",
+   "fieldtype": "Int",
+   "is_virtual": 1,
+   "label": "Private Throughput (MiB/s)",
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval: doc.public_network_throughput_mibps",
+   "fieldname": "public_network_throughput_mibps",
+   "fieldtype": "Int",
+   "is_virtual": 1,
+   "label": "Public Throughput (MiB/s)",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "description": "Customer devices on a WireGuard gateway of this tenant can reach this VM.",
+   "fieldname": "is_accessible_via_wireguard_gateway",
+   "fieldtype": "Check",
+   "is_virtual": 1,
+   "label": "Accessible via WireGuard Gateway",
+   "read_only": 1,
+   "show_description_on_click": 1
+  },
+  {
+   "fieldname": "section_break_rules",
+   "fieldtype": "Section Break",
+   "label": "Routes and Firewall"
+  },
+  {
+   "description": "Each destination leaves through the host uplink (via host) or a gateway VM mesh address.",
+   "fieldname": "routes",
+   "fieldtype": "Code",
+   "is_virtual": 1,
+   "label": "Routes",
+   "options": "JSON",
+   "read_only": 1,
+   "show_description_on_click": 1
+  },
+  {
+   "fieldname": "firewall_summary",
+   "fieldtype": "Code",
+   "is_virtual": 1,
+   "label": "Firewall",
+   "options": "JSON",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_tags",
+   "fieldtype": "Section Break"
+  },
+  {
+   "description": "Your own key and value labels for this interface, such as env and prod. Use them to find it again.",
+   "fieldname": "tags",
+   "fieldtype": "Table",
+   "label": "Tags",
+   "options": "Atlas Tag",
+   "show_description_on_click": 1
+  }
+ ],
+ "in_create": 1,
+ "link_display_mode": "Search",
+ "links": [
+  {
+   "link_doctype": "Public IP Allocation",
+   "link_fieldname": "virtual_interface"
+  }
+ ],
+ "modified": "2026-12-05 18:56:03.087536",
+ "modified_by": "Administrator",
+ "module": "VM",
+ "name": "Virtual Interface",
+ "naming_rule": "By script",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "read": 1,
+   "role": "Atlas Admin",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [
+  {
+   "color": "Gray",
+   "title": "unknown"
+  },
+  {
+   "color": "Green",
+   "title": "running"
+  },
+  {
+   "color": "Red",
+   "title": "failed"
+  },
+  {
+   "color": "Orange",
+   "title": "terminating"
+  }
+ ]
+}

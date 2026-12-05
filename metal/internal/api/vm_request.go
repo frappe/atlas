@@ -44,8 +44,10 @@ var (
 )
 
 // createRequest is the complete desired specification of a new VM. Each group
-// is required because creation stores state instead of merging it.
+// is required because creation stores state instead of merging it. An interface
+// has only network values.
 type createRequest struct {
+	Kind    string         `json:"kind,omitempty" enums:"interface"`
 	Compute computeRequest `json:"compute"`
 	Disk    diskRequest    `json:"disk"`
 	Image   imageRequest   `json:"image"`
@@ -185,6 +187,17 @@ type powerRequest struct {
 
 // validate checks every group and the guest values a create carries.
 func (request createRequest) validate() error {
+	switch request.Kind {
+	case "":
+	case vm.KindInterface:
+		if request.Compute != (computeRequest{}) || request.Disk != (diskRequest{}) || request.Image != (imageRequest{}) {
+			return fmt.Errorf("an interface has no compute, disk or image")
+		}
+		return request.Network.validate()
+	default:
+		return fmt.Errorf("kind must be empty or %q", vm.KindInterface)
+	}
+
 	if err := request.Compute.validate(); err != nil {
 		return err
 	}
@@ -217,6 +230,7 @@ func (request guestRequest) validate() error {
 // specification converts the request into the domain VM specification.
 func (request createRequest) specification() vm.Specification {
 	return vm.Specification{
+		Kind:                  request.Kind,
 		CPUMillicores:         request.Compute.CPUMillicores,
 		MemoryMiB:             request.Compute.MemoryMiB,
 		SleepAfterIdleSeconds: request.Compute.SleepAfterIdleSeconds,

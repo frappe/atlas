@@ -8,6 +8,7 @@ from frappe.query_builder import Case
 from frappe.utils import now_datetime
 
 from atlas.vm.core.metal_models import sleep_state_field, timestamp_field
+from atlas.vm.core.network_owner_document import NETWORK_OWNER_DOCTYPES
 from atlas.vm.core.placement.transaction import use_read_committed
 
 LIVE_STATES = frozenset({"running", "stopped", "paused"})
@@ -27,6 +28,7 @@ def store_reported_states(server_name: str, reported: object) -> None:
 	"""
 	states = get_reported_states(reported)
 	report_unknown_virtual_machines(server_name, list(states))
+	store_interface_states(server_name, states)
 	names = frappe.get_all("Virtual Machine", filters={"server": server_name}, pluck="name")
 	if not names:
 		return
@@ -74,6 +76,22 @@ def store_reported_states(server_name: str, reported: object) -> None:
 		update_reported_states(unchanged, synced_at)
 
 
+def store_interface_states(server_name: str, states: dict[str, frappe._dict]) -> None:
+	"""Write the reported state of each Virtual Interface of one host when it changed."""
+	interfaces = frappe.get_all(
+		"Virtual Interface", filters={"server": server_name}, fields=["name", "current_state"]
+	)
+	changed = [
+		row.name for row in interfaces if row.name in states and row.current_state != states[row.name].status
+	]
+	for name in changed:
+		frappe.db.set_value(
+			"Virtual Interface", name, "current_state", states[name].status, update_modified=False
+		)
+	if changed:
+		frappe.db.commit()  # nosemgrep
+
+
 def update_reported_states(states: dict[str, frappe._dict], synced_at: datetime) -> None:
 	"""Write the reported values of many rows in one statement."""
 	table = frappe.qb.DocType("Virtual Machine State")
@@ -91,7 +109,11 @@ def report_unknown_virtual_machines(server_name: str, reported_names: list[str])
 	"""Log, once an hour, the VMs a host runs that have no Atlas record."""
 	if not reported_names:
 		return
-	known = set(frappe.get_all("Virtual Machine", filters={"name": ["in", reported_names]}, pluck="name"))
+	known = {
+		name
+		for doctype in NETWORK_OWNER_DOCTYPES
+		for name in frappe.get_all(doctype, filters={"name": ["in", reported_names]}, pluck="name")
+	}
 	if unknown := sorted(set(reported_names) - known):
 		log_host_report(
 			f"atlas:unknown-virtual-machines:{server_name}",

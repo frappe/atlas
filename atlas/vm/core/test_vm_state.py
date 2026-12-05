@@ -37,6 +37,7 @@ class TestVirtualMachineState(UnitTestCase):
 			patch.object(vm_state.frappe, "new_doc", side_effect=make_document),
 			patch.object(vm_state.frappe, "log_error"),
 			patch.object(vm_state, "report_unknown_virtual_machines"),
+			patch.object(vm_state, "store_interface_states"),
 			patch.object(vm_state, "update_reported_states") as update,
 			patch.object(vm_state.frappe.db, "get_value", return_value=None),
 			patch.object(vm_state.frappe.db, "commit") as commit,
@@ -97,6 +98,7 @@ class TestVirtualMachineState(UnitTestCase):
 		with (
 			patch.object(vm_state.frappe, "get_all", get_all),
 			patch.object(vm_state, "report_unknown_virtual_machines"),
+			patch.object(vm_state, "store_interface_states"),
 		):
 			vm_state.store_reported_states("metal-1", {})
 
@@ -254,3 +256,18 @@ class TestLiveVirtualMachineLookup(IntegrationTestCase):
 		self.assertEqual(
 			frappe.db.get_value("Virtual Machine State", awake, fields), ("", None, None, None, synced_at)
 		)
+
+
+class TestVirtualInterfaceState(IntegrationTestCase):
+	def test_a_host_sync_writes_the_current_state_of_its_interfaces(self) -> None:
+		self.addCleanup(frappe.db.rollback)
+		server = str(uuid7())
+		interface = frappe.new_doc("Virtual Interface")
+		interface.update(
+			{"name": frappe.generate_hash(length=10), "server": server, "desired_state": "running"}
+		)
+		interface.db_insert()
+
+		vm_state.store_interface_states(server, {interface.name: frappe._dict(status="running")})
+
+		self.assertEqual(frappe.db.get_value("Virtual Interface", interface.name, "current_state"), "running")

@@ -13,6 +13,7 @@ from atlas.service.doctype.wireguard_gateway_server.wireguard_gateway_server imp
 )
 from atlas.vm.core.metal_client import MetalClient, MetalClientError
 from atlas.vm.core.metal_models import MetalHostCompatibility
+from atlas.vm.core.network_owner_document import NETWORK_OWNER_DOCTYPES
 from atlas.vm.core.vm_state import report_invalid_virtual_machines, store_reported_states
 
 if TYPE_CHECKING:
@@ -152,15 +153,15 @@ def get_desired_images() -> list[dict[str, Any]]:
 
 def get_privileged_vm_addresses() -> list[str]:
 	"""Return the mesh addresses that Atlas WG Mesh permits across tenants."""
-	virtual_machines = frappe.get_all(
-		"Virtual Machine",
-		filters={"is_privileged": 1, "is_draft": 0, "is_terminating": 0},
-		fields=["name", "tenant_id"],
-	)
 	return [
 		address
-		for virtual_machine in virtual_machines
-		if (address := get_virtual_machine_mesh_address(virtual_machine))
+		for doctype in NETWORK_OWNER_DOCTYPES
+		for network_owner in frappe.get_all(
+			doctype,
+			filters={"is_privileged": 1, "is_draft": 0, "is_terminating": 0},
+			fields=["name", "tenant_id"],
+		)
+		if (address := get_virtual_machine_mesh_address(network_owner))
 	]
 
 

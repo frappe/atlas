@@ -60,6 +60,7 @@ func (manager *Manager) networkRequest(record DesiredRecord) NetworkRequest {
 		Configuration:                   configuration,
 		TrackTraffic:                    record.State == StateRunning || record.State == StatePaused || record.State == StateStopped,
 		FailOnTrafficMonitorAttachError: record.State == StateRunning && record.Specification.SleepAfterIdleSeconds > 0,
+		HasProcessNamespace:             record.Specification.IsInterface(),
 	}
 }
 

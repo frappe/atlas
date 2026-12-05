@@ -8,9 +8,10 @@ type ReleaseRequest = vm.NetworkReleaseRequest
 
 type request struct {
 	vm.NetworkConfiguration
-	VirtualMachineID string
-	UserID           uint32
-	GroupID          uint32
+	VirtualMachineID    string
+	UserID              uint32
+	GroupID             uint32
+	HasProcessNamespace bool
 }
 
 // trafficControl narrows the request to the fields the policers need.

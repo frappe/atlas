@@ -315,6 +315,8 @@ class MetalServer(Document):
 
 		if frappe.db.exists("Virtual Machine", {"server": self.name}):
 			frappe.throw(_("Delete or migrate every Virtual Machine on {0} first.").format(self.name))
+		if frappe.db.exists("Virtual Interface", {"server": self.name}):
+			frappe.throw(_("Delete every Virtual Interface on {0} first.").format(self.name))
 
 		self.settings.server_provider_controller.delete_server(
 			self._provider_server_id(), self._provider_metadata(self.provider_metadata)

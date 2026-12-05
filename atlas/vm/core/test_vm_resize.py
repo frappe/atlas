@@ -8,9 +8,10 @@ from frappe.tests import IntegrationTestCase, UnitTestCase
 from atlas.atlas.core.exceptions import AtlasConflictError
 from atlas.vm.core.metal_client import MetalClientError
 from atlas.vm.core.models import CPUBurst, VirtualMachineShape
+from atlas.vm.core.network_owner_service import MetalOperationError
 from atlas.vm.core.placement import CurrentPlacement
 from atlas.vm.core.vm_resize import VirtualMachineResize
-from atlas.vm.core.vm_service import MetalOperationError, VirtualMachineService
+from atlas.vm.core.vm_service import VirtualMachineService
 from atlas.vm.doctype.virtual_machine.virtual_machine import VirtualMachine
 
 NO_BURST = CPUBurst()
@@ -79,7 +80,7 @@ class TestVirtualMachineResize(UnitTestCase):
 	def test_a_concurrent_compute_change_gets_a_conflict(self) -> None:
 		"""A resize while another resize of the VM runs gets a conflict, so neither overwrites the other's compute values."""
 		with (
-			patch("atlas.vm.core.vm_service.CHANGE_LOCK_TIMEOUT_SECONDS", 0),
+			patch("atlas.vm.core.network_owner_service.CHANGE_LOCK_TIMEOUT_SECONDS", 0),
 			VirtualMachineService(self.virtual_machine).change_lock("compute"),
 			self.assertRaises(AtlasConflictError),
 		):

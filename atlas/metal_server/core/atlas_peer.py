@@ -18,6 +18,7 @@ from atlas.atlas.core.mesh_address import (
 	get_region_mesh_address_prefix,
 	get_virtual_machine_mesh_address,
 )
+from atlas.vm.core.network_owner_document import NETWORK_OWNER_DOCTYPES
 
 if TYPE_CHECKING:
 	from atlas.atlas.doctype.atlas_settings.atlas_settings import AtlasSettings
@@ -97,18 +98,19 @@ class AtlasPeer:
 		return "\n".join(sections) + "\n"
 
 	def get_tenant_zero_virtual_machines(self) -> dict[str, list[str]]:
-		"""Return the mesh addresses of tenant-0 VMs by host."""
+		"""Return the mesh addresses of tenant-0 VMs and Virtual Interfaces by host."""
 		addresses: dict[str, list[str]] = {}
-		for virtual_machine in frappe.get_all(
-			"Virtual Machine",
-			# "is set" never matches the uuid column server. A VM without a server has no host peer.
-			filters={"tenant_id": 0, "is_draft": 0},
-			fields=["name", "tenant_id", "server"],
-			order_by="name asc",
-		):
-			addresses.setdefault(virtual_machine.server, []).append(
-				get_virtual_machine_mesh_address(virtual_machine, self.settings.region_id)
-			)
+		for doctype in NETWORK_OWNER_DOCTYPES:
+			for network_owner in frappe.get_all(
+				doctype,
+				# "is set" never matches the uuid column server. A VM without a server has no host peer.
+				filters={"tenant_id": 0, "is_draft": 0},
+				fields=["name", "tenant_id", "server"],
+				order_by="name asc",
+			):
+				addresses.setdefault(network_owner.server, []).append(
+					get_virtual_machine_mesh_address(network_owner, self.settings.region_id)
+				)
 		return addresses
 
 	def get_host_peers(self) -> list[frappe._dict]:
