@@ -101,15 +101,15 @@ class AtlasPeer:
 		"""Return the mesh addresses of tenant-0 VMs and Virtual Interfaces by host."""
 		addresses: dict[str, list[str]] = {}
 		for doctype in NETWORK_OWNER_DOCTYPES:
-			for record in frappe.get_all(
+			for network_owner in frappe.get_all(
 				doctype,
 				# "is set" never matches the uuid column server. A VM without a server has no host peer.
 				filters={"tenant_id": 0, "is_draft": 0},
 				fields=["name", "tenant_id", "server"],
 				order_by="name asc",
 			):
-				addresses.setdefault(record.server, []).append(
-					get_virtual_machine_mesh_address(record, self.settings.region_id)
+				addresses.setdefault(network_owner.server, []).append(
+					get_virtual_machine_mesh_address(network_owner, self.settings.region_id)
 				)
 		return addresses
 

@@ -92,13 +92,13 @@ class PublicIPService:
 		return allocation
 
 	@use_read_committed
-	def attach(self, record: NetworkOwnerDocument, version: int, selector: str) -> PublicIPAllocation:
-		is_creation = bool(record.is_draft)
-		record = frappe.get_doc(record.doctype, record.name, for_update=True)
+	def attach(self, network_owner: NetworkOwnerDocument, version: int, selector: str) -> PublicIPAllocation:
+		is_creation = bool(network_owner.is_draft)
+		network_owner = frappe.get_doc(network_owner.doctype, network_owner.name, for_update=True)
 		if not is_creation:
-			record.ensure_not_migrating()
-			record.validate_network_change()
-			if version == 4 and not self._has_ipv4_internet_access(record):
+			network_owner.ensure_not_migrating()
+			network_owner.validate_network_change()
+			if version == 4 and not self._has_ipv4_internet_access(network_owner):
 				raise IPv4InternetAccessRequired(
 					_("Turn on IPv4 internet access before you attach a public IPv4 address.")
 				)
@@ -107,7 +107,7 @@ class PublicIPService:
 				UUID(selector)
 			except (TypeError, ValueError) as error:
 				raise InvalidIPSelector(_("Public IP must be auto or a reserved public IP UUID.")) from error
-		existing = self.get_allocation(record, version)
+		existing = self.get_allocation(network_owner, version)
 		if existing:
 			if selector == existing.name or selector == AUTO_ALLOCATION:
 				if existing.status == "Detaching":
@@ -118,36 +118,36 @@ class PublicIPService:
 			)
 
 		if selector == AUTO_ALLOCATION:
-			locked = self._automatic_allocation(record, version)
+			locked = self._automatic_allocation(network_owner, version)
 		else:
-			locked = self._owned_reserved_allocation(selector, record.tenant_id, version)
+			locked = self._owned_reserved_allocation(selector, network_owner.tenant_id, version)
 		if locked.status not in {"Available", "Reserved"} or locked.attached_record:
 			raise PublicIPAllocationInUse(_("This public IP is not available."))
 		locked.begin_attach(
-			record.network_service.allocation_field,
-			cast(str, record.name),
-			cast(str, record.server),
-			record.tenant_id,
+			network_owner.network_service.allocation_field,
+			cast(str, network_owner.name),
+			cast(str, network_owner.server),
+			network_owner.tenant_id,
 		)
 		return locked
 
-	def detach(self, record: NetworkOwnerDocument, version: int) -> PublicIPAllocation | None:
-		record = frappe.get_doc(record.doctype, record.name, for_update=True)
-		record.ensure_not_migrating()
-		record.validate_network_change()
-		allocation = self.get_allocation(record, version)
+	def detach(self, network_owner: NetworkOwnerDocument, version: int) -> PublicIPAllocation | None:
+		network_owner = frappe.get_doc(network_owner.doctype, network_owner.name, for_update=True)
+		network_owner.ensure_not_migrating()
+		network_owner.validate_network_change()
+		allocation = self.get_allocation(network_owner, version)
 		if not allocation:
 			return None
 		allocation.begin_detach()
 		return allocation
 
-	def _has_ipv4_internet_access(self, record: NetworkOwnerDocument) -> bool:
-		return Route(IPV4_INTERNET_DESTINATION, ROUTE_VIA_HOST) in record.network_service.get_routes()
+	def _has_ipv4_internet_access(self, network_owner: NetworkOwnerDocument) -> bool:
+		return Route(IPV4_INTERNET_DESTINATION, ROUTE_VIA_HOST) in network_owner.network_service.get_routes()
 
-	def get_allocation(self, record: NetworkOwnerDocument, version: int) -> PublicIPAllocation | None:
+	def get_allocation(self, network_owner: NetworkOwnerDocument, version: int) -> PublicIPAllocation | None:
 		name = frappe.db.get_value(
 			"Public IP Allocation",
-			{record.network_service.allocation_field: record.name, "version": str(version)},
+			{network_owner.network_service.allocation_field: network_owner.name, "version": str(version)},
 		)
 		return frappe.get_doc("Public IP Allocation", name) if name else None
 
@@ -157,27 +157,27 @@ class PublicIPService:
 				"An allocation intent needs a Virtual Machine or Virtual Interface and a Metal Server"
 			)
 		pool: PublicIPPool = frappe.get_doc("Public IP Pool", intent.pool)
-		record: NetworkOwnerDocument = frappe.get_doc(*intent.attached_record)
+		network_owner: NetworkOwnerDocument = frappe.get_doc(*intent.attached_record)
 		if intent.status == "Attaching":
-			if record.is_draft and not record.network_service.get_information():
+			if network_owner.is_draft and not network_owner.network_service.get_information():
 				# The create request is still in flight. The pending reconciliation retries.
 				return
-			self._apply_attach(pool, record, intent.prefix, intent.server)
+			self._apply_attach(pool, network_owner, intent.prefix, intent.server)
 			self._complete_attach(allocation.name, intent.version)
 			return
 
-		self._apply_detach(pool, record)
+		self._apply_detach(pool, network_owner)
 		if pool.source == "Provider" and not pool.is_routed:
 			pool.begin_provider_detach()
 			pool.reconcile()
 		self._complete_detach(allocation.name, intent.version, pool.is_routed, intent.is_reserved)
 
-	def _automatic_allocation(self, record: NetworkOwnerDocument, version: int) -> PublicIPAllocation:
+	def _automatic_allocation(self, network_owner: NetworkOwnerDocument, version: int) -> PublicIPAllocation:
 		if version == 6 and frappe.get_single("Atlas Settings").use_ipv6_router_for_auto_assignment:
-			pool = self._select_routed_pool(record)
-			return self._create_routed_allocation(pool, record)
+			pool = self._select_routed_pool(network_owner)
+			return self._create_routed_allocation(pool, network_owner)
 		pool = self._select_direct_pool(version)
-		return self._claim_direct_allocation(pool, record.tenant_id, is_reserved=False)
+		return self._claim_direct_allocation(pool, network_owner.tenant_id, is_reserved=False)
 
 	def _select_direct_pool(self, version: int) -> PublicIPPool:
 		return self._random_pool(
@@ -188,7 +188,7 @@ class PublicIPService:
 			)
 		)
 
-	def _select_routed_pool(self, record: NetworkOwnerDocument) -> PublicIPPool:
+	def _select_routed_pool(self, network_owner: NetworkOwnerDocument) -> PublicIPPool:
 		pool_names = frappe.get_all(
 			"Public IP Pool",
 			filters={"version": "6", "enabled": 1, "gateway": ["is", "set"]},
@@ -204,7 +204,7 @@ class PublicIPService:
 			if not router or router.status != "Active":
 				continue
 			active.append(pool)
-			if router.server == record.server:
+			if router.server == network_owner.server:
 				local.append(pool)
 		if local:
 			return random.choice(local)
@@ -287,9 +287,9 @@ class PublicIPService:
 		return allocation
 
 	def _create_routed_allocation(
-		self, pool: PublicIPPool, record: NetworkOwnerDocument
+		self, pool: PublicIPPool, network_owner: NetworkOwnerDocument
 	) -> PublicIPAllocation:
-		prefix = f"{get_routed_ipv6(pool.prefix, get_virtual_machine_mesh_address(record))}/128"
+		prefix = f"{get_routed_ipv6(pool.prefix, get_virtual_machine_mesh_address(network_owner))}/128"
 		if frappe.db.exists("Public IP Allocation", {"prefix": prefix}):
 			raise RuntimeError(f"Routed public IPv6 collision for {prefix}")
 		allocation: PublicIPAllocation = frappe.get_doc(
@@ -321,9 +321,9 @@ class PublicIPService:
 		return allocation
 
 	def _apply_attach(
-		self, pool: PublicIPPool, record: NetworkOwnerDocument, prefix: str, server: str
+		self, pool: PublicIPPool, network_owner: NetworkOwnerDocument, prefix: str, server: str
 	) -> None:
-		service = record.network_service
+		service = network_owner.network_service
 		with service.change_lock("network"):
 			if pool.is_routed:
 				router = frappe.get_doc("IPv6 Router Server", pool.gateway)
@@ -359,10 +359,10 @@ class PublicIPService:
 		pool.db_set({"provider_status": "Available", "attached_server": None, "host_address": None})
 		pool.reload()
 
-	def _apply_detach(self, pool: PublicIPPool, record: NetworkOwnerDocument) -> None:
-		if record.is_terminating:
+	def _apply_detach(self, pool: PublicIPPool, network_owner: NetworkOwnerDocument) -> None:
+		if network_owner.is_terminating:
 			return
-		service = record.network_service
+		service = network_owner.network_service
 		with service.change_lock("network"):
 			# A record that Metal does not hold has no network to change.
 			if not service.get_information():

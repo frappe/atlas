@@ -208,13 +208,14 @@ class TestServerUsage(UnitTestCase):
 		)
 
 	def test_a_privileged_virtual_interface_crosses_tenants_like_a_virtual_machine(self) -> None:
-		records = {
+		rows_by_doctype = {
 			"Virtual Machine": [frappe._dict(name="vm-0-0001", tenant_id=0)],
 			"Virtual Interface": [frappe._dict(name="vif-0-0002", tenant_id=0)],
 		}
 		with (
 			patch(
-				"atlas.metal_server.usage.frappe.get_all", side_effect=lambda doctype, **_: records[doctype]
+				"atlas.metal_server.usage.frappe.get_all",
+				side_effect=lambda doctype, **_: rows_by_doctype[doctype],
 			),
 			patch(
 				"atlas.atlas.core.mesh_address.frappe.get_single", return_value=SimpleNamespace(region_id=1)

@@ -156,12 +156,12 @@ def get_privileged_vm_addresses() -> list[str]:
 	return [
 		address
 		for doctype in NETWORK_OWNER_DOCTYPES
-		for record in frappe.get_all(
+		for network_owner in frappe.get_all(
 			doctype,
 			filters={"is_privileged": 1, "is_draft": 0, "is_terminating": 0},
 			fields=["name", "tenant_id"],
 		)
-		if (address := get_virtual_machine_mesh_address(record))
+		if (address := get_virtual_machine_mesh_address(network_owner))
 	]
 
 

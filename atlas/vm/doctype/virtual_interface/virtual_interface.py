@@ -69,7 +69,7 @@ class VirtualInterface(NetworkOwnerDocument, Document):
 
 @frappe.whitelist(methods=["POST"])
 def create(
-	tenant_id: int | str,
+	tenant_id: int,
 	server: str,
 	is_privileged: bool | int | str = False,
 	is_termination_protected: bool | int | str = False,
@@ -79,7 +79,7 @@ def create(
 		raise frappe.PermissionError
 
 	return VirtualInterfaceService.create(
-		int(tenant_id),
+		tenant_id,
 		server,
 		strict_bool(is_privileged, "is_privileged"),
 		strict_bool(is_termination_protected, "is_termination_protected"),

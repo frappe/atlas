@@ -10,9 +10,9 @@ from atlas.vm.core.vm_service import VirtualMachineService
 
 
 def virtual_machine_record(**values) -> SimpleNamespace:
-	record = SimpleNamespace(doctype="Virtual Machine", **values)
-	record.network_service = VirtualMachineService(record)
-	return record
+	virtual_machine = SimpleNamespace(doctype="Virtual Machine", **values)
+	virtual_machine.network_service = VirtualMachineService(virtual_machine)
+	return virtual_machine
 
 
 def pool(name: str, gateway: str):
