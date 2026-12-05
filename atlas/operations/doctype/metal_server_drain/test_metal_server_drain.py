@@ -67,7 +67,7 @@ class TestMetalServerDrain(IntegrationTestCase):
 		interface.insert()
 
 		with self.assertRaisesRegex(frappe.ValidationError, "cannot move"):
-			self.new_drain([self.destination]).insert()
+			self.new_drain([self.destination]).insert().submit()
 
 	def test_start_submits_a_drain_with_the_chosen_options(self) -> None:
 		drain = MetalServerDrain.start(

@@ -3,6 +3,8 @@ from frappe.model.naming import make_autoname
 from frappe.tests import IntegrationTestCase
 
 from atlas.atlas.core.mesh_address import get_virtual_machine_mesh_address
+from atlas.operations.doctype.metal_server_drain.test_metal_server_drain import insert_server
+from atlas.vm.core.virtual_interface_service import VirtualInterfaceService
 
 
 class TestVirtualInterface(IntegrationTestCase):
@@ -17,6 +19,15 @@ class TestVirtualInterface(IntegrationTestCase):
 			get_virtual_machine_mesh_address(interface, 1),
 			get_virtual_machine_mesh_address(frappe._dict(name=virtual_machine_name, tenant_id=4242), 1),
 		)
+
+	def test_create_refuses_a_host_in_maintenance(self) -> None:
+		"""A full drain puts its source in maintenance, and an interface there could never move."""
+		self.addCleanup(frappe.db.rollback)
+		server = insert_server()
+		frappe.db.set_value("Metal Server", server, {"status": "Running", "is_in_maintenance": 1})
+
+		with self.assertRaisesRegex(frappe.ValidationError, "not in maintenance"):
+			VirtualInterfaceService.create(0, server, False, False)
 
 
 def _next(tenant_and_number: str) -> str:

@@ -46,6 +46,6 @@ The form has the network actions of a VM: firewall, throughput, public IPs, rout
 
 - Metal never recreates a process namespace that exists. A running process keeps its namespace, so Metal repairs inside it.
 - Metal removes the interface only when Atlas sends a delete. Stop the processes in the namespace before you terminate the interface. A process that stays loses its network.
-- A Virtual Interface cannot move. A full drain or an archive of its host is refused. A drain of selected VMs still works.
+- A Virtual Interface cannot move. A full drain or an archive of its host is refused. A drain of selected VMs still works. A host in maintenance takes no new Virtual Interface.
 - The process shares the host kernel. Use Virtual Interfaces only for trusted tenant-0 services.
 - A direct IPv6 block larger than one address is not supported, because Metal routes it to a guest.
