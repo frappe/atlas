@@ -6,7 +6,6 @@ function showCreateVirtualInterfaceDialog() {
 				fieldname: "tenant_id",
 				fieldtype: "Int",
 				label: __("Tenant ID"),
-				reqd: 1,
 				default: 0,
 			},
 			{
@@ -33,7 +32,7 @@ function showCreateVirtualInterfaceDialog() {
 		primary_action(values) {
 			frappe.call({
 				method: "atlas.vm.doctype.virtual_interface.virtual_interface.create",
-				args: values,
+				args: { ...values, tenant_id: values.tenant_id || 0 },
 				freeze: true,
 				freeze_message: __("Sending Virtual Interface request"),
 				callback(response) {
