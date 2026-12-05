@@ -202,6 +202,14 @@ class VirtualMachineService(NetworkOwnerService):
 			)
 		)
 
+	def get_console_connection(self, mode: str) -> dict[str, str]:
+		"""Return the Metal console connection values."""
+		return self.perform_metal_operation(
+			lambda metal_client: metal_client.get_console_connection(
+				cast(str, self.virtual_machine.name), mode
+			)
+		)
+
 	def enable_rescue_mode(self) -> None:
 		"""Store the configured rescue image for the next cold boot."""
 		image_name = frappe.db.get_single_value("Atlas Settings", "rescue_virtual_machine_image")
