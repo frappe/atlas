@@ -127,20 +127,23 @@ func (allocator *LinuxAllocator) Release(ctx context.Context, request ReleaseReq
 			releasePublicIPv6Claims(ctx, request.UserID, allocator.publicInterfaceName, ""))
 	}
 
+	// A retry after a partial release still finds the process namespace.
+	var processNamespaceError error
+	if request.HasProcessNamespace {
+		processNamespaceError = removeProcessNamespace(ctx, virtualMachineID)
+	}
+
 	exists, err := networkNamespaceExists(ctx, virtualMachineID)
 	if err != nil {
-		return errors.Join(trafficError, meshError, rulesError, err)
+		return errors.Join(trafficError, meshError, rulesError, processNamespaceError, err)
 	}
 	if !exists {
-		return errors.Join(trafficError, meshError, rulesError)
+		return errors.Join(trafficError, meshError, rulesError, processNamespaceError)
 	}
 	namespaceRulesError := removePublicIPv4NamespaceRules(ctx, virtualMachineID)
 
 	namespaceError := platform.Run(ctx, "ip", "netns", "del", namespaceName(virtualMachineID))
-	if request.HasProcessNamespace {
-		namespaceError = errors.Join(namespaceError, removeProcessNamespace(ctx, virtualMachineID))
-	}
-	return errors.Join(trafficError, meshError, rulesError, namespaceRulesError, namespaceError)
+	return errors.Join(trafficError, meshError, rulesError, processNamespaceError, namespaceRulesError, namespaceError)
 }
 
 func (allocator *LinuxAllocator) convergeTrafficMonitoring(enabled, failOnAttachError bool, request request) error {

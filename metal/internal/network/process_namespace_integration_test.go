@@ -57,8 +57,12 @@ func TestProcessNamespaceReachesTheMetalNamespaceAndSurvivesRepair(t *testing.T)
 		t.Fatalf("the Metal namespace cannot reach eth0: %v: %s", err, output)
 	}
 
-	if err := removeProcessNamespace(ctx, request.VirtualMachineID); err != nil {
-		t.Fatalf("remove the process namespace: %v", err)
+	// A release retry after the Metal namespace is gone still removes the process namespace.
+	if output, err := exec.Command("ip", "netns", "del", namespaceName(request.VirtualMachineID)).CombinedOutput(); err != nil {
+		t.Fatalf("delete the Metal namespace: %v: %s", err, output)
+	}
+	if err := allocator.Release(ctx, ReleaseRequest{VirtualMachineID: request.VirtualMachineID, HasProcessNamespace: true}); err != nil {
+		t.Fatalf("release: %v", err)
 	}
 	if exists, _ := namespaceExists(ctx, request.VirtualMachineID); exists {
 		t.Fatal("the process namespace remains after release")
