@@ -104,6 +104,7 @@ def build_metal_information() -> SimpleNamespace:
 					enabled=True,
 					inbound=(MetalFirewallRule("tcp", "22", ("203.0.113.0/24",)),),
 					outbound=(),
+					blocked_ports=("25",),
 				),
 			),
 			guest=SimpleNamespace(
@@ -173,6 +174,7 @@ class TestVirtualMachineViews(UnitTestCase):
 		self.assertTrue(detail.network.wireguard_gateway_access)
 		self.assertTrue(detail.network.firewall.enabled)
 		self.assertEqual(detail.network.firewall.inbound[0].ports, "22")
+		self.assertEqual(detail.network.firewall.blocked_ports, ["25"])
 		self.assertEqual(detail.disk.iops, 500)
 		self.assertEqual(detail.disk.used_mib, 8123)
 		self.assertEqual(detail.guest.ssh_keys, ["ssh-ed25519 AAAA"])
@@ -281,6 +283,7 @@ class TestCreateVirtualMachine(UnitTestCase):
 				"firewall": {
 					"enabled": True,
 					"inbound": [{"protocol": "tcp", "ports": "22", "cidrs": ["203.0.113.0/24"]}],
+					"blocked_ports": ["25", "6660-6669"],
 				},
 			}
 		)
@@ -289,6 +292,7 @@ class TestCreateVirtualMachine(UnitTestCase):
 		firewall = create.call_args.args[0].firewall
 		self.assertTrue(firewall.enabled)
 		self.assertEqual(firewall.inbound[0].cidrs, ("203.0.113.0/24",))
+		self.assertEqual(firewall.blocked_ports, ("25", "6660-6669"))
 
 	def test_create_passes_tags_and_placement_rules(self) -> None:
 		rules = [
@@ -635,19 +639,24 @@ class TestVirtualMachineConfiguration(UnitTestCase):
 		virtual_machine.update_network.assert_called_once_with({})
 
 	def test_network_change_rejects_an_invalid_firewall_rule(self) -> None:
-		with (
-			api_request(
-				"PATCH",
-				"/api/atlas/virtual-machines/vm-00001/network",
-				tenant_id=TENANT_ID,
-				json={"firewall": {"inbound": [{"protocol": "tcp", "ports": "0", "cidrs": ["0.0.0.0/0"]}]}},
-			),
-			owned_document(virtual_machine := build_virtual_machine()),
+		for firewall in (
+			{"inbound": [{"protocol": "tcp", "ports": "0", "cidrs": ["0.0.0.0/0"]}]},
+			{"blocked_ports": ["25,465"]},
 		):
-			status, _ = call_route(update_virtual_machine_network, virtual_machine_id="vm-00001")
+			with (
+				self.subTest(firewall=firewall),
+				api_request(
+					"PATCH",
+					"/api/atlas/virtual-machines/vm-00001/network",
+					tenant_id=TENANT_ID,
+					json={"firewall": firewall},
+				),
+				owned_document(virtual_machine := build_virtual_machine()),
+			):
+				status, _ = call_route(update_virtual_machine_network, virtual_machine_id="vm-00001")
 
-		self.assertEqual(status, 400)
-		virtual_machine.update_network.assert_not_called()
+			self.assertEqual(status, 400)
+			virtual_machine.update_network.assert_not_called()
 
 	def resize(self, json: dict) -> tuple[int, dict, SimpleNamespace]:
 		"""Run the resize route with one request body."""
