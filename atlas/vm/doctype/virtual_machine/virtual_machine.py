@@ -23,6 +23,7 @@ from atlas.vm.core.metal_models import MetalVirtualMachine, MetalVirtualMachineM
 from atlas.vm.core.models import (
 	IPV6_INTERNET_DESTINATION,
 	ROUTE_VIA_HOST,
+	FirewallConfiguration,
 	Route,
 	VirtualMachineCreateRequest,
 	validate_sleep_times,
@@ -292,7 +293,7 @@ class VirtualMachine(Document):
 		"""Return the desired firewall that Metal holds."""
 		information = self.get_metal_vm_info()
 		if not information:
-			return json.dumps({"enabled": False, "inbound": [], "outbound": []}, indent=2)
+			return json.dumps(FirewallConfiguration().as_dict(), indent=2)
 		return json.dumps(information.desired.network.firewall.as_dict(), indent=2)
 
 	@property

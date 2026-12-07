@@ -28,6 +28,7 @@ MAXIMUM_OFFLOAD_MEMORY_MIB = 4096
 MAXIMUM_OFFLOAD_DISK_MIB = 51200
 FIREWALL_PROTOCOLS = ("any", "tcp", "udp", "icmp")
 MAXIMUM_FIREWALL_PREFIXES = 50
+MAXIMUM_BLOCKED_PORTS = 50
 MAXIMUM_METADATA_BYTES = 48 * 1024
 MAXIMUM_METADATA_COUNT = 16
 FIREWALL_PORTS_PATTERN = re.compile(r"^[0-9]+(?:-[0-9]+)?$")
@@ -263,6 +264,8 @@ class FirewallConfiguration:
 	enabled: bool = False
 	inbound: tuple[FirewallRule, ...] = ()
 	outbound: tuple[FirewallRule, ...] = ()
+	# Dropped for TCP and UDP in both directions, even when the firewall is disabled.
+	blocked_ports: tuple[str, ...] = ()
 
 	@classmethod
 	def from_value(cls, value: object | None) -> FirewallConfiguration:
@@ -271,7 +274,7 @@ class FirewallConfiguration:
 			return cls()
 		if not isinstance(value, dict) or any(not isinstance(key, str) for key in value):
 			raise ValueError("Firewall must be an object.")
-		unknown = set(value) - {"enabled", "inbound", "outbound"}
+		unknown = set(value) - {"enabled", "inbound", "outbound", "blocked_ports"}
 		if unknown:
 			raise ValueError(f"Unknown firewall field: {sorted(unknown)[0]}.")
 
@@ -283,7 +286,19 @@ class FirewallConfiguration:
 			enabled=strict_bool(value.get("enabled"), "firewall.enabled"),
 			inbound=inbound,
 			outbound=outbound,
+			blocked_ports=cls.blocked_ports_from_value(value.get("blocked_ports", [])),
 		)
+
+	@staticmethod
+	def blocked_ports_from_value(value: object) -> tuple[str, ...]:
+		"""Parse the blocked port list. Each entry is one port or one inclusive range."""
+		if not isinstance(value, list) or any(not isinstance(ports, str) or not ports for ports in value):
+			raise ValueError("Firewall blocked ports must be a list of ports or ranges.")
+		if len(value) > MAXIMUM_BLOCKED_PORTS:
+			raise ValueError(f"Firewall must not exceed {MAXIMUM_BLOCKED_PORTS} blocked port entries.")
+		for ports in value:
+			FirewallRule.validate_ports("tcp", ports)
+		return tuple(value)
 
 	@staticmethod
 	def rules_from_value(value: object, direction: str) -> tuple[FirewallRule, ...]:
@@ -298,6 +313,7 @@ class FirewallConfiguration:
 			"enabled": self.enabled,
 			"inbound": [rule.as_dict() for rule in self.inbound],
 			"outbound": [rule.as_dict() for rule in self.outbound],
+			"blocked_ports": list(self.blocked_ports),
 		}
 
 

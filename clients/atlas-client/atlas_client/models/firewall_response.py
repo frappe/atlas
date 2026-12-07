@@ -8,6 +8,7 @@ from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
 
+from ..types import UNSET, Unset
 from typing import cast
 
 if TYPE_CHECKING:
@@ -29,11 +30,14 @@ class FirewallResponse:
             enabled (bool): Whether the firewall enforces these rules.
             inbound (list[FirewallRuleResponse]): Inbound allow rules.
             outbound (list[FirewallRuleResponse]): Outbound allow rules.
+            blocked_ports (list[str] | Unset): Ports or inclusive ranges dropped for TCP and UDP in both directions, even
+                when the firewall is disabled.
      """
 
     enabled: bool
     inbound: list[FirewallRuleResponse]
     outbound: list[FirewallRuleResponse]
+    blocked_ports: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -58,6 +62,12 @@ class FirewallResponse:
 
 
 
+        blocked_ports: list[str] | Unset = UNSET
+        if not isinstance(self.blocked_ports, Unset):
+            blocked_ports = self.blocked_ports
+
+
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -66,6 +76,8 @@ class FirewallResponse:
             "inbound": inbound,
             "outbound": outbound,
         })
+        if blocked_ports is not UNSET:
+            field_dict["blocked_ports"] = blocked_ports
 
         return field_dict
 
@@ -97,10 +109,14 @@ class FirewallResponse:
             outbound.append(outbound_item)
 
 
+        blocked_ports = cast(list[str], d.pop("blocked_ports", UNSET))
+
+
         firewall_response = cls(
             enabled=enabled,
             inbound=inbound,
             outbound=outbound,
+            blocked_ports=blocked_ports,
         )
 
 
