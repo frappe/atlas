@@ -796,6 +796,15 @@ function openEditFirewallDialog(frm, current) {
 		size: "large",
 		fields: [
 			{
+				fieldname: "blocked_ports",
+				fieldtype: "Data",
+				label: __("Blocked Ports"),
+				default: (current.blocked_ports || []).join(", "),
+				description: __(
+					"Dropped for TCP and UDP in both directions, even when the firewall is disabled. Separate ports or ranges with commas or spaces."
+				),
+			},
+			{
 				fieldname: "enabled",
 				fieldtype: "Check",
 				label: __("Enabled"),
@@ -811,8 +820,9 @@ function openEditFirewallDialog(frm, current) {
 			},
 		],
 		primary_action_label: __("Save"),
-		primary_action({ enabled, rules }) {
+		primary_action({ blocked_ports, enabled, rules }) {
 			const firewall = firewallValue(enabled, rules);
+			firewall.blocked_ports = (blocked_ports || "").split(/[\s,]+/).filter(Boolean);
 			dialog.hide();
 			frm.call({
 				method: "update_firewall",
