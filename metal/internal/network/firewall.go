@@ -101,6 +101,7 @@ func renderFirewallTable(configuration vm.FirewallConfiguration, isIPv6 bool) (s
 
 	var table strings.Builder
 	fmt.Fprintf(&table, "*filter\n:INPUT ACCEPT [0:0]\n:FORWARD %s [0:0]\n:OUTPUT ACCEPT [0:0]\n", forwardPolicy)
+	appendBlockedPortRules(&table, configuration.BlockedPorts)
 	if configuration.Enabled {
 		table.WriteString("-A FORWARD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT\n")
 		if err := appendFirewallRules(&table, configuration.Inbound, true, isIPv6); err != nil {
@@ -149,6 +150,20 @@ func appendFirewallRule(table *strings.Builder, rule vm.FirewallRule, cidr strin
 		fmt.Fprintf(table, " -m %s --dport %s", protocol, strings.Replace(rule.Ports, "-", ":", 1))
 	}
 	table.WriteString(" -j ACCEPT\n")
+}
+
+// appendBlockedPortRules drops blocked ports before the established-connection
+// accept, so a new block also stops connections that are already open.
+func appendBlockedPortRules(table *strings.Builder, ports []string) {
+	for _, ports := range ports {
+		ports = strings.Replace(ports, "-", ":", 1)
+		for _, direction := range []string{"-o", "-i"} {
+			for _, protocol := range []string{"tcp", "udp"} {
+				fmt.Fprintf(table, "-A FORWARD %s %s -p %s -m %s --dport %s -j DROP\n",
+					direction, tapName, protocol, protocol, ports)
+			}
+		}
+	}
 }
 
 func normalizeFirewallTable(table string) string {

@@ -58,6 +58,17 @@ func TestFirewallValidationLimitsPrefixEntries(t *testing.T) {
 	}
 }
 
+func TestFirewallValidationChecksBlockedPorts(t *testing.T) {
+	if err := (firewallRequest{BlockedPorts: []string{"25", "6660-6669"}}).validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, ports := range []string{"", "0", "25,465"} {
+		if err := (firewallRequest{BlockedPorts: []string{ports}}).validate(); err == nil {
+			t.Errorf("blocked port %q was accepted", ports)
+		}
+	}
+}
+
 func TestRouteValidationAcceptsHostAndGatewayRoutes(t *testing.T) {
 	request := networkRequest{
 		WireGuardMeshIPv6: "fdaa:1::4a",
