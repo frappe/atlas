@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ const (
 	maximumSleepAfterIdleSeconds = int64(math.MaxInt64) / int64(time.Second)
 	maximumSlidingWindowMinutes  = 24 * 60
 	maximumFirewallPrefixes      = 50
+	maximumBlockedPorts          = 50
 
 	maximumHostnameLength = 253
 	maximumUserDataLength = 16 * 1024
@@ -161,6 +163,8 @@ type firewallRequest struct {
 	Enabled  bool                  `json:"enabled"`
 	Inbound  []firewallRuleRequest `json:"inbound"`
 	Outbound []firewallRuleRequest `json:"outbound"`
+	// BlockedPorts are ports or inclusive ranges dropped for TCP and UDP in both directions, even when Enabled is false.
+	BlockedPorts []string `json:"blocked_ports,omitempty" example:"25"`
 }
 
 // firewallRuleRequest permits traffic from or to a set of IP prefixes.
@@ -437,6 +441,17 @@ func (request firewallRequest) validate() error {
 	if prefixes > maximumFirewallPrefixes {
 		return fmt.Errorf("network.firewall must not exceed %d prefix entries", maximumFirewallPrefixes)
 	}
+	if len(request.BlockedPorts) > maximumBlockedPorts {
+		return fmt.Errorf("network.firewall.blocked_ports must not exceed %d entries", maximumBlockedPorts)
+	}
+	for index, ports := range request.BlockedPorts {
+		if ports == "" {
+			return fmt.Errorf("network.firewall.blocked_ports[%d] must not be empty", index)
+		}
+		if err := validateFirewallPorts(vm.FirewallProtocolTCP, ports); err != nil {
+			return fmt.Errorf("network.firewall.blocked_ports[%d]: %w", index, err)
+		}
+	}
 	return nil
 }
 
@@ -499,9 +514,10 @@ func validateFirewallPorts(protocol vm.FirewallProtocol, ports string) error {
 
 func (request firewallRequest) specification() vm.FirewallConfiguration {
 	return vm.FirewallConfiguration{
-		Enabled:  request.Enabled,
-		Inbound:  firewallRuleSpecifications(request.Inbound),
-		Outbound: firewallRuleSpecifications(request.Outbound),
+		Enabled:      request.Enabled,
+		Inbound:      firewallRuleSpecifications(request.Inbound),
+		Outbound:     firewallRuleSpecifications(request.Outbound),
+		BlockedPorts: slices.Clone(request.BlockedPorts),
 	}
 }
 

@@ -407,6 +407,7 @@ class VirtualMachineService:
 			"enabled": current_network.firewall.enabled,
 			"inbound": [rule.as_dict() for rule in current_network.firewall.inbound],
 			"outbound": [rule.as_dict() for rule in current_network.firewall.outbound],
+			"blocked_ports": list(current_network.firewall.blocked_ports),
 		}
 		if "firewall" in changes:
 			firewall_change = changes["firewall"]

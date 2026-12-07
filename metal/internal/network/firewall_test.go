@@ -1,6 +1,7 @@
 package network
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -62,6 +63,28 @@ func TestFirewallRendersRulesForEachAddressFamily(t *testing.T) {
 	} {
 		if !strings.Contains(ipv6, expected) {
 			t.Errorf("IPv6 table does not contain %q:\n%s", expected, ipv6)
+		}
+	}
+}
+
+func TestBlockedPortsDropBeforeAnyAccept(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		table, err := renderFirewallTable(vm.FirewallConfiguration{Enabled: enabled, BlockedPorts: []string{"6660-6669"}}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		rules := slices.DeleteFunc(strings.Split(table, "\n"), func(line string) bool {
+			return !strings.HasPrefix(line, "-A FORWARD")
+		})
+		want := []string{
+			"-A FORWARD -o tap0 -p tcp -m tcp --dport 6660:6669 -j DROP",
+			"-A FORWARD -o tap0 -p udp -m udp --dport 6660:6669 -j DROP",
+			"-A FORWARD -i tap0 -p tcp -m tcp --dport 6660:6669 -j DROP",
+			"-A FORWARD -i tap0 -p udp -m udp --dport 6660:6669 -j DROP",
+		}
+		if len(rules) < len(want) || !slices.Equal(rules[:len(want)], want) {
+			t.Fatalf("enabled=%v rules =\n%s", enabled, strings.Join(rules, "\n"))
 		}
 	}
 }

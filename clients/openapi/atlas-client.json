@@ -762,6 +762,20 @@
         "additionalProperties": false,
         "description": "The complete desired firewall configuration.",
         "properties": {
+          "blocked_ports": {
+            "description": "Ports or inclusive ranges dropped for TCP and UDP in both directions, even when the firewall is disabled.",
+            "examples": [
+              [
+                "25",
+                "6660-6669"
+              ]
+            ],
+            "items": {
+              "type": "string"
+            },
+            "title": "Blocked Ports",
+            "type": "array"
+          },
           "enabled": {
             "default": false,
             "description": "Whether the firewall enforces these rules.",
@@ -791,6 +805,14 @@
       "FirewallResponse": {
         "description": "The complete desired firewall configuration.",
         "properties": {
+          "blocked_ports": {
+            "description": "Ports or inclusive ranges dropped for TCP and UDP in both directions, even when the firewall is disabled.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Blocked Ports",
+            "type": "array"
+          },
           "enabled": {
             "description": "Whether the firewall enforces these rules.",
             "title": "Enabled",
@@ -899,6 +921,22 @@
         "additionalProperties": false,
         "description": "Selected firewall fields to replace.",
         "properties": {
+          "blocked_ports": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Complete list. Ports or inclusive ranges dropped for TCP and UDP in both directions, even when the firewall is disabled.",
+            "title": "Blocked Ports"
+          },
           "enabled": {
             "anyOf": [
               {
