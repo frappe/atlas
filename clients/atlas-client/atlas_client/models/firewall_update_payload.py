@@ -27,11 +27,14 @@ class FirewallUpdatePayload:
     """ Selected firewall fields to replace.
 
         Attributes:
+            blocked_ports (list[str] | None | Unset): Complete list. Ports or inclusive ranges dropped for TCP and UDP in
+                both directions, even when the firewall is disabled.
             enabled (bool | None | Unset): New firewall enforcement state.
             inbound (list[FirewallRulePayload] | None | Unset): Complete inbound allow rule list.
             outbound (list[FirewallRulePayload] | None | Unset): Complete outbound allow rule list.
      """
 
+    blocked_ports: list[str] | None | Unset = UNSET
     enabled: bool | None | Unset = UNSET
     inbound: list[FirewallRulePayload] | None | Unset = UNSET
     outbound: list[FirewallRulePayload] | None | Unset = UNSET
@@ -42,6 +45,16 @@ class FirewallUpdatePayload:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.firewall_rule_payload import FirewallRulePayload # noqa: PLC0415
+        blocked_ports: list[str] | None | Unset
+        if isinstance(self.blocked_ports, Unset):
+            blocked_ports = UNSET
+        elif isinstance(self.blocked_ports, list):
+            blocked_ports = self.blocked_ports
+
+
+        else:
+            blocked_ports = self.blocked_ports
+
         enabled: bool | None | Unset
         if isinstance(self.enabled, Unset):
             enabled = UNSET
@@ -79,6 +92,8 @@ class FirewallUpdatePayload:
 
         field_dict.update({
         })
+        if blocked_ports is not UNSET:
+            field_dict["blocked_ports"] = blocked_ports
         if enabled is not UNSET:
             field_dict["enabled"] = enabled
         if inbound is not UNSET:
@@ -94,6 +109,24 @@ class FirewallUpdatePayload:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.firewall_rule_payload import FirewallRulePayload # noqa: PLC0415
         d = dict(src_dict)
+        def _parse_blocked_ports(data: object) -> list[str] | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                blocked_ports_type_0 = cast(list[str], data)
+
+                return blocked_ports_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(list[str] | None | Unset, data)
+
+        blocked_ports = _parse_blocked_ports(d.pop("blocked_ports", UNSET))
+
+
         def _parse_enabled(data: object) -> bool | None | Unset:
             if data is None:
                 return data
@@ -155,6 +188,7 @@ class FirewallUpdatePayload:
 
 
         firewall_update_payload = cls(
+            blocked_ports=blocked_ports,
             enabled=enabled,
             inbound=inbound,
             outbound=outbound,

@@ -115,9 +115,10 @@ func toRoutes(routes []vm.Route) []routeResponse {
 
 // firewallResponse is the complete desired firewall configuration.
 type firewallResponse struct {
-	Enabled  bool                   `json:"enabled"`
-	Inbound  []firewallRuleResponse `json:"inbound"`
-	Outbound []firewallRuleResponse `json:"outbound"`
+	Enabled      bool                   `json:"enabled"`
+	Inbound      []firewallRuleResponse `json:"inbound"`
+	Outbound     []firewallRuleResponse `json:"outbound"`
+	BlockedPorts []string               `json:"blocked_ports"`
 }
 
 // firewallRuleResponse permits traffic from or to a set of IP prefixes.
@@ -213,9 +214,10 @@ func toVirtualMachine(information vm.Information) virtualMachineResponse {
 
 func toFirewall(configuration vm.FirewallConfiguration) firewallResponse {
 	return firewallResponse{
-		Enabled:  configuration.Enabled,
-		Inbound:  toFirewallRules(configuration.Inbound),
-		Outbound: toFirewallRules(configuration.Outbound),
+		Enabled:      configuration.Enabled,
+		Inbound:      toFirewallRules(configuration.Inbound),
+		Outbound:     toFirewallRules(configuration.Outbound),
+		BlockedPorts: append([]string{}, configuration.BlockedPorts...),
 	}
 }
 

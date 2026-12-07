@@ -27,11 +27,14 @@ class FirewallPayload:
     """ The complete desired firewall configuration.
 
         Attributes:
+            blocked_ports (list[str] | Unset): Ports or inclusive ranges dropped for TCP and UDP in both directions, even
+                when the firewall is disabled.
             enabled (bool | Unset): Whether the firewall enforces these rules. Default: False.
             inbound (list[FirewallRulePayload] | Unset): Inbound allow rules.
             outbound (list[FirewallRulePayload] | Unset): Outbound allow rules.
      """
 
+    blocked_ports: list[str] | Unset = UNSET
     enabled: bool | Unset = False
     inbound: list[FirewallRulePayload] | Unset = UNSET
     outbound: list[FirewallRulePayload] | Unset = UNSET
@@ -42,6 +45,12 @@ class FirewallPayload:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.firewall_rule_payload import FirewallRulePayload # noqa: PLC0415
+        blocked_ports: list[str] | Unset = UNSET
+        if not isinstance(self.blocked_ports, Unset):
+            blocked_ports = self.blocked_ports
+
+
+
         enabled = self.enabled
 
         inbound: list[dict[str, Any]] | Unset = UNSET
@@ -67,6 +76,8 @@ class FirewallPayload:
 
         field_dict.update({
         })
+        if blocked_ports is not UNSET:
+            field_dict["blocked_ports"] = blocked_ports
         if enabled is not UNSET:
             field_dict["enabled"] = enabled
         if inbound is not UNSET:
@@ -82,6 +93,9 @@ class FirewallPayload:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.firewall_rule_payload import FirewallRulePayload # noqa: PLC0415
         d = dict(src_dict)
+        blocked_ports = cast(list[str], d.pop("blocked_ports", UNSET))
+
+
         enabled = d.pop("enabled", UNSET)
 
         _inbound = d.pop("inbound", UNSET)
@@ -109,6 +123,7 @@ class FirewallPayload:
 
 
         firewall_payload = cls(
+            blocked_ports=blocked_ports,
             enabled=enabled,
             inbound=inbound,
             outbound=outbound,

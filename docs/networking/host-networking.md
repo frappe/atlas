@@ -60,6 +60,8 @@ Metal installs namespace filtering before public or mesh attachment.
 
 Rules support `any`, `tcp`, `udp`, and `icmp`. Each rule has one destination port or range and canonical IPv4 or IPv6 prefixes. Each firewall allows at most **50 prefix entries**.
 
+`blocked_ports` lists ports or ranges, such as `["25", "6660-6669"]`. Metal drops TCP and UDP to these ports in both directions, before all other rules. The block applies whether the firewall is enabled or disabled, and it also stops connections that are already open. Each firewall allows at most **50 blocked port entries**. A host with an old metald ignores the field.
+
 Changed rules apply on the next pass. Metal audits unchanged filter tables once per minute.
 
 ### How Metal applies a firewall change
