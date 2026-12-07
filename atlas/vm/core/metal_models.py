@@ -124,6 +124,7 @@ class MetalFirewall:
 	enabled: bool
 	inbound: tuple[MetalFirewallRule, ...]
 	outbound: tuple[MetalFirewallRule, ...]
+	blocked_ports: tuple[str, ...]
 
 	def as_dict(self) -> dict[str, Any]:
 		"""Return a JSON-compatible firewall configuration."""
@@ -131,6 +132,7 @@ class MetalFirewall:
 			"enabled": self.enabled,
 			"inbound": [rule.as_dict() for rule in self.inbound],
 			"outbound": [rule.as_dict() for rule in self.outbound],
+			"blocked_ports": list(self.blocked_ports),
 		}
 
 
@@ -508,6 +510,9 @@ def parse_desired_state(value: dict[str, Any]) -> MetalDesiredState:
 				enabled=boolean_field(firewall, "enabled"),
 				inbound=parse_firewall_rules(firewall, "inbound"),
 				outbound=parse_firewall_rules(firewall, "outbound"),
+				blocked_ports=string_tuple_field(firewall, "blocked_ports")
+				if "blocked_ports" in firewall
+				else (),
 			),
 		),
 		guest=MetalGuest(

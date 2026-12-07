@@ -63,6 +63,7 @@ TagMap = Annotated[
 	Field(max_length=MAXIMUM_TAGS, description="Resource tags as key-value pairs."),
 ]
 FirewallProtocol = Literal["any", "tcp", "udp", "icmp"]
+BLOCKED_PORTS_DESCRIPTION = "Ports or inclusive ranges dropped for TCP and UDP in both directions, even when the firewall is disabled."
 Architecture = Literal["amd64", "arm64"]
 ImageType = Literal["system", "machine"]
 PublicIPStatus = Literal["available", "reserved", "attaching", "attached", "detaching"]
@@ -440,6 +441,17 @@ class FirewallPayload(StrictModel):
 	enabled: bool = Field(default=False, description="Whether the firewall enforces these rules.")
 	inbound: list[FirewallRulePayload] = Field(default_factory=list, description="Inbound allow rules.")
 	outbound: list[FirewallRulePayload] = Field(default_factory=list, description="Outbound allow rules.")
+	blocked_ports: list[str] = Field(
+		default_factory=list,
+		description=BLOCKED_PORTS_DESCRIPTION,
+		examples=[["25", "6660-6669"]],
+	)
+
+	@model_validator(mode="after")
+	def validate_blocked_ports(self) -> FirewallPayload:
+		"""Apply the shared blocked port validation."""
+		FirewallConfiguration.blocked_ports_from_value(self.blocked_ports)
+		return self
 
 	@model_validator(mode="after")
 	def validate_effective_rule_count(self) -> FirewallPayload:
@@ -460,6 +472,16 @@ class FirewallUpdatePayload(PatchPayload):
 	outbound: list[FirewallRulePayload] | None = Field(
 		default=None, description="Complete outbound allow rule list."
 	)
+	blocked_ports: list[str] | None = Field(
+		default=None, description=f"Complete list. {BLOCKED_PORTS_DESCRIPTION}"
+	)
+
+	@model_validator(mode="after")
+	def validate_blocked_ports(self) -> FirewallUpdatePayload:
+		"""Apply the shared blocked port validation."""
+		if self.blocked_ports is not None:
+			FirewallConfiguration.blocked_ports_from_value(self.blocked_ports)
+		return self
 
 	@model_validator(mode="after")
 	def validate_effective_rule_count(self) -> FirewallUpdatePayload:
@@ -987,6 +1009,7 @@ class FirewallResponse(BaseModel):
 	enabled: bool = Field(description="Whether the firewall enforces these rules.")
 	inbound: list[FirewallRuleResponse] = Field(description="Inbound allow rules.")
 	outbound: list[FirewallRuleResponse] = Field(description="Outbound allow rules.")
+	blocked_ports: list[str] = Field(default_factory=list, description=BLOCKED_PORTS_DESCRIPTION)
 
 
 class VirtualMachineNetwork(BaseModel):

@@ -566,7 +566,8 @@ class TestVirtualMachineService(UnitTestCase):
 		self.assertEqual(metal_request["network"]["private_network_throughput_mibps"], 100)
 		self.assertEqual(metal_request["network"]["public_network_throughput_mibps"], 50)
 		self.assertEqual(
-			metal_request["network"]["firewall"], {"enabled": False, "inbound": [], "outbound": []}
+			metal_request["network"]["firewall"],
+			{"enabled": False, "inbound": [], "outbound": [], "blocked_ports": []},
 		)
 
 
@@ -604,7 +605,8 @@ class TestVirtualMachineVirtualFields(UnitTestCase):
 		self.assertEqual(virtual_machine.private_network_throughput_mibps, 100)
 		self.assertEqual(virtual_machine.public_network_throughput_mibps, 50)
 		self.assertEqual(
-			json.loads(virtual_machine.firewall_summary), {"enabled": False, "inbound": [], "outbound": []}
+			json.loads(virtual_machine.firewall_summary),
+			{"enabled": False, "inbound": [], "outbound": [], "blocked_ports": []},
 		)
 		self.assertEqual(virtual_machine.ssh_keys, "ssh-ed25519 AAAA")
 		self.assertEqual(virtual_machine.metadata, '{\n  "env": "prod"\n}')
@@ -690,7 +692,7 @@ class TestVirtualMachineNetwork(UnitTestCase):
 				"public_ipv6": "",
 				"private_network_throughput_mibps": 100,
 				"public_network_throughput_mibps": 25,
-				"firewall": {"enabled": False, "inbound": [], "outbound": []},
+				"firewall": {"enabled": False, "inbound": [], "outbound": [], "blocked_ports": []},
 			},
 		)
 
@@ -701,6 +703,7 @@ class TestVirtualMachineNetwork(UnitTestCase):
 					"enabled": False,
 					"inbound": [{"protocol": "tcp", "ports": "22", "cidrs": ["203.0.113.0/24"]}],
 					"outbound": [{"protocol": "any", "cidrs": ["0.0.0.0/0", "::/0"]}],
+					"blocked_ports": ["25"],
 				}
 			}
 		)
@@ -715,6 +718,7 @@ class TestVirtualMachineNetwork(UnitTestCase):
 		self.assertTrue(firewall["enabled"])
 		self.assertEqual(firewall["inbound"][0]["ports"], "22")
 		self.assertEqual(firewall["outbound"][0]["cidrs"], ["0.0.0.0/0", "::/0"])
+		self.assertEqual(firewall["blocked_ports"], ["25"])
 
 	def test_update_network_rejects_an_invalid_partial_firewall(self) -> None:
 		virtual_machine, client = self.build_virtual_machine({})
