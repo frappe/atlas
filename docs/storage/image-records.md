@@ -40,6 +40,8 @@ Each Ubuntu image build uses the latest Ubuntu cloud image release and the newes
 
 Each image includes [`atlas-guest-agent`](../compute/index.md#read-vm-metrics). The builder compiles it from `metal/` with `make guest-agent` for the image architecture, so the build host needs `make`. Atlas downloads a Go toolchain when the host has none. On macOS, the build runs in Docker.
 
+Each image applies a subset of the CIS Ubuntu benchmark. The sshd drop-in `10-atlas-hardening.conf` sets `MaxAuthTries 4`, `LoginGraceTime 60`, a 300-second client alive check, and `X11Forwarding no`. The sysctl drop-in `60-atlas-hardening.conf` rejects ICMP redirects and source routes, logs martian packets, and turns on SYN cookies. It does not change IP forwarding, so containers in the VM still work.
+
 The builder checks earlier Available images with the same title, architecture, and purpose tag. If one has the same digests, the build changes nothing.
 
 After base image publication, the builder retires the earlier base images. Rescue builds keep earlier images. See [rescue mode](../compute/rescue.md).

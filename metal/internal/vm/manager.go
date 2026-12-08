@@ -45,6 +45,8 @@ type ManagerDependencies struct {
 	Metrics   *metrics.Store
 	Logger    *slog.Logger
 	Telemetry *telemetry.Registry
+	// AvailableMemory returns the host memory that a waking VM can use. Nil turns off the wake memory check.
+	AvailableMemory func(context.Context) (int, error)
 }
 
 // Manager owns virtual machine desired state and reconciliation.
@@ -81,6 +83,9 @@ type Manager struct {
 	// restoreFailures counts failed restores of each VM's saved state since the daemon started.
 	restoreFailuresMutex sync.Mutex
 	restoreFailures      map[string]int
+
+	availableMemory func(context.Context) (int, error)
+	wakeAdmission   wakeAdmission
 }
 
 // notedRequest is one API request and the desired generations it wrote.
@@ -126,6 +131,8 @@ func NewManager(configuration ManagerConfig, dependencies ManagerDependencies) (
 		availability:         newAvailabilityTracker(),
 		temporaryUserIDs:     make(map[uint32]bool),
 		temporaryIdentifiers: make(map[string]bool),
+		availableMemory:      dependencies.AvailableMemory,
+		wakeAdmission:        wakeAdmission{admitted: make(map[string]int), held: make(map[string]heldWake), evictions: make(map[string]eviction)},
 	}
 	if err := manager.loadWireGuardGatewayRoutes(); err != nil {
 		return nil, fmt.Errorf("load WireGuard gateway routes: %w", err)

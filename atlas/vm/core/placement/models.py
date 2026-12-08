@@ -57,6 +57,8 @@ class HostUsage:
 	total: Resources
 	free: Resources
 	sleepy_reserved_memory_mib: int
+	# Real pool use. Thin disks make it lower than the provisioned size. 0 when metald does not report it.
+	used_storage_mib: int = 0
 
 
 @dataclass(frozen=True, slots=True)

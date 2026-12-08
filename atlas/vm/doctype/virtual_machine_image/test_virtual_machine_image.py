@@ -1,4 +1,5 @@
 import hashlib
+import json
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -7,9 +8,11 @@ import frappe
 from frappe.exceptions import FrappeTypeError
 from frappe.tests import UnitTestCase
 
-from atlas.atlas.object_storage import ObjectStorageError
+from atlas.atlas.object_storage import ObjectStorageClient, ObjectStorageError
 from atlas.vm.core.metal_client import MetalClientError
 from atlas.vm.core.multipart_upload import (
+	MAXIMUM_MULTIPART_PART_COUNT,
+	MAXIMUM_MULTIPART_PART_SIZE_MIB,
 	MEBIBYTE,
 	MultipartUploadError,
 	MultipartUploadService,
@@ -556,12 +559,12 @@ class TestVirtualMachineImageTransfer(UnitTestCase):
 		self.assertEqual(get_multipart_part_count(part_size_mib + 1), 2)
 
 	def test_part_size_grows_with_the_artifact(self) -> None:
-		sizes_mib = [1, 600 << 10, 1536 << 10, 5 << 20]
+		sizes_mib = [1, 600 << 10, 1536 << 10, 3 << 20]
 		part_sizes_mib = [get_multipart_part_size_mib(size_mib) for size_mib in sizes_mib]
 
 		self.assertEqual(part_sizes_mib, sorted(set(part_sizes_mib)))
 		for size_mib in sizes_mib:
-			self.assertLess(get_multipart_part_count(size_mib), 10_000)
+			self.assertLessEqual(get_multipart_part_count(size_mib), MAXIMUM_MULTIPART_PART_COUNT)
 
 	def test_part_count_rejects_an_artifact_over_the_part_limit(self) -> None:
 		with self.assertRaises(MultipartUploadError):
@@ -571,6 +574,24 @@ class TestVirtualMachineImageTransfer(UnitTestCase):
 		self.assertEqual(bytes_to_mib(1), 1)
 		self.assertEqual(bytes_to_mib(MEBIBYTE), 1)
 		self.assertEqual(bytes_to_mib(MEBIBYTE + 1), 2)
+
+	def test_upload_request_for_the_largest_artifact_fits_the_metal_request_limit(self) -> None:
+		image = SimpleNamespace(
+			image_object_key="images/01a24217-31ee-7937-a00e-1a18949a3dc7/rootfs.img",
+			rootfs_multipart_upload_id="f" * 64,
+			image_size_mib=MAXIMUM_MULTIPART_PART_COUNT * MAXIMUM_MULTIPART_PART_SIZE_MIB,
+		)
+		object_storage_client = ObjectStorageClient(
+			bucket="atlas-mumbai",
+			access_key_id="GK" + "0" * 24,
+			secret_access_key="0" * 64,
+			endpoint_url="https://s3-svc.bom.frappe.cloud",
+			region="mumbai",
+		)
+
+		request = MultipartUploadService(image, object_storage_client).get_upload_request()
+
+		self.assertLess(len(json.dumps(request)), MEBIBYTE)
 
 	def test_upload_request_signs_each_part_for_one_day(self) -> None:
 		image = SimpleNamespace(

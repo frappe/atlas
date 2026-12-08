@@ -78,6 +78,7 @@ class TestSleepyRebalance(IntegrationTestCase):
 		*,
 		sleepy: bool = True,
 		server: str | None = None,
+		disk_used: int = 0,
 		**values,
 	) -> str:
 		machine = frappe.get_doc(
@@ -108,7 +109,11 @@ class TestSleepyRebalance(IntegrationTestCase):
 		response["id"] = machine.name
 		response["desired"]["compute"]["sleep_after_idle_seconds"] = 10 if sleepy else 0
 		response["observed"].update(
-			{"state": state, "sleep_state": sleep_state if state == "stopped" else ""}
+			{
+				"state": state,
+				"sleep_state": sleep_state if state == "stopped" else "",
+				"disk": {"used_mib": disk_used},
+			}
 		)
 		self.information[machine.name] = MetalVirtualMachine.from_dict(response)
 		return machine.name
@@ -126,23 +131,26 @@ class TestSleepyRebalance(IntegrationTestCase):
 			}
 		).db_insert()
 
-	def test_85_percent_includes_every_sleep_state_but_not_running_or_paused(self) -> None:
+	def set_sample(self, server: str, **values: int) -> None:
+		sample = frappe.db.get_value("Metal Server Usage", {"server": server}, "name")
+		frappe.db.set_value("Metal Server Usage", sample, values)
+
+	def test_plan_starts_only_above_80_percent(self) -> None:
+		sleeper = self.insert_vm(100)
+		frappe.db.set_value("Virtual Machine", self.base, "memory_mib", 8000)
+		self.assertEqual(self.policy().plan(), ([], []))
+		frappe.db.set_value("Virtual Machine", self.base, "memory_mib", 8001)
+		self.assertEqual(self.policy().plan(), ([sleeper], [self.target]))
+
+	def test_moves_continue_until_75_percent_and_skip_paused(self) -> None:
 		sleepers = [self.insert_vm(100, sleep_state=state) for state in ("sleeping", "deep-sleeping", "coma")]
 		running = self.insert_vm(200, state="running")
-		paused = self.insert_vm(100, state="paused")
-		frappe.db.set_value("Virtual Machine", self.base, "memory_mib", 8200)
+		self.insert_vm(100, state="paused")
+		frappe.db.set_value("Virtual Machine", self.base, "memory_mib", 7201)
 		candidates = {machine.name for machine in self.policy().candidates}
-		self.assertEqual(candidates, set(sleepers))
-		self.assertNotIn(running, candidates)
-		self.assertNotIn(paused, candidates)
-		frappe.db.set_value("Virtual Machine", self.base, "memory_mib", 8199)
+		self.assertEqual(candidates, {*sleepers, running})
+		frappe.db.set_value("Virtual Machine", self.base, "memory_mib", 7200)
 		self.assertEqual(self.policy().candidates, [])
-
-	def test_running_requires_strictly_more_than_90_percent(self) -> None:
-		running = self.insert_vm(500, state="running")
-		self.assertEqual(self.policy().candidates, [])
-		frappe.db.set_value("Virtual Machine", self.base, "memory_mib", 8501)
-		self.assertEqual([machine.name for machine in self.policy().candidates], [running])
 
 	def test_running_priority_counts_only_completed_moves_in_the_last_day(self) -> None:
 		small = self.insert_vm(500, state="running")
@@ -153,14 +161,71 @@ class TestSleepyRebalance(IntegrationTestCase):
 		self.record_move(recent)
 		self.assertEqual([machine.name for machine in self.policy().candidates], [large, small, recent])
 
-	def test_running_selection_stops_at_projected_85_percent(self) -> None:
+	def test_running_selection_stops_at_projected_75_percent(self) -> None:
 		first, second = (self.insert_vm(500, state="running") for _ in range(2))
 		recent = self.insert_vm(2500, state="running")
 		self.record_move(recent)
-		frappe.db.set_value("Virtual Machine", self.base, "memory_mib", 6000)
+		frappe.db.set_value("Virtual Machine", self.base, "memory_mib", 4600)
 		selected, targets = self.policy().plan()
 		self.assertEqual(set(selected), {first, second})
 		self.assertEqual(targets, [self.target])
+
+	def test_disk_pressure_moves_sleepers_with_most_data_until_75_percent_but_not_running(self) -> None:
+		frappe.db.set_value("Virtual Machine", self.base, "memory_mib", 1000)
+		self.set_sample(self.source, used_storage_mib=85000)
+		self.insert_vm(100, state="running", disk_used=9000)
+		small = self.insert_vm(100, disk_used=4000)
+		large = self.insert_vm(100, disk_used=8000)
+		self.insert_vm(100, disk_used=2000)
+		self.assertEqual(self.policy().plan(), ([large, small], [self.target]))
+
+	def test_provisioned_disk_without_real_use_starts_no_rebalance(self) -> None:
+		frappe.db.set_value("Virtual Machine", self.base, "memory_mib", 1000)
+		self.set_sample(self.source, available_storage_mib=0, used_storage_mib=30000)
+		self.insert_vm(100, disk_used=4000)
+		self.assertEqual(self.policy().plan(), ([], []))
+
+	def test_failed_and_created_states_count_as_awake_and_unknown_blocks(self) -> None:
+		for status in ("failed", "created"):
+			frappe.db.set_value("Virtual Machine State", self.base, "status", status)
+			self.assertEqual(self.policy().pressure_report(self.source).awake_memory_mib, 8500)
+		frappe.db.set_value("Virtual Machine State", self.base, "status", "unknown")
+		self.assertIsNone(self.policy().pressure_report(self.source))
+
+	def test_full_pool_queues_one_new_host(self) -> None:
+		self.insert_vm(100)
+		frappe.db.set_value("Metal Server", self.target, "host_compatibility_report", None)
+		frappe.db.set_single_value("Atlas Settings", "use_dedicated_sleepy_vm_hosts", 1)
+		with patch(f"{MODULE}.enqueue_capacity_expansion") as expand:
+			rebalance_sleepy_host(self.source)
+			expand.assert_not_called()
+
+			self.set_sample(self.target, available_memory_mib=2000)
+			rebalance_sleepy_host(self.source)
+			expand.assert_called_once()
+
+	def test_placement_headroom_does_not_count_as_pool_disk_use(self) -> None:
+		self.insert_vm(100)
+		frappe.db.set_value("Metal Server", self.target, "host_compatibility_report", None)
+		frappe.db.set_single_value("Atlas Settings", "use_dedicated_sleepy_vm_hosts", 1)
+		with patch(f"{MODULE}.enqueue_capacity_expansion") as expand:
+			for host in (self.source, self.target):
+				self.set_sample(host, used_storage_mib=60000)
+			rebalance_sleepy_host(self.source)
+			expand.assert_not_called()
+
+			for host in (self.source, self.target):
+				self.set_sample(host, used_storage_mib=80000)
+			rebalance_sleepy_host(self.source)
+			expand.assert_called_once()
+
+	def test_a_pool_full_by_provisioned_disk_queues_a_new_host(self) -> None:
+		self.insert_vm(100)
+		frappe.db.set_single_value("Atlas Settings", "use_dedicated_sleepy_vm_hosts", 1)
+		self.set_sample(self.target, available_storage_mib=0)
+		with patch(f"{MODULE}.enqueue_capacity_expansion") as expand:
+			rebalance_sleepy_host(self.source)
+			expand.assert_called_once()
 
 	def test_selects_more_than_eight_sleepers_largest_first(self) -> None:
 		sleepers = [self.insert_vm(memory) for memory in range(100, 110)]
@@ -188,12 +253,12 @@ class TestSleepyRebalance(IntegrationTestCase):
 			{"synced_at": now_datetime(), "server": self.target},
 		):
 			frappe.db.set_value("Virtual Machine State", self.base, values)
-			self.assertIsNone(self.policy().memory_report(self.source))
+			self.assertIsNone(self.policy().pressure_report(self.source))
 
 	def test_stale_host_capacity_is_skipped(self) -> None:
 		sample = frappe.db.get_value("Metal Server Usage", {"server": self.source}, "name")
 		frappe.db.set_value("Metal Server Usage", sample, "creation", now_datetime() - timedelta(minutes=3))
-		self.assertIsNone(self.policy().memory_report(self.source))
+		self.assertIsNone(self.policy().pressure_report(self.source))
 
 	def test_destination_must_be_a_ready_emptier_nonmaintenance_sleepy_host(self) -> None:
 		machine = self.insert_vm(100)
@@ -273,14 +338,11 @@ class TestSleepyRebalance(IntegrationTestCase):
 		rebalance_sleepy_host(self.source)
 		self.assertEqual(frappe.db.get_value("Metal Server", self.source, "is_in_maintenance"), 0)
 
-	def test_automatic_drain_completes_when_a_sleeper_wakes_below_90_percent(self) -> None:
-		machine = self.insert_vm(100)
+	def test_automatic_drain_completes_when_the_source_reaches_75_percent(self) -> None:
+		self.insert_vm(100)
 		rebalance_sleepy_host(self.source)
 		name = frappe.db.get_value("Metal Server Drain", {"source_metal_server": self.source}, "name")
-		response = complete_response()
-		response["id"] = machine
-		response["observed"].update({"state": "running", "sleep_state": ""})
-		self.information[machine] = MetalVirtualMachine.from_dict(response)
+		frappe.db.set_value("Virtual Machine", self.base, "memory_mib", 7500)
 		frappe.get_doc("Metal Server Drain", name).run_next_step()
 		self.assertEqual(frappe.db.get_value("Metal Server Drain", name, "status"), "Completed")
 
@@ -300,13 +362,10 @@ class TestSleepyRebalance(IntegrationTestCase):
 			}
 		)
 		migration.db_insert()
-		response = complete_response()
-		response["id"] = machine
-		response["observed"].update({"state": "running", "sleep_state": ""})
-		information = MetalVirtualMachine.from_dict(response)
 		frappe.db.set_value("Virtual Machine", machine, "active_migration", migration.name)
+		frappe.db.set_value("Virtual Machine", self.base, "memory_mib", 7500)
 		with patch("atlas.vm.core.vm_migration.MetalClient") as client, patch.object(frappe.db, "commit"):
-			client.return_value.get_virtual_machine.return_value = information
+			client.return_value.get_virtual_machine.return_value = self.information[machine]
 			service = MigrationService(migration)
 			self.assertFalse(service.select_destination_metal_server())
 			self.assertEqual(service.migration.status, "aborted")

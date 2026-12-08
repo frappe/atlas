@@ -123,6 +123,8 @@ type inventory struct {
 	memoryMiB, diskMiB float64
 	wantedRunning      float64
 	unavailable        map[string]float64
+	// heldWakes maps each wake that waits for memory to its wait. It is not a pending change that metald fails to apply.
+	heldWakes map[string]time.Duration
 	// reasons maps each VM the user wants running to why it is unavailable, or "".
 	reasons map[string]string
 }
@@ -135,6 +137,7 @@ func (manager *Manager) CollectTelemetry(context.Context) ([]telemetry.Sample, e
 	}
 
 	counts := newInventory()
+	counts.heldWakes = manager.heldWakes()
 	for _, identifier := range identifiers {
 		desired, observed, err := manager.newVirtualMachine(identifier).records()
 		if err != nil {
@@ -180,8 +183,10 @@ func (manager *Manager) addToInventory(counts *inventory, desired DesiredRecord,
 	pendingFor := time.Duration(0)
 	if hasPendingChange(desired, observed) {
 		pendingFor = time.Since(manager.desiredWrittenAt(desired.ID))
-		counts.pending++
-		counts.oldestPending = max(counts.oldestPending, pendingFor)
+		if _, held := counts.heldWakes[desired.ID]; !held {
+			counts.pending++
+			counts.oldestPending = max(counts.oldestPending, pendingFor)
+		}
 	}
 
 	if wanted, reason := availabilityOf(desired, observed, pendingFor, manager.missedPings(desired.ID)); wanted {
@@ -194,6 +199,10 @@ func (manager *Manager) addToInventory(counts *inventory, desired DesiredRecord,
 }
 
 func (counts inventory) samples() []telemetry.Sample {
+	oldestHeldWake := time.Duration(0)
+	for _, waiting := range counts.heldWakes {
+		oldestHeldWake = max(oldestHeldWake, waiting)
+	}
 	samples := []telemetry.Sample{
 		{Metric: "metal_vm_pending", Value: counts.pending},
 		{Metric: "metal_vm_oldest_pending_seconds", Value: counts.oldestPending.Seconds()},
@@ -202,6 +211,8 @@ func (counts inventory) samples() []telemetry.Sample {
 		{Metric: "metal_vm_allocated_memory_bytes", Value: counts.memoryMiB * mebibyte},
 		{Metric: "metal_vm_allocated_disk_bytes", Value: counts.diskMiB * mebibyte},
 		{Metric: "metal_vm_wanted_running", Value: counts.wantedRunning},
+		{Metric: "metal_vm_wakes_held", Value: float64(len(counts.heldWakes))},
+		{Metric: "metal_vm_oldest_held_wake_seconds", Value: oldestHeldWake.Seconds()},
 	}
 	for _, reason := range unavailableReasons {
 		samples = append(samples, telemetry.Sample{Metric: "metal_vm_unavailable", Value: counts.unavailable[reason], Labels: telemetry.Labels{"reason": reason}})

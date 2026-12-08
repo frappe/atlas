@@ -38,6 +38,7 @@ type fakeRuntime struct {
 	cpuLimitSets   int
 	inspectError   error
 	onInspect      func()
+	onRestore      func()
 	restoreError   error
 	installError   error
 	// restoreFailureState is the state a failed saved-state restore leaves behind.
@@ -134,6 +135,9 @@ func (runtime *fakeRuntime) Restore(context.Context, RuntimeMachine) error {
 	}
 	runtime.state = StateRunning
 	runtime.hasSavedState = false
+	if runtime.onRestore != nil {
+		runtime.onRestore()
+	}
 	return nil
 }
 
@@ -276,6 +280,7 @@ type fakeStorage struct {
 	resizes      int
 	releases     int
 	releaseError error
+	onDiskUsage  func()
 }
 
 func (storage *fakeStorage) HasDisk(context.Context, string) (bool, error) {
@@ -283,6 +288,9 @@ func (storage *fakeStorage) HasDisk(context.Context, string) (bool, error) {
 }
 
 func (storage *fakeStorage) DiskUsage(context.Context, string) (DiskUsage, error) {
+	if storage.onDiskUsage != nil {
+		storage.onDiskUsage()
+	}
 	return DiskUsage{}, nil
 }
 

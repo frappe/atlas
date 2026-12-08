@@ -42,6 +42,8 @@ type testHostDependencies struct {
 	invalid             []string
 	gatewayRoutes       []vm.Route
 	wakeCount           int
+	// onList, when set, runs after List reads the VM records.
+	onList func()
 }
 
 func (*testHostDependencies) EnsureHooks(context.Context) error { return nil }
@@ -72,7 +74,11 @@ func (dependencies *testHostDependencies) PrivateNetworkMAC() (string, error) {
 }
 
 func (dependencies *testHostDependencies) List(context.Context) ([]vm.Information, []string, error) {
-	return append([]vm.Information(nil), dependencies.virtualMachines...), dependencies.invalid, nil
+	virtualMachines := append([]vm.Information(nil), dependencies.virtualMachines...)
+	if dependencies.onList != nil {
+		dependencies.onList()
+	}
+	return virtualMachines, dependencies.invalid, nil
 }
 
 func (dependencies *testHostDependencies) SetWireGuardGatewayRoutes(_ context.Context, routes []vm.Route) error {
@@ -81,7 +87,7 @@ func (dependencies *testHostDependencies) SetWireGuardGatewayRoutes(_ context.Co
 }
 
 func (dependencies *testHostDependencies) Capacity(context.Context) (storage.Capacity, error) {
-	return storage.Capacity{TotalMiB: 4096, AvailableMiB: 3072}, nil
+	return storage.Capacity{TotalMiB: 4096, UsedMiB: 1024, AvailableMiB: 3072}, nil
 }
 
 func TestSynchronizeAppliesControllerStateAndReportsCapacity(t *testing.T) {
@@ -148,6 +154,74 @@ func TestCapacityCountsProvisionedDisks(t *testing.T) {
 	// The thin disk uses little pool space now, but it can grow to 3072 MiB.
 	if capacity.AvailableStorageMiB != 4096-3072 {
 		t.Fatalf("available storage = %d, want 1024", capacity.AvailableStorageMiB)
+	}
+}
+
+func TestReportedCapacitySubtractsWakeReservationsButWakeAdmissionDoesNot(t *testing.T) {
+	dependencies := &testHostDependencies{}
+	reservedMiB := 256
+	service, err := NewService(Dependencies{
+		WireGuard: dependencies, Images: dependencies, GatewayRoutes: dependencies,
+		VirtualMachines: dependencies, Storage: dependencies, Wake: func() {},
+		WakeReservations: func() int { return reservedMiB },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capacity, err := service.Capacity(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Leave 1 GiB uncommitted, so the result does not depend on host MemAvailable.
+	dependencies.virtualMachines = []vm.Information{{ID: "vm-00001", State: vm.StateRunning, MemoryMiB: capacity.TotalMemoryMiB - 1024}}
+	// The wake finishes after List read the records: the listed records miss the
+	// VM, and the reservation is gone. Capacity must still count the wake.
+	dependencies.onList = func() { reservedMiB = 0 }
+
+	capacity, err = service.Capacity(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	admissionMiB, err := service.AvailableMemoryMiB(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Atlas and incoming migrations must not use memory that a wake reserved.
+	// admitWake subtracts its own reservations, so its source must not.
+	if capacity.AvailableMemoryMiB != 768 || admissionMiB != 1024 {
+		t.Fatalf("reported %d MiB and admission %d MiB, want 768 and 1024", capacity.AvailableMemoryMiB, admissionMiB)
+	}
+}
+
+func TestStorageOvercommitLetsDisksProvisionPastThePoolUpToItsRealFreeSpace(t *testing.T) {
+	dependencies := &testHostDependencies{
+		virtualMachines: []vm.Information{{ID: "vm-00001", State: vm.StateRunning, DiskMiB: 6144}},
+	}
+	service, err := NewService(Dependencies{
+		WireGuard: dependencies, Images: dependencies, GatewayRoutes: dependencies,
+		VirtualMachines: dependencies, Storage: dependencies, Wake: func() {},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		factor       float64
+		availableMiB int
+	}{
+		{factor: 1, availableMiB: 0},
+		{factor: 2, availableMiB: 2*4096 - 6144},
+		{factor: 3, availableMiB: 3072},
+	} {
+		result, err := service.Synchronize(t.Context(), DesiredState{StorageOvercommitFactor: test.factor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		capacity := result.Capacity
+		if capacity.AvailableStorageMiB != test.availableMiB || capacity.UsedStorageMiB != 1024 {
+			t.Fatalf("factor %.0f: available %d MiB, used %d MiB, want %d and 1024",
+				test.factor, capacity.AvailableStorageMiB, capacity.UsedStorageMiB, test.availableMiB)
+		}
 	}
 }
 

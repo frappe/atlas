@@ -36,6 +36,22 @@ Requests through a TCP connection that the VM started do not count, so a reverse
 
 All other UDP counts as a request, so a VM that calls another UDP service can stay awake.
 
+### Wake memory check
+
+Before Metal gives a sleeping VM its memory back, it checks host memory. The check uses the same available memory that Metal reports to Atlas, minus the memory of other wakes that it admitted but that have not resumed yet. One lock orders all checks on a host, so many wakes at the same time cannot use the same memory.
+
+The reservation lasts until Metal records the VM as awake, also when a later step fails. Until then, Metal subtracts it from the capacity that it reports to Atlas, so a create, a resize or an incoming migration cannot take that memory.
+
+When memory is short, Metal holds the wake. The VM stays asleep and keeps its wake request, and the next reconcile pass, 5 seconds later, tries again. The request of the client waits or times out. All other VMs on the host are safe from the kernel out-of-memory killer.
+
+To free memory, Metal asks the awake sleepy VMs that have been idle longest to sleep now, before their idle timeout. It asks for VMs that cover the missing memory. It does not ask a VM that had a request in the last 30 seconds. If that VM gets a request before it sleeps, it stays awake, and the next held wake selects another VM.
+
+Metal can fail to read host memory, for example when a VM record is unreadable. Then the wake goes ahead without the check, and Metal logs a warning.
+
+[Automatic host rebalancing](#automatic-host-rebalancing) in Atlas moves VMs away from a host that stays above 80%, so held wakes are a short-term state.
+
+metald reports held wakes in `metal_vm_wakes_held` and `metal_vm_oldest_held_wake_seconds`, not as pending changes. It counts early sleep requests in `metal_vm_early_sleeps_total`. The Beacon rule `sleepy-wakes-held` alerts when a wake waits more than 1 minute, and `sleepy-host-pressured` alerts when a sleepy host stays above 80% memory for 30 minutes.
+
 ## What the state looks like
 
 | Record | While sleeping |
@@ -149,6 +165,8 @@ Staging, compression, and uploads run in a separate pool of eight background wor
 
 Traffic and an explicit start use one restore path for all sleep states. For a VM in coma, Metal first recovers a missing disk. For either remote sleep state, it then recovers missing memory and calls the normal saved-state restore. It verifies artifact checksums and checkpoint metadata before use. A completed local download can be reused on retry.
 
+After the download, Metal records the VM as `sleeping`, before the guest resumes. Then only the memory on the host can resume. Firecracker uses it up when the resume succeeds, so a guest that writes to its disk and dies never resumes the old remote memory over that disk.
+
 Start returns `202` after it saves the wake request. Normal VM reconciliation restores memory that is on the host. VMs in deep sleep or coma restore in a separate pool of eight background workers, so a slow download does not delay other VMs. Poll the VM response for `observed.phase`, `observed.error`, and completion. A repeated pending start returns without waiting for the download. The daemon cancels and waits for restore workers at shutdown, and a saved wake request resumes after restart.
 
 A download or artifact validation failure leaves the VM asleep and reports `observed.error`. Metal rearms traffic events after a failed wake and retries pending requests. If a GET URL expires, Atlas refreshes it with PATCH. PATCH stores URLs only. It does not create a wake request, but a pending wake uses the new URLs on retry.
@@ -165,19 +183,31 @@ An explicit stop, restart, or shape change recovers an offloaded disk before it 
 
 ## Automatic host rebalancing
 
-Every minute, Atlas checks ready sleepy hosts, including hosts in maintenance. It adds the configured memory of running and paused VMs and compares the sum with host memory. It does not use guest RSS or discount the sum by the sleepy overcommit factor.
+Every minute, Atlas checks ready sleepy hosts, including hosts in maintenance. It measures two resources on each host:
 
-At 85% or more, Atlas selects sleepy VMs that are sleeping, deep-sleeping, or in coma. Above 90%, it also selects running sleepy VMs. Paused VMs count toward pressure but do not move automatically.
+| Resource | Used share |
+| --- | --- |
+| Awake memory | The configured memory of VMs that run, pause, boot, or failed, divided by host memory. It does not use guest RSS or the sleepy memory overcommit factor. |
+| Disk | Real pool use from the host sample, divided by the pool size. Thin VM disks count only the data that they hold. A host whose metald does not report real use gets no disk pressure. |
 
-Running candidates rank by the fewest completed migrations in the last 24 hours, then largest memory, then VM name. Atlas selects enough running candidates to bring projected source pressure toward 85%. Sleeping candidates follow, largest memory first. There is no fixed VM-count cap.
+A host above 80% on either resource starts a rebalance. Atlas moves VMs until the projected share of the source is 75% or less. The gap stops a host from switching on and off at each check.
+
+| Resource over 75% | VMs that move | Order |
+| --- | --- | --- |
+| Awake memory | Running sleepy VMs, then sleepers | Running VMs: fewest completed migrations in the last 24 hours, then largest memory. Sleepers: largest memory. |
+| Disk only | Sleepers (sleeping, deep-sleeping, or coma) | Most data on disk |
+
+Paused VMs count toward pressure but do not move automatically. There is no fixed VM-count cap.
 
 Atlas submits a selected-only [Metal Server Drain](migration.md#drain-a-host) with four parallel migrations, memory snapshots enabled, and disk-only fallback disabled. Automatic drains leave the source maintenance flag unchanged. Manual drains keep their normal maintenance behavior.
 
-Destinations must be emptier, ready sleepy hosts outside maintenance. Atlas checks projected destination memory, disk space, affinity, and memory compatibility through the existing placement and migration code. Planning counts the whole batch and existing incoming reservations. Placement rechecks capacity under its normal lock.
+Destinations must be ready sleepy hosts outside maintenance. After the batch, a destination must stay at 75% or less of memory and of real disk use. Destination memory counts the full memory of each moved VM. Atlas also checks affinity and memory compatibility through the existing placement and migration code. Planning counts the whole batch and existing incoming reservations. Placement rechecks capacity under its normal lock.
 
-Host capacity and cached VM states must be at most two minutes old and match the current host. Metal confirms each candidate's sleep state. Draft, terminating, protected, service, and already migrating VMs are excluded. A host with a running drain gets no second drain.
+Atlas queues one new sleepy host when a VM finds no destination and the sleepy pool is full. The pool is full when it is above 75% on memory or real disk use. It is also full when no other host has provisioned room for the VM. This needs auto-spawn and **Use Dedicated Sleepy VM Hosts** in Atlas Settings. Atlas starts no second host while one is pending.
 
-Automatic drains recheck eligibility before starting migrations. A queued migration is aborted before placement if the VM wakes below the running-move threshold or the source no longer meets the policy. A drain can complete with selected VMs still on the source when they no longer qualify. Started migrations use the normal recovery path.
+Host capacity and cached VM states must be at most two minutes old and match the current host. An unknown VM state stops the check for that host. Metal confirms each candidate's sleep state. Draft, terminating, protected, service, and already migrating VMs are excluded. A host with a running drain gets no second drain.
+
+Automatic drains recheck eligibility before starting migrations. A queued migration is aborted before placement if the source is at 75% or less, or the VM no longer qualifies. A drain can complete with selected VMs still on the source when they no longer qualify. Started migrations use the normal recovery path.
 
 Follow automatic moves in Metal Server Drain and Virtual Machine Migration. The hidden `is_sleepy_rebalance` field identifies automatic drains. Pausing VM migrations also pauses new rebalance drains and migration starts.
 
@@ -189,6 +219,14 @@ Sleepy VMs can live on their own hosts. With **Use Dedicated Sleepy VM Hosts** o
 
 Because most sleepy VMs are asleep at any time, the `balanced` strategy divides sleepy memory by `sleepy_vm_overcommit_factor` when it ranks hosts. The capacity check still uses real free memory. `spread-3` and `best-fit` pack sleepy VMs onto the fullest sleepy host. See [placement](placement.md#strategies).
 
+### Disk overcommit
+
+A thin VM disk holds less data than its size. **Sleepy VM Disk Overcommit Factor** in Atlas Settings lets VM disks on a sleepy host add up to that many times the pool. It needs **Use Dedicated Sleepy VM Hosts**. `1.0` turns overcommit off. Regular hosts never overcommit disk.
+
+Atlas sends the factor to each sleepy host on every sync. Metal applies it to the free storage that it reports, so placement, disk resizes and incoming migrations all use it. Free storage never exceeds the real free space of the pool.
+
+On a sleepy host, placement also keeps real pool use plus each new disk, at its full size, at 75% or less. A new VM then does not start a rebalance at once.
+
 ## Limits and recovery
 
 - **The first packet can be lost** while the VM wakes. Clients must retry, as they would on any network.
@@ -198,12 +236,15 @@ Because most sleepy VMs are asleep at any time, the `balanced` strategy divides 
 - A `metald` restart resets the idle clock, so a VM can sleep later than expected, never earlier.
 - A start resets the idle clock. Boot traffic is not a request, so set a timeout longer than the guest's boot.
 - **Work without requests does not keep a VM awake.** A job in the guest pauses at the idle timeout and continues after the next wake. Set a timeout longer than such jobs.
+- **A full host holds wakes and sleeps idle VMs early.** See [wake memory check](#wake-memory-check).
+- **Data growth can fill an overcommitted pool.** Rebalance moves sleepers above 80% real disk use. If guests write data faster than migrations move it, a full pool gives I/O errors to every VM on the host.
 
 To check a sleepy VM, see [Automatic idle shutdown](../operate/metal.md#automatic-idle-shutdown-does-not-stop-or-restore-a-vm) in the Metal runbook.
 
 ::: details Source code and tests
 
 - [Idle watcher](../../metal/internal/vm/idle_watcher.go) decides when to save and when to restore.
+- [Wake admission](../../metal/internal/vm/wake_admission.go) holds a wake that does not fit in host memory and selects idle VMs to sleep early.
 - [Traffic monitor](../../metal/internal/network/traffic/monitor.go) and [eBPF program](../../metal/internal/network/traffic/bpf/track_traffic.c) record host-to-guest traffic.
 - [Firecracker machine](../../metal/internal/firecracker/machine.go) saves and restores the VM state.
 - [Placement strategies](../../atlas/vm/core/placement/strategies/balanced.py) apply the sleepy pools and overcommit factor.

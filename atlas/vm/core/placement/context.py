@@ -26,6 +26,9 @@ from atlas.vm.core.placement.models import (
 from atlas.vm.core.placement.transaction import is_read_committed
 
 CAPACITY_MAXIMUM_AGE = timedelta(minutes=2)
+# Sleepy host rebalance moves VMs until a host is at this share of memory and disk, and placement fills no
+# sleepy host past it.
+SLEEPY_TARGET_PERCENT = 75
 # Keep reservations longer than capacity samples.
 RESERVATION_MAXIMUM_AGE = timedelta(minutes=15)
 # Snapshots rank hosts. Locked reads recheck capacity.
@@ -382,6 +385,13 @@ class PlacementContext:
 			free = Resources(
 				sample.available_cpu_millicores, sample.available_memory_mib, sample.available_storage_mib
 			).reserve(reserved.cpu_millicores, reserved.memory_mib, reserved.storage_mib)
+			free_storage_mib = free.storage_mib
+			if hosts[name].is_sleepy_vm_host and sample.used_storage_mib:
+				# Thin disks can overcommit the pool, so real use plus every new disk at full size stays under target.
+				target_mib = sample.total_storage_mib * SLEEPY_TARGET_PERCENT // 100
+				free_storage_mib = max(
+					min(free_storage_mib, target_mib - sample.used_storage_mib - reserved.storage_mib), 0
+				)
 			rows.append(
 				frappe._dict(
 					name=name,
@@ -393,7 +403,8 @@ class PlacementContext:
 					total_storage_mib=sample.total_storage_mib,
 					free_cpu_millicores=free.cpu_millicores,
 					free_memory_mib=free.memory_mib,
-					free_storage_mib=free.storage_mib,
+					free_storage_mib=free_storage_mib,
+					used_storage_mib=sample.used_storage_mib,
 				)
 			)
 		return rows
@@ -436,6 +447,7 @@ class PlacementContext:
 				"available_cpu_millicores",
 				"available_memory_mib",
 				"available_storage_mib",
+				"used_storage_mib",
 			],
 			order_by="creation desc, name desc",
 		)
@@ -541,6 +553,7 @@ class PlacementContext:
 					row.free_storage_mib,
 				),
 				sleepy_reserved_memory_mib=row.sleepy_reserved_memory_mib,
+				used_storage_mib=row.used_storage_mib,
 			)
 			for row in rows
 			if self._is_candidate(row.name)

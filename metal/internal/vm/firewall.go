@@ -43,19 +43,23 @@ type FirewallConfiguration struct {
 	Enabled  bool           `json:"enabled"`
 	Inbound  []FirewallRule `json:"inbound"`
 	Outbound []FirewallRule `json:"outbound"`
+	// BlockedPorts drops TCP and UDP in both directions, even when Enabled is false.
+	BlockedPorts []string `json:"blocked_ports,omitempty"`
 }
 
 // Equal reports whether two firewall configurations contain the same ordered rules.
 func (configuration FirewallConfiguration) Equal(other FirewallConfiguration) bool {
 	return configuration.Enabled == other.Enabled &&
 		slices.EqualFunc(configuration.Inbound, other.Inbound, FirewallRule.Equal) &&
-		slices.EqualFunc(configuration.Outbound, other.Outbound, FirewallRule.Equal)
+		slices.EqualFunc(configuration.Outbound, other.Outbound, FirewallRule.Equal) &&
+		slices.Equal(configuration.BlockedPorts, other.BlockedPorts)
 }
 
 // clone returns a firewall configuration that shares no rule slices with the source.
 func (configuration FirewallConfiguration) clone() FirewallConfiguration {
 	configuration.Inbound = cloneFirewallRules(configuration.Inbound)
 	configuration.Outbound = cloneFirewallRules(configuration.Outbound)
+	configuration.BlockedPorts = slices.Clone(configuration.BlockedPorts)
 	return configuration
 }
 

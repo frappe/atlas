@@ -84,6 +84,7 @@ func (manager *Manager) reconcileRecords(ctx context.Context, desired DesiredRec
 	}
 	operationID := newOperationID()
 	acceptedAt := manager.desiredWrittenAt(desired.ID)
+	defer manager.settleWake(ctx, desired, observed)
 
 	var err error
 	if desired.State == StateDestroyed {
@@ -154,6 +155,21 @@ func (manager *Manager) reconcileActive(
 	if err != nil {
 		return err
 	}
+	if isWaking(desired, observed, status) && !manager.isWaitingForTraffic(desired, observed) {
+		// A held wake keeps its pending change, so a later pass tries it again.
+		if !manager.admitWake(ctx, desired) {
+			return nil
+		}
+
+		// Without a saved state the VM cold boots, so host capacity must count it before a later step can fail.
+		if !status.HasSavedState && !hasCurrentRemoteSleepState(desired, observed) {
+			observed.SleepState = SleepStateAwake
+			if err := manager.store.writeObserved(desired.ID, observed); err != nil {
+				return err
+			}
+			manager.releaseWake(desired.ID)
+		}
+	}
 	status, reconcileComplete, err := manager.reconcileSavedState(ctx, desired, machine, &observed, operationID, status)
 	if err != nil || reconcileComplete {
 		return err
@@ -200,7 +216,12 @@ func (manager *Manager) reconcileActive(
 	observed.SleepState = SleepStateAwake
 	observed.completeOperation()
 
-	return manager.store.writeObserved(desired.ID, observed)
+	if err := manager.store.writeObserved(desired.ID, observed); err != nil {
+		return err
+	}
+	// A wake whose awake write failed after the restore is recorded here.
+	manager.releaseWake(desired.ID)
+	return nil
 }
 
 // reconcileSavedState applies the desired state when saved state is present.
@@ -212,8 +233,7 @@ func (manager *Manager) reconcileSavedState(
 	operationID string,
 	status RuntimeStatus,
 ) (RuntimeStatus, bool, error) {
-	hasRemoteState := observed.hasRemoteSleepState() &&
-		desired.SpecificationGeneration == observed.SpecificationGeneration && desired.RestartGeneration == observed.RestartGeneration
+	hasRemoteState := hasCurrentRemoteSleepState(desired, *observed)
 	if !status.HasSavedState && !hasRemoteState {
 		// Inspect removes a local save that this Firecracker cannot resume, such as after an upgrade.
 		// The VM stays asleep, and its next wake cold boots the disk.
@@ -279,6 +299,12 @@ func (manager *Manager) isWaitingForTraffic(desired DesiredRecord, observed Obse
 		desired.RestartGeneration == observed.RestartGeneration
 }
 
+// hasCurrentRemoteSleepState reports whether a remote checkpoint can restore the current specification.
+func hasCurrentRemoteSleepState(desired DesiredRecord, observed ObservedRecord) bool {
+	return observed.hasRemoteSleepState() &&
+		desired.SpecificationGeneration == observed.SpecificationGeneration && desired.RestartGeneration == observed.RestartGeneration
+}
+
 // sleepUntilTraffic keeps a VM stopped and wakes it on its next packet.
 func (manager *Manager) sleepUntilTraffic(desired DesiredRecord, observed *ObservedRecord, sleepState SleepState) error {
 	target := traffic.Target{VirtualMachineID: desired.ID, UserID: desired.UserID}
@@ -308,6 +334,15 @@ func (manager *Manager) restoreSavedState(
 		}
 		if err != nil {
 			return err
+		}
+		if observed.hasRemoteSleepState() {
+			// The installed save has the checkpoint identity. Recording it as a local save stops the
+			// remote checkpoint from counting, so a guest that runs and dies before writeAppliedState
+			// never resumes the remote memory over the disk it changed.
+			observed.SleepState = SleepStateSleeping
+			if err := manager.store.writeObserved(desired.ID, *observed); err != nil {
+				return err
+			}
 		}
 		if err := restore(ctx, machine); err != nil {
 			return manager.recoverSleepRestore(ctx, machine, observed, resultState, err)
@@ -416,6 +451,8 @@ func (manager *Manager) writeAppliedState(desired DesiredRecord, observed *Obser
 		return err
 	}
 	if sleepState == SleepStateAwake {
+		// Host capacity now counts the VM, so its wake reservation would count it twice.
+		manager.releaseWake(desired.ID)
 		// An awake VM no longer needs its checkpoint, so Metal stops reporting it.
 		return manager.removeSleepRecord(desired.ID)
 	}
