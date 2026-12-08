@@ -69,7 +69,7 @@ The VM answers on host port 2222. In Atlas mode, host ports 80 and 443 also reac
 
 ## Replicate the VM
 
-Set `[vm] disk_device` to run the VM from a replicated DRBD disk. drbd-reactor then starts and stops it. See [replicate the Atlas VM](../../docs/region/atlas-vm-cluster.md).
+The VM disk is a file under DRBD, so Atlas can replicate it to 2 standby hosts. drbd-reactor starts the VM on the DRBD primary. See [replicate the Atlas VM](../../docs/region/atlas-vm-cluster.md).
 
 ## Delete the VM
 

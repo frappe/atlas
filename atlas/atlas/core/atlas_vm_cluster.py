@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -15,6 +16,7 @@ if TYPE_CHECKING:
 CLUSTER_SIZE = 3
 SCRIPT_TIMEOUT_SECONDS = 1_200
 COMMAND_TIMEOUT_SECONDS = 30
+STANDBY_CONNECT_TIMEOUT_SECONDS = 300
 ATLAS_VM_SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "atlas-vm" / "atlas_vm.py"
 HEALTH_COMMAND = "drbdsetup status atlas --json"
 HOST_KEY_COMMAND = "cat /root/.ssh/id_ed25519.pub 2>/dev/null || cat /root/.ssh/id_rsa.pub"
@@ -61,39 +63,74 @@ class AtlasVmCluster:
 		self._set_live_status({"status": "Ready"})
 
 	def _run_scripts(self) -> None:
-		runners = [instance.get_ssh_runner() for instance in self.instances]
-		active_runner = runners[self.instances.index(self.active)]
-		health = read_replica_health(self._read(active_runner, HEALTH_COMMAND))
-		if not health["is_primary"] or health["replication_state"] not in ("Up To Date", "Disconnected"):
+		runners = {instance.name: instance.get_ssh_runner() for instance in self.instances}
+		active_runner = runners[self.active.name]
+		status = active_runner.run_command(HEALTH_COMMAND, timeout_seconds=COMMAND_TIMEOUT_SECONDS)
+		if not status.is_success or not read_replica_health(status.output)["is_primary"]:
 			frappe.throw(
-				_("Move the Atlas VM disk to DRBD on {0} before you add a standby.").format(
-					self.active.metal_server
+				_(
+					"Run atlas-vm stop && atlas-vm create --skip-setup on {0} to put the Atlas VM disk on DRBD."
+				).format(self.active.metal_server)
+			)
+
+		host_names = {
+			instance.name: self._read(runners[instance.name], "uname -n") for instance in self.instances
+		}
+		script_variables = {
+			"CLUSTER_HOSTS": "\n".join(
+				f"{host_names[instance.name]} {self._private_address(instance)} {instance.node_id}"
+				for instance in self.instances
+			),
+			"ATLAS_VM_SCRIPT": ATLAS_VM_SCRIPT.read_text(),
+			"ATLAS_VM_CONFIGURATION": self._read(active_runner, "cat /var/lib/atlas-vm/atlas-vm.toml"),
+			"VM_TRUSTED_KEYS": "\n".join(self._read(runner, HOST_KEY_COMMAND) for runner in runners.values()),
+		}
+		standbys = [instance for instance in self.instances if instance is not self.active]
+
+		# A primary counts a configured peer that has not connected as a lost vote. When the active host
+		# sees no standby of the new cluster, the new standbys would take its majority away and fail the
+		# Atlas VM writes, so it runs without quorum until they connect.
+		has_majority = bool(
+			read_connected_peers(status.output) & {host_names[standby.name] for standby in standbys}
+		)
+		self._run_script(self.active, active_runner, script_variables, "majority" if has_majority else "off")
+		for standby in standbys:
+			self._run_script(standby, runners[standby.name], script_variables, "majority")
+		if not has_majority:
+			self._wait_for_standbys(active_runner)
+			self._run_script(self.active, active_runner, script_variables, "majority")
+		for standby in standbys:
+			self._read(runners[standby.name], "drbd-reactorctl enable atlas")
+
+	@staticmethod
+	def _run_script(
+		instance: AtlasInstance, runner: SSHRunner, script_variables: dict[str, str], quorum: str
+	) -> None:
+		result = runner.run_script(
+			"install-atlas-vm-replica.sh",
+			data={**script_variables, "QUORUM": quorum, "METAL_SERVER": instance.metal_server},
+			timeout_seconds=SCRIPT_TIMEOUT_SECONDS,
+		)
+		if not result.is_success:
+			frappe.throw(
+				_("install-atlas-vm-replica.sh failed on {0}: {1}").format(
+					instance.metal_server, result.output[-500:]
 				)
 			)
 
-		script_variables = {
-			"CLUSTER_HOSTS": "\n".join(
-				f"{self._read(runner, 'uname -n')} {self._private_address(instance)} {instance.node_id}"
-				for instance, runner in zip(self.instances, runners, strict=True)
-			),
-			"DISK_MIB": int(self._read(active_runner, "zfs get -Hpo value volsize metal/atlas-vm"))
-			// 1024**2,
-			"ATLAS_VM_SCRIPT": ATLAS_VM_SCRIPT.read_text(),
-			"ATLAS_VM_CONFIGURATION": self._read(active_runner, "cat /var/lib/atlas-vm/atlas-vm.toml"),
-			"VM_TRUSTED_KEYS": "\n".join(self._read(runner, HOST_KEY_COMMAND) for runner in runners),
-		}
-		for instance, runner in zip(self.instances, runners, strict=True):
-			result = runner.run_script(
-				"install-atlas-vm-replica.sh",
-				data={**script_variables, "METAL_SERVER": instance.metal_server},
-				timeout_seconds=SCRIPT_TIMEOUT_SECONDS,
-			)
-			if not result.is_success:
+	def _wait_for_standbys(self, active_runner: SSHRunner) -> None:
+		deadline = time.monotonic() + STANDBY_CONNECT_TIMEOUT_SECONDS
+		while (
+			read_replica_health(self._read(active_runner, HEALTH_COMMAND))["replication_state"]
+			!= "Up To Date"
+		):
+			if time.monotonic() > deadline:
 				frappe.throw(
-					_("install-atlas-vm-replica.sh failed on {0}: {1}").format(
-						instance.metal_server, result.output[-500:]
-					)
+					_(
+						"The standbys did not connect to {0}. It runs without DRBD quorum until Configure Cluster succeeds."
+					).format(self.active.metal_server)
 				)
+			time.sleep(5)
 
 	def _set_live_status(self, values: dict[str, str | None]) -> None:
 		"""Skip a row that an operator archived while the job ran."""
@@ -115,6 +152,16 @@ class AtlasVmCluster:
 		if not address:
 			frappe.throw(_("Metal Server {0} has no private IPv4 address.").format(instance.metal_server))
 		return address
+
+
+def read_connected_peers(output: str) -> set[str]:
+	"""Read the names of the peers that HEALTH_COMMAND shows as connected."""
+	resource = json.loads(output)[0]
+	return {
+		connection["name"]
+		for connection in resource["connections"]
+		if connection["connection-state"] == "Connected"
+	}
 
 
 def read_replica_health(output: str) -> dict[str, object]:

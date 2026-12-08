@@ -4,7 +4,7 @@ import json
 
 from frappe.tests import UnitTestCase
 
-from atlas.atlas.core.atlas_vm_cluster import read_replica_health
+from atlas.atlas.core.atlas_vm_cluster import read_connected_peers, read_replica_health
 
 
 def status(role: str, disk_state: str, quorum: bool, peers: list[tuple[str, float]]) -> str:
@@ -15,8 +15,12 @@ def status(role: str, disk_state: str, quorum: bool, peers: list[tuple[str, floa
 				"role": role,
 				"devices": [{"disk-state": disk_state, "quorum": quorum}],
 				"connections": [
-					{"connection-state": state, "peer_devices": [{"percent-in-sync": percent}]}
-					for state, percent in peers
+					{
+						"name": f"host-{index}",
+						"connection-state": state,
+						"peer_devices": [{"percent-in-sync": percent}],
+					}
+					for index, (state, percent) in enumerate(peers, start=1)
 				],
 			}
 		]
@@ -51,3 +55,8 @@ class TestAtlasVmCluster(UnitTestCase):
 		)
 
 		self.assertEqual((health["cluster_state"], health["replication_state"]), ("Offline", "Outdated"))
+
+	def test_connected_peers_leave_out_a_lost_standby(self) -> None:
+		output = status("Primary", "UpToDate", True, [("Connected", 100), ("Connecting", 99.9)])
+
+		self.assertEqual(read_connected_peers(output), {"host-1"})

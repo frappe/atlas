@@ -44,6 +44,53 @@ BOOT_ARGUMENTS = "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw"
 VM_NAME = "atlas"
 BENCH_NAME = "atlas"
 DNS_UPDATE_TIMEOUT_SECONDS = 300
+DRBD_RESOURCE = "atlas"
+DRBD_DEVICE = Path("/dev/drbd0")
+DRBD_PORT = 7789
+DRBD_RESOURCE_FILE = Path("/etc/drbd.d/atlas.res")
+# DRBD keeps its metadata at the end of the disk file, after the guest file system.
+DRBD_METADATA_MIB = 128
+LOOP_DEVICE = Path("/dev/loop42")
+DISK_UNIT_FILE = Path("/etc/systemd/system/atlas-vm-disk.service")
+DNS_UNIT_FILE = Path("/etc/systemd/system/atlas-vm-dns.service")
+REACTOR_FILE = Path("/etc/drbd-reactor.d/atlas.toml")
+DISABLED_REACTOR_FILE = Path("/etc/drbd-reactor.d/atlas.toml.disabled")
+REACTOR_CONFIGURATION = f"""[[promoter]]
+[promoter.resources.{DRBD_RESOURCE}]
+start = ["{SERVICE_NAME}"]
+on-drbd-demote-failure = "reboot-immediate"
+"""
+DRBD_RESOURCE_TEMPLATE = """resource {resource} {{
+  device {device};
+  disk {disk};
+  meta-disk internal;
+
+  options {{
+    # A host that loses the majority fails its writes, so it cannot acknowledge a write that the others miss.
+    quorum {quorum};
+    on-no-quorum io-error;
+    on-no-data-accessible io-error;
+  }}
+  net {{
+    rr-conflict retry-connect;
+    # A crashed peer stalls writes for ping-int plus ping-timeout.
+    ping-int 3;
+    ping-timeout 10;
+    timeout 20;
+  }}
+  disk {{
+    # The default resync controller asks for about 1 MiB/s, so a full sync of a new standby takes hours.
+    c-plan-ahead 20;
+    c-fill-target 10M;
+    c-min-rate 10M;
+    c-max-rate 1000M;
+    resync-rate 100M;
+  }}
+
+{hosts}
+  connection-mesh {{ hosts {names}; }}
+}}
+"""
 FIRECRACKER_VERSION = "v1.17.0"
 HOST_ADDRESS = "172.16.100.1"
 VM_ADDRESS = "172.16.100.2"
@@ -143,7 +190,6 @@ class Settings:
 	import_storage_pool_device: str = ""
 	private_network_cidr: str = ""
 	developer_public_key: str = ""
-	disk_device: str = ""
 	has_warpgate: bool = False
 
 	@classmethod
@@ -174,7 +220,6 @@ class Settings:
 			has_warpgate="warpgate" in atlas,
 			private_network_cidr=atlas.get("private_network_cidr", ""),
 			developer_public_key=document.get("gateway", {}).get("developer_public_key", ""),
-			disk_device=vm.get("disk_device", ""),
 		)
 
 	def update_sizes(self, changes: dict[str, int]) -> None:
@@ -208,9 +253,7 @@ def validate_configuration(document: dict, path: Path) -> None:
 def _validate_vm_configuration(vm: object, path: Path) -> None:
 	if not isinstance(vm, dict):
 		raise AtlasVmError(f"{path}: vm must be a table")
-	_validate_keys(vm, {"vcpu_count", "memory_mib", "disk_gib", "ssh_port", "disk_device"}, path, "vm")
-	if not str(vm.get("disk_device", "/dev/")).startswith("/dev/"):
-		raise AtlasVmError(f"{path}: vm.disk_device must be a block device path under /dev")
+	_validate_keys(vm, {"vcpu_count", "memory_mib", "disk_gib", "ssh_port"}, path, "vm")
 	for key in ("vcpu_count", "memory_mib", "disk_gib", "ssh_port"):
 		value = vm.get(key)
 		if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value <= 0):
@@ -776,6 +819,191 @@ esac
 """
 
 
+@dataclass(frozen=True)
+class ClusterHost:
+	"""One host of the DRBD resource: its `uname -n` name, private address and DRBD node ID."""
+
+	name: str
+	address: str
+	node_id: int
+
+	@classmethod
+	def parse(cls, text: str) -> list[ClusterHost]:
+		hosts = []
+		for line in filter(None, map(str.strip, text.splitlines())):
+			match = re.fullmatch(r"(\S+)\s+(\S+)\s+(\d+)", line)
+			if not match:
+				raise AtlasVmError(f"a cluster host needs a name, an address and a node ID: {line!r}")
+			hosts.append(cls(match.group(1), match.group(2), int(match.group(3))))
+		return hosts
+
+
+class ReplicatedDisk:
+	"""The VM disk file on a loop device under DRBD 9. drbd-reactor runs the VM on the DRBD primary."""
+
+	def __init__(self, image: Path, disk_gib: int) -> None:
+		self.image = image
+		self.disk_gib = disk_gib
+
+	@property
+	def is_configured(self) -> bool:
+		return DRBD_RESOURCE_FILE.exists()
+
+	@property
+	def peer_count(self) -> int:
+		return DRBD_RESOURCE_FILE.read_text().count("node-id") - 1 if self.is_configured else 0
+
+	@property
+	def size_mib(self) -> int:
+		return self.disk_gib * 1024 + DRBD_METADATA_MIB
+
+	def configure(self, hosts: list[ClusterHost], quorum: str = "majority") -> None:
+		"""Apply the DRBD resource for these hosts. A disk without DRBD metadata gets new metadata."""
+		install_drbd()
+		self.attach()
+		self.write_resource(hosts, quorum)
+		probe = subprocess.run(["drbdadm", "dump-md", DRBD_RESOURCE], capture_output=True, text=True)
+		# dump-md also fails on attached or unclean metadata, so only this message means there is none.
+		if "No valid meta data found" in probe.stdout + probe.stderr:
+			run(
+				["drbdadm", "create-md", "--force", "--max-peers", "2", DRBD_RESOURCE],
+				stdout=subprocess.DEVNULL,
+			)
+		run(["drbdadm", "adjust", DRBD_RESOURCE])
+
+	def is_inconsistent(self) -> bool:
+		state = subprocess.run(["drbdadm", "dstate", DRBD_RESOURCE], capture_output=True, text=True)
+		return state.stdout.startswith("Inconsistent")
+
+	def mark_up_to_date(self) -> None:
+		"""New metadata marks the disk inconsistent. On a host without peers, the disk file holds the only copy."""
+		run(["drbdadm", "primary", "--force", DRBD_RESOURCE])
+		run(["drbdadm", "secondary", DRBD_RESOURCE])
+
+	def attach(self) -> None:
+		self.image.parent.mkdir(parents=True, exist_ok=True)
+		if not self.image.exists() or self.image.stat().st_size < self.size_mib * 1024**2:
+			run(["truncate", "-s", f"{self.size_mib}M", str(self.image)])
+		write_file(
+			DISK_UNIT_FILE,
+			f"""[Unit]
+Description=Attach the Atlas VM disk file for DRBD
+After=local-fs.target
+Before=drbd-reactor.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/losetup --direct-io=on {LOOP_DEVICE} {self.image}
+ExecStop=/usr/sbin/losetup -d {LOOP_DEVICE}
+
+[Install]
+WantedBy=multi-user.target
+""",
+		)
+		run(["systemctl", "daemon-reload"])
+		run(["systemctl", "enable", "--now", "--quiet", DISK_UNIT_FILE.name])
+
+	def write_resource(self, hosts: list[ClusterHost], quorum: str) -> None:
+		lines = "\n".join(
+			f"  on {host.name} {{ node-id {host.node_id}; address {host.address}:{DRBD_PORT}; }}"
+			for host in hosts
+		)
+		staged = DRBD_RESOURCE_FILE.with_suffix(".staged")
+		write_file(
+			staged,
+			DRBD_RESOURCE_TEMPLATE.format(
+				resource=DRBD_RESOURCE,
+				device=DRBD_DEVICE,
+				disk=LOOP_DEVICE,
+				quorum=quorum,
+				hosts=lines,
+				names=" ".join(host.name for host in hosts),
+			),
+		)
+		run(["drbdadm", "-c", str(staged), "dump", DRBD_RESOURCE], stdout=subprocess.DEVNULL)
+		staged.replace(DRBD_RESOURCE_FILE)
+
+	def enable_reactor(self) -> None:
+		"""drbd-reactor starts the VM when this host may become the DRBD primary."""
+		DISABLED_REACTOR_FILE.unlink(missing_ok=True)
+		write_file(REACTOR_FILE, REACTOR_CONFIGURATION)
+		run(["systemctl", "enable", "--quiet", "drbd-reactor"])
+		run(["systemctl", "reload-or-restart", "drbd-reactor"])
+
+	def install_reactor(self) -> None:
+		"""A new standby starts with drbd-reactor disabled. Atlas enables it when the active host has its majority back."""
+		if not REACTOR_FILE.exists():
+			write_file(DISABLED_REACTOR_FILE, REACTOR_CONFIGURATION)
+		run(["systemctl", "enable", "--now", "--quiet", "drbd-reactor"])
+
+	def disable_reactor(self) -> None:
+		"""Stop the VM here and demote the disk. On a cluster, a standby takes over."""
+		run(["drbd-reactorctl", "disable", "--now", DRBD_RESOURCE])
+
+	def write_dns_unit(self, metal_server: str) -> None:
+		"""Point the Atlas DNS record at this host each time the VM starts here."""
+		write_file(
+			DNS_UNIT_FILE,
+			f"""[Unit]
+Description=Point the Atlas DNS record at this host
+After={SERVICE_NAME}
+PartOf={SERVICE_NAME}
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart={INSTALLED_PATH} update-dns {metal_server}
+TimeoutStartSec=600
+
+[Install]
+WantedBy={SERVICE_NAME}
+""",
+		)
+		run(["systemctl", "daemon-reload"])
+		run(["systemctl", "enable", "--quiet", DNS_UNIT_FILE.name])
+
+	def grow(self) -> None:
+		run(["truncate", "-s", f"{self.size_mib}M", str(self.image)])
+		run(["losetup", "-c", str(LOOP_DEVICE)])
+		run(["drbdadm", "resize", DRBD_RESOURCE])
+
+	def remove(self) -> None:
+		"""Take the disk out of DRBD. The disk file stays."""
+		if not self.is_configured:
+			return
+		REACTOR_FILE.unlink(missing_ok=True)
+		DISABLED_REACTOR_FILE.unlink(missing_ok=True)
+		subprocess.run(["systemctl", "try-reload-or-restart", "drbd-reactor"])
+		run(["drbdadm", "down", DRBD_RESOURCE])
+		for unit in (DISK_UNIT_FILE, DNS_UNIT_FILE):
+			subprocess.run(["systemctl", "disable", "--now", "--quiet", unit.name], stderr=subprocess.DEVNULL)
+			unit.unlink(missing_ok=True)
+		DRBD_RESOURCE_FILE.unlink()
+		run(["systemctl", "daemon-reload"])
+
+
+def install_drbd() -> None:
+	"""Ubuntu ships DRBD 8.4, which cannot talk to DRBD 9, so the LINBIT PPA supplies DRBD 9 as a DKMS module."""
+	if shutil.which("drbd-reactor") is None:
+		step("install DRBD 9 and drbd-reactor")
+		environment = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
+		run(
+			["add-apt-repository", "-y", "ppa:linbit/linbit-drbd9-stack"],
+			env=environment,
+			stdout=subprocess.DEVNULL,
+		)
+		packages = [f"linux-headers-{os.uname().release}", "drbd-dkms", "drbd-utils", "drbd-reactor"]
+		run(["apt-get", "install", "-y", "-qq", *packages], env=environment)
+	module = Path("/proc/drbd")
+	if not module.exists() or not module.read_text().startswith("version: 9"):
+		subprocess.run(["modprobe", "-r", "drbd_transport_tcp", "drbd"], stderr=subprocess.DEVNULL)
+		run(["modprobe", "drbd"])
+		# drbd-reactor fails to read DRBD events when it started under the 8.4 module.
+		run(["systemctl", "try-restart", "drbd-reactor"])
+	subprocess.run(["systemctl", "disable", "--quiet", "drbd"], stderr=subprocess.DEVNULL)
+
+
 class VirtualMachine:
 	"""The VM this host runs, owned by one systemd unit."""
 
@@ -793,32 +1021,13 @@ class VirtualMachine:
 		return subprocess.run(["systemctl", "is-active", "--quiet", SERVICE_NAME]).returncode == 0
 
 	@property
-	def has_replicated_disk(self) -> bool:
-		return bool(self.settings.disk_device)
+	def replicated_disk(self) -> ReplicatedDisk:
+		return ReplicatedDisk(self.paths.rootfs_image, self.settings.disk_gib)
 
 	@property
 	def disk(self) -> Path:
-		return Path(self.settings.disk_device) if self.has_replicated_disk else self.paths.rootfs_image
-
-	def require_local_disk(self) -> None:
-		if self.has_replicated_disk:
-			raise AtlasVmError(
-				"drbd-reactor runs a VM on a replicated disk; use: drbd-reactorctl disable|enable|restart atlas"
-			)
-
-	@property
-	def has_disk(self) -> bool:
-		if not self.has_replicated_disk:
-			return self.paths.rootfs_image.exists()
-		try:
-			with self.disk.open("rb") as device:
-				device.read(4096)
-		except OSError as error:
-			raise AtlasVmError(f"cannot read {self.disk}: {error}") from error
-		probe = subprocess.run(["blkid", "-p", str(self.disk)], capture_output=True, text=True)
-		if probe.returncode not in (0, 2):
-			raise AtlasVmError(f"cannot read {self.disk}: {probe.stderr.strip()}")
-		return probe.returncode == 0
+		"""A VM created before DRBD runs from its file until `atlas-vm stop && atlas-vm create`."""
+		return DRBD_DEVICE if self.replicated_disk.is_configured else self.paths.rootfs_image
 
 	@property
 	def is_created(self) -> bool:
@@ -947,7 +1156,14 @@ WantedBy=multi-user.target
 """,
 		)
 		run(["systemctl", "daemon-reload"])
-		run(["systemctl", "disable" if self.has_replicated_disk else "enable", "--quiet", SERVICE_NAME])
+		run(
+			[
+				"systemctl",
+				"disable" if self.replicated_disk.is_configured else "enable",
+				"--quiet",
+				SERVICE_NAME,
+			]
+		)
 
 	def install_firecracker(self) -> None:
 		if self.paths.firecracker_binary.exists():
@@ -977,12 +1193,35 @@ WantedBy=multi-user.target
 		console = ConsoleReader(self.paths.console_log, echo=verbose)
 		step("start the VM")
 		detail(f"console: {self.paths.console_log}")
-		run(["systemctl", "start", SERVICE_NAME])
+		if self.replicated_disk.is_configured:
+			self.replicated_disk.enable_reactor()
+			self.wait_for_service()
+		else:
+			run(["systemctl", "start", SERVICE_NAME])
 		step(f"wait for Secure Shell on port {self.settings.ssh_port}")
 		self.wait_for_ssh(console)
 
+	def grow_disk(self) -> None:
+		if self.replicated_disk.is_configured:
+			self.replicated_disk.grow()
+		else:
+			run(["truncate", "-s", f"{self.settings.disk_gib}G", str(self.paths.rootfs_image)])
+
+	def wait_for_service(self, seconds: int = 60) -> None:
+		deadline = time.monotonic() + seconds
+		while not self.is_running:
+			if time.monotonic() > deadline:
+				raise AtlasVmError(
+					"drbd-reactor did not start the VM here; another host may run it."
+					" Read: drbd-reactorctl status atlas"
+				)
+			time.sleep(1)
+
 	def stop(self) -> None:
-		run(["systemctl", "stop", SERVICE_NAME])
+		if self.replicated_disk.is_configured:
+			self.replicated_disk.disable_reactor()
+		else:
+			run(["systemctl", "stop", SERVICE_NAME])
 
 	def wait_for_ssh(self, console: ConsoleReader, seconds: int = 180) -> None:
 		started = time.monotonic()
@@ -1155,10 +1394,7 @@ def command_create(machine: VirtualMachine, arguments: argparse.Namespace) -> No
 	download(KERNEL_URL, paths.downloads / "vmlinuz", KERNEL_SHA256)
 	extract_kernel(paths.downloads / "vmlinuz", paths.kernel_image)
 
-	if arguments.standby and not machine.has_replicated_disk:
-		raise AtlasVmError("--standby needs vm.disk_device in the configuration")
-	if not arguments.standby:
-		prepare_disk(machine, arguments.rebuild)
+	prepare_disk(machine, arguments)
 
 	if arguments.config_file.resolve() != CONFIG_FILE.resolve():
 		shutil.copy(arguments.config_file, CONFIG_FILE)
@@ -1169,7 +1405,8 @@ def command_create(machine: VirtualMachine, arguments: argparse.Namespace) -> No
 	machine.write_unit()
 	install_self()
 	if arguments.standby:
-		detail(f"standby ready; drbd-reactor starts the VM here when {machine.disk} becomes primary")
+		machine.replicated_disk.install_reactor()
+		detail(f"standby ready; drbd-reactor starts the VM here when {DRBD_DEVICE} becomes primary")
 		return
 
 	machine.start(arguments.verbose)
@@ -1181,37 +1418,39 @@ def command_create(machine: VirtualMachine, arguments: argparse.Namespace) -> No
 	command_status(machine, arguments)
 
 
-def prepare_disk(machine: VirtualMachine, rebuild: bool) -> None:
+def prepare_disk(machine: VirtualMachine, arguments: argparse.Namespace) -> None:
+	"""Build the guest disk and put it under DRBD with this host alone. A standby gets its disk from replicate."""
+	disk = machine.replicated_disk
+	if arguments.standby:
+		if not disk.is_configured:
+			raise AtlasVmError("--standby runs after: atlas-vm replicate")
+		return
+
+	build_disk(machine, arguments.rebuild)
+	if disk.peer_count:
+		return
+	disk.configure([ClusterHost(os.uname().nodename, "127.0.0.1", 0)])
+	if disk.is_inconsistent():
+		disk.mark_up_to_date()
+
+
+def build_disk(machine: VirtualMachine, rebuild: bool) -> None:
 	paths = machine.paths
-	if rebuild and machine.has_disk:
+	if rebuild and paths.rootfs_image.exists():
+		if machine.replicated_disk.peer_count:
+			raise AtlasVmError("a disk with DRBD peers cannot be rebuilt")
 		print(DESTROY_WARNING.format(directory=paths.vm_directory), file=sys.stderr)
 		confirm(f"Type the VM name ({VM_NAME}) to rebuild its disk:", VM_NAME)
-		if machine.has_replicated_disk:
-			run(["wipefs", "-a", str(machine.disk)])
-		else:
-			paths.rootfs_image.unlink()
-	if machine.has_disk:
+		machine.replicated_disk.remove()
+		paths.rootfs_image.unlink()
+	if paths.rootfs_image.exists():
 		return
 
 	public_key = machine.private_key.with_suffix(".pub").read_text()
 	GuestImage(machine.settings, paths, public_key).build()
-	if machine.has_replicated_disk:
-		step(f"copy the guest disk to {machine.disk}")
-		run(
-			[
-				"dd",
-				f"if={paths.rootfs_image}",
-				f"of={machine.disk}",
-				"bs=4M",
-				"conv=fsync",
-				"status=none",
-			]
-		)
-		paths.rootfs_image.unlink()
 
 
 def command_start(machine: VirtualMachine, arguments: argparse.Namespace) -> None:
-	machine.require_local_disk()
 	if machine.is_running:
 		raise AtlasVmError(f"{SERVICE_NAME} is already running")
 	if not machine.is_created:
@@ -1221,15 +1460,15 @@ def command_start(machine: VirtualMachine, arguments: argparse.Namespace) -> Non
 
 
 def command_stop(machine: VirtualMachine, arguments: argparse.Namespace) -> None:
-	machine.require_local_disk()
 	if not machine.is_running:
 		raise AtlasVmError(f"{SERVICE_NAME} is not running")
+	if machine.replicated_disk.peer_count:
+		warn("drbd-reactor moves the VM to a standby; run atlas-vm start to let this host run it again")
 	machine.stop()
 	detail(f"the guest disk in {machine.paths.rootfs_image} is kept")
 
 
 def command_restart(machine: VirtualMachine, arguments: argparse.Namespace) -> None:
-	machine.require_local_disk()
 	if machine.is_running:
 		machine.stop()
 	machine.start(arguments.verbose)
@@ -1250,14 +1489,14 @@ def command_status(machine: VirtualMachine, arguments: argparse.Namespace) -> No
 	)
 	print(f"address:  {VM_ADDRESS} through {HOST_ADDRESS} on {machine.tap_device}")
 	print(f"ports:    {forwards}")
-	if machine.has_replicated_disk:
-		print(f"disk:     {settings.disk_gib} GiB on {machine.disk}")
-	elif paths.rootfs_image.exists():
+	if paths.rootfs_image.exists():
 		# The image is sparse: the host gives it blocks as the guest writes them.
 		allocated_gib = paths.rootfs_image.stat().st_blocks * 512 / 1024**3
 		print(
 			f"disk:     {settings.disk_gib} GiB in the guest, {allocated_gib:.1f} GiB allocated on the host"
 		)
+	if machine.replicated_disk.is_configured:
+		print(f"drbd:     {DRBD_DEVICE} with {machine.replicated_disk.peer_count} peers")
 	print(f"config:   {CONFIG_FILE}")
 	print(f"logs:     {paths.console_log}, {paths.setup_log}")
 	print("ssh:      atlas-vm ssh")
@@ -1290,6 +1529,17 @@ def command_update_dns(machine: VirtualMachine, arguments: argparse.Namespace) -
 		if time.monotonic() > deadline:
 			raise AtlasVmError("Atlas could not update its DNS record")
 		time.sleep(10)
+
+
+def command_replicate(machine: VirtualMachine, arguments: argparse.Namespace) -> None:
+	"""Atlas runs this on each host of the cluster, with every host of the cluster."""
+	disk = machine.replicated_disk
+	if machine.is_running and not disk.is_configured:
+		raise AtlasVmError(
+			"the VM runs from its disk file; move it to DRBD first: atlas-vm stop && atlas-vm create --skip-setup"
+		)
+	disk.configure(ClusterHost.parse(arguments.hosts), arguments.quorum)
+	disk.write_dns_unit(arguments.metal_server)
 
 
 def command_setup(machine: VirtualMachine, arguments: argparse.Namespace) -> None:
@@ -1335,6 +1585,7 @@ def command_destroy(machine: VirtualMachine, arguments: argparse.Namespace) -> N
 
 	if machine.is_running:
 		machine.stop()
+	machine.replicated_disk.remove()
 	if paths.network_script.exists():
 		subprocess.run([str(paths.network_script), "stop"])
 	UNIT_FILE.unlink(missing_ok=True)
@@ -1358,7 +1609,8 @@ def command_resize(machine: VirtualMachine, arguments: argparse.Namespace) -> No
 	settings = machine.settings
 	if not machine.is_created:
 		raise AtlasVmError(f"no VM in {machine.paths.vm_directory}; run: atlas-vm create")
-	machine.require_local_disk()
+	if machine.replicated_disk.peer_count:
+		raise AtlasVmError("atlas-vm cannot resize a VM with DRBD peers")
 
 	changes: dict[str, int] = {}
 	if arguments.vcpu and arguments.vcpu != settings.vcpu_count:
@@ -1390,7 +1642,7 @@ def command_resize(machine: VirtualMachine, arguments: argparse.Namespace) -> No
 	settings.update_sizes(changes)
 	if "disk_gib" in changes:
 		step(f"grow the guest disk to {settings.disk_gib}G")
-		run(["truncate", "-s", f"{settings.disk_gib}G", str(machine.paths.rootfs_image)])
+		machine.grow_disk()
 	machine.write_configuration()
 
 	machine.start(arguments.verbose)
@@ -1420,7 +1672,7 @@ def build_parser() -> argparse.ArgumentParser:
 	create.add_argument(
 		"--standby",
 		action="store_true",
-		help="install the VM on a standby host of a replicated disk; do not touch the disk or start the VM",
+		help="install the VM files on a standby host after atlas-vm replicate; do not build or start the VM",
 	)
 	create.set_defaults(handler=command_create)
 
@@ -1444,6 +1696,20 @@ def build_parser() -> argparse.ArgumentParser:
 		"--script", type=Path, help="run this local setup.py instead of the one in the repository"
 	)
 	setup.set_defaults(handler=command_setup)
+	replicate = subparsers.add_parser(
+		"replicate", help="replicate the VM disk with DRBD on the given hosts; Atlas runs it on each host"
+	)
+	replicate.add_argument("--hosts", required=True, help='one "name address node_id" line per host')
+	replicate.add_argument(
+		"--quorum",
+		choices=("majority", "off"),
+		default="majority",
+		help="off while the active host waits for new standbys to connect",
+	)
+	replicate.add_argument(
+		"--metal-server", required=True, help="the Metal Server name of this host in Atlas"
+	)
+	replicate.set_defaults(handler=command_replicate)
 	update_dns = subparsers.add_parser(
 		"update-dns", help="point the Atlas DNS record at this host; systemd runs it after the VM starts"
 	)

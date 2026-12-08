@@ -6,8 +6,6 @@ vcpu_count = 4
 memory_mib = 8192
 disk_gib = 24
 ssh_port = 2222
-# Run the VM from a replicated disk, such as "/dev/drbd0". drbd-reactor then owns the VM.
-# disk_device = ""
 
 [pilot]
 site = "atlas.example.com"
