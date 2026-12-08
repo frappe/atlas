@@ -142,6 +142,7 @@ class Settings:
 	import_storage_pool_device: str = ""
 	private_network_cidr: str = ""
 	developer_public_key: str = ""
+	disk_device: str = ""
 	has_warpgate: bool = False
 
 	@classmethod
@@ -172,6 +173,7 @@ class Settings:
 			has_warpgate="warpgate" in atlas,
 			private_network_cidr=atlas.get("private_network_cidr", ""),
 			developer_public_key=document.get("gateway", {}).get("developer_public_key", ""),
+			disk_device=vm.get("disk_device", ""),
 		)
 
 	def update_sizes(self, changes: dict[str, int]) -> None:
@@ -205,7 +207,9 @@ def validate_configuration(document: dict, path: Path) -> None:
 def _validate_vm_configuration(vm: object, path: Path) -> None:
 	if not isinstance(vm, dict):
 		raise AtlasVmError(f"{path}: vm must be a table")
-	_validate_keys(vm, {"vcpu_count", "memory_mib", "disk_gib", "ssh_port"}, path, "vm")
+	_validate_keys(vm, {"vcpu_count", "memory_mib", "disk_gib", "ssh_port", "disk_device"}, path, "vm")
+	if not str(vm.get("disk_device", "/dev/")).startswith("/dev/"):
+		raise AtlasVmError(f"{path}: vm.disk_device must be a block device path under /dev")
 	for key in ("vcpu_count", "memory_mib", "disk_gib", "ssh_port"):
 		value = vm.get(key)
 		if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value <= 0):
@@ -788,6 +792,34 @@ class VirtualMachine:
 		return subprocess.run(["systemctl", "is-active", "--quiet", SERVICE_NAME]).returncode == 0
 
 	@property
+	def has_replicated_disk(self) -> bool:
+		return bool(self.settings.disk_device)
+
+	@property
+	def disk(self) -> Path:
+		return Path(self.settings.disk_device) if self.has_replicated_disk else self.paths.rootfs_image
+
+	def require_local_disk(self) -> None:
+		if self.has_replicated_disk:
+			raise AtlasVmError(
+				"drbd-reactor runs a VM on a replicated disk; use: drbd-reactorctl disable|enable|restart atlas"
+			)
+
+	@property
+	def has_disk(self) -> bool:
+		if not self.has_replicated_disk:
+			return self.paths.rootfs_image.exists()
+		try:
+			with self.disk.open("rb") as device:
+				device.read(4096)
+		except OSError as error:
+			raise AtlasVmError(f"cannot read {self.disk}: {error}") from error
+		probe = subprocess.run(["blkid", "-p", str(self.disk)], capture_output=True, text=True)
+		if probe.returncode not in (0, 2):
+			raise AtlasVmError(f"cannot read {self.disk}: {probe.stderr.strip()}")
+		return probe.returncode == 0
+
+	@property
 	def is_created(self) -> bool:
 		return self.paths.configuration.exists()
 
@@ -865,7 +897,7 @@ private_network_cidr="{cidr}"
 			"drives": [
 				{
 					"drive_id": "rootfs",
-					"path_on_host": str(self.paths.rootfs_image),
+					"path_on_host": str(self.disk),
 					"is_root_device": True,
 					"is_read_only": False,
 					"cache_type": "Writeback",
@@ -914,7 +946,7 @@ WantedBy=multi-user.target
 """,
 		)
 		run(["systemctl", "daemon-reload"])
-		run(["systemctl", "enable", "--quiet", SERVICE_NAME])
+		run(["systemctl", "disable" if self.has_replicated_disk else "enable", "--quiet", SERVICE_NAME])
 
 	def install_firecracker(self) -> None:
 		if self.paths.firecracker_binary.exists():
@@ -1122,13 +1154,10 @@ def command_create(machine: VirtualMachine, arguments: argparse.Namespace) -> No
 	download(KERNEL_URL, paths.downloads / "vmlinuz", KERNEL_SHA256)
 	extract_kernel(paths.downloads / "vmlinuz", paths.kernel_image)
 
-	if arguments.rebuild and paths.rootfs_image.exists():
-		print(DESTROY_WARNING.format(directory=paths.vm_directory), file=sys.stderr)
-		confirm(f"Type the VM name ({VM_NAME}) to rebuild its disk:", VM_NAME)
-		paths.rootfs_image.unlink()
-	if not paths.rootfs_image.exists():
-		public_key = machine.private_key.with_suffix(".pub").read_text()
-		GuestImage(machine.settings, paths, public_key).build()
+	if arguments.standby and not machine.has_replicated_disk:
+		raise AtlasVmError("--standby needs vm.disk_device in the configuration")
+	if not arguments.standby:
+		prepare_disk(machine, arguments.rebuild)
 
 	if arguments.config_file.resolve() != CONFIG_FILE.resolve():
 		shutil.copy(arguments.config_file, CONFIG_FILE)
@@ -1138,6 +1167,9 @@ def command_create(machine: VirtualMachine, arguments: argparse.Namespace) -> No
 	machine.write_configuration()
 	machine.write_unit()
 	install_self()
+	if arguments.standby:
+		detail(f"standby ready; drbd-reactor starts the VM here when {machine.disk} becomes primary")
+		return
 
 	machine.start(arguments.verbose)
 	if machine.settings.developer_public_key:
@@ -1148,7 +1180,37 @@ def command_create(machine: VirtualMachine, arguments: argparse.Namespace) -> No
 	command_status(machine, arguments)
 
 
+def prepare_disk(machine: VirtualMachine, rebuild: bool) -> None:
+	paths = machine.paths
+	if rebuild and machine.has_disk:
+		print(DESTROY_WARNING.format(directory=paths.vm_directory), file=sys.stderr)
+		confirm(f"Type the VM name ({VM_NAME}) to rebuild its disk:", VM_NAME)
+		if machine.has_replicated_disk:
+			run(["wipefs", "-a", str(machine.disk)])
+		else:
+			paths.rootfs_image.unlink()
+	if machine.has_disk:
+		return
+
+	public_key = machine.private_key.with_suffix(".pub").read_text()
+	GuestImage(machine.settings, paths, public_key).build()
+	if machine.has_replicated_disk:
+		step(f"copy the guest disk to {machine.disk}")
+		run(
+			[
+				"dd",
+				f"if={paths.rootfs_image}",
+				f"of={machine.disk}",
+				"bs=4M",
+				"conv=fsync",
+				"status=none",
+			]
+		)
+		paths.rootfs_image.unlink()
+
+
 def command_start(machine: VirtualMachine, arguments: argparse.Namespace) -> None:
+	machine.require_local_disk()
 	if machine.is_running:
 		raise AtlasVmError(f"{SERVICE_NAME} is already running")
 	if not machine.is_created:
@@ -1158,6 +1220,7 @@ def command_start(machine: VirtualMachine, arguments: argparse.Namespace) -> Non
 
 
 def command_stop(machine: VirtualMachine, arguments: argparse.Namespace) -> None:
+	machine.require_local_disk()
 	if not machine.is_running:
 		raise AtlasVmError(f"{SERVICE_NAME} is not running")
 	machine.stop()
@@ -1165,6 +1228,7 @@ def command_stop(machine: VirtualMachine, arguments: argparse.Namespace) -> None
 
 
 def command_restart(machine: VirtualMachine, arguments: argparse.Namespace) -> None:
+	machine.require_local_disk()
 	if machine.is_running:
 		machine.stop()
 	machine.start(arguments.verbose)
@@ -1185,7 +1249,9 @@ def command_status(machine: VirtualMachine, arguments: argparse.Namespace) -> No
 	)
 	print(f"address:  {VM_ADDRESS} through {HOST_ADDRESS} on {machine.tap_device}")
 	print(f"ports:    {forwards}")
-	if paths.rootfs_image.exists():
+	if machine.has_replicated_disk:
+		print(f"disk:     {settings.disk_gib} GiB on {machine.disk}")
+	elif paths.rootfs_image.exists():
 		# The image is sparse: the host gives it blocks as the guest writes them.
 		allocated_gib = paths.rootfs_image.stat().st_blocks * 512 / 1024**3
 		print(
@@ -1278,6 +1344,7 @@ def command_resize(machine: VirtualMachine, arguments: argparse.Namespace) -> No
 	settings = machine.settings
 	if not machine.is_created:
 		raise AtlasVmError(f"no VM in {machine.paths.vm_directory}; run: atlas-vm create")
+	machine.require_local_disk()
 
 	changes: dict[str, int] = {}
 	if arguments.vcpu and arguments.vcpu != settings.vcpu_count:
@@ -1336,6 +1403,11 @@ def build_parser() -> argparse.ArgumentParser:
 		"--script", type=Path, help="run this local setup.py instead of the one in the repository"
 	)
 	create.add_argument("--rebuild", action="store_true", help="delete the guest disk and build it again")
+	create.add_argument(
+		"--standby",
+		action="store_true",
+		help="install the VM on a standby host of a replicated disk; do not touch the disk or start the VM",
+	)
 	create.set_defaults(handler=command_create)
 
 	subparsers.add_parser("start", help="start the VM").set_defaults(handler=command_start)
