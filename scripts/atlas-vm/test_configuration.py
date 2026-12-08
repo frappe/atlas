@@ -167,16 +167,12 @@ class ConfigurationTest(unittest.TestCase):
 		with self.assertRaisesRegex(atlas_vm.AtlasVmError, "unicast_network must be true or false"):
 			atlas_vm.Settings.read(self.path)
 
-	def test_a_replicated_disk_must_be_a_device(self) -> None:
-		text = self.path.read_text()
-		self.path.write_text(text.replace("disk_gib = 24", 'disk_gib = 24\ndisk_device = "/dev/drbd0"'))
-		self.assertEqual(atlas_vm.Settings.read(self.path).disk_device, "/dev/drbd0")
+	def test_cluster_hosts_need_a_name_an_address_and_a_node_id(self) -> None:
+		hosts = atlas_vm.ClusterHost.parse("host-0 10.1.0.2 0\n\n  host-1 10.1.0.4 1\n")
+		self.assertEqual([(host.name, host.node_id) for host in hosts], [("host-0", 0), ("host-1", 1)])
 
-		self.path.write_text(
-			text.replace("disk_gib = 24", 'disk_gib = 24\ndisk_device = "/var/lib/disk.img"')
-		)
-		with self.assertRaisesRegex(atlas_vm.AtlasVmError, "vm.disk_device"):
-			atlas_vm.Settings.read(self.path)
+		with self.assertRaisesRegex(atlas_vm.AtlasVmError, "node ID"):
+			atlas_vm.ClusterHost.parse("host-0 10.1.0.2")
 
 	def test_atlas_settings_are_required(self) -> None:
 		self.path.write_text('[pilot]\nsite = "atlas.example.com"\nletsencrypt_email = "ops@example.com"\n')

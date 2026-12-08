@@ -23,7 +23,13 @@ Replication is optional. A region without Atlas Instances runs one Atlas VM, as 
 
 Any 2 hosts include at least one host of the last majority that accepted writes. DRBD compares the data generations when hosts connect, and only a host with the newest data can become primary. So a host that missed writes cannot start the Atlas VM.
 
-The disk is the `metal/atlas-vm` ZFS volume. DRBD shows it as `/dev/drbd0`. The `[vm] disk_device` value in `atlas-vm.toml` points the Atlas VM to it. With `disk_device`, `atlas-vm start`, `stop`, `restart` and `resize` refuse to run, because drbd-reactor owns the VM. Use `drbd-reactorctl disable|enable|restart atlas`.
+## Where the disk is
+
+The disk is the file `/var/lib/atlas-vm/atlas/rootfs.ext4` on the root file system of each host. A systemd unit, `atlas-vm-disk.service`, attaches it as the loop device `/dev/loop42`. DRBD replicates the loop device and shows it as `/dev/drbd0`. The Atlas VM boots from `/dev/drbd0`.
+
+`atlas-vm create` always puts the disk under DRBD, with the host alone. So a region without replication also runs DRBD and drbd-reactor, and Atlas can add standbys while the Atlas VM runs. The file is 128 MiB larger than `disk_gib`, because DRBD keeps its metadata at the end of the disk.
+
+`atlas-vm start` and `stop` enable and disable drbd-reactor on the host. On a cluster, `atlas-vm stop` on the active host moves the Atlas VM to a standby. The host does not run the Atlas VM again until you run `atlas-vm start` on it. `atlas-vm resize` refuses to run on a cluster.
 
 ## What failover costs
 
@@ -33,7 +39,7 @@ Tests on three development hosts crashed the active host with a kernel reset dur
 |---|---|
 | Acknowledged writes lost | 0 |
 | Write pause when a standby crashes | 2 to 4 seconds |
-| Crash to the first write on the new active host | 15 to 22 seconds |
+| Crash to the first write on the new active host | 13 to 22 seconds |
 | DRBD sees the lost host and drbd-reactor promotes another | about 4 seconds |
 
 The rest of the time is the boot of the Atlas VM and its database.
@@ -50,38 +56,42 @@ Only one Atlas VM can run, so only the Atlas on the active host can write the re
 
 ## Set up the cluster
 
-You need 3 Metal Servers on one private network, each with a `metal` ZFS pool.
+You need 3 Metal Servers on one private network. One of them runs the Atlas VM.
 
-### Move the Atlas VM disk to DRBD
+### Put an older Atlas VM on DRBD
 
-This step stops Atlas for some minutes. Do it once, on the host that runs the Atlas VM. Make `DISK_MIB` at least 1024 MiB larger than `disk_gib`, because DRBD keeps its metadata at the end of the volume.
+An Atlas VM created before DRBD runs from its file. Move it to DRBD once, on its host. The Atlas VM restarts, so Atlas stops for about one minute.
 
 ```sh
-sudo atlas-vm stop
-sudo sed -i '/^\[vm\]/a disk_device = "/dev/drbd0"' /var/lib/atlas-vm/atlas-vm.toml
-export CLUSTER_HOSTS="$(uname -n) <private-ip> 0" DISK_MIB=25600 METAL_SERVER=<metal-server-name>
-export ATLAS_VM_SCRIPT="$(cat scripts/atlas-vm/atlas_vm.py)" ATLAS_VM_CONFIGURATION="$(sudo cat /var/lib/atlas-vm/atlas-vm.toml)"
-export VM_TRUSTED_KEYS="$(sudo cat /root/.ssh/id_ed25519.pub)"
-sudo -E bash atlas/scripts/install-atlas-vm-replica.sh
-sudo systemctl stop drbd-reactor
-sudo drbdadm primary --force atlas
-sudo dd if=/var/lib/atlas-vm/atlas/rootfs.ext4 of=/dev/drbd0 bs=4M conv=sparse,fsync
-sudo drbdadm secondary atlas
-sudo systemctl start drbd-reactor
+sudo atlas-vm stop && sudo atlas-vm create --skip-setup
 ```
 
-drbd-reactor stays stopped while `dd` writes the disk. When it starts again, it promotes the disk and starts the Atlas VM. Keep `rootfs.ext4` until the cluster is ready.
+`atlas-vm create` keeps the disk file, grows it for the DRBD metadata, and starts the Atlas VM through drbd-reactor. An Atlas VM created with DRBD skips this step.
 
 ### Add the instances in Atlas
 
-1. Create an **Atlas Instance** with role `Active` for the host that runs the Atlas VM. It gets DRBD node ID 0, as in the step above.
+1. Create an **Atlas Instance** with role `Active` for the host that runs the Atlas VM.
 2. Create an Atlas Instance with role `Standby` for each of the other 2 hosts.
 
-When the cluster has 3 instances, a background job runs `install-atlas-vm-replica.sh` on each host. The script installs DRBD 9 and drbd-reactor, creates the ZFS volume, and writes the same DRBD resource on each host. On a standby, it also installs the Atlas VM files with `atlas-vm create --standby`. On the active host, it adds the root keys of the 3 hosts to the Atlas VM, so `atlas-vm ssh` and `update-dns` work after a failover. It marks these lines with `# atlas-vm cluster` and replaces them on each run.
+When the cluster has 3 instances, a background job runs `install-atlas-vm-replica.sh` on each host. The script installs `atlas-vm` and runs `atlas-vm replicate`, which installs DRBD 9 and drbd-reactor and writes the same DRBD resource on each host. On a standby, it then installs the Atlas VM files with `atlas-vm create --standby`. On the active host, it adds the root keys of the 3 hosts to the Atlas VM, so `atlas-vm ssh` and `update-dns` work after a failover. It marks these lines with `# atlas-vm cluster` and replaces them on each run.
+
+When the active host sees no standby yet, as in a new cluster, the job runs it without DRBD quorum until both standbys connect. DRBD counts a configured peer that has not connected as a lost vote. With quorum on, the new standbys would take the majority away from the active host, and the Atlas VM writes would fail.
+
+| Step | Host | Quorum |
+|---|---|---|
+| 1 | Active | Off |
+| 2 | Each standby | Majority |
+| 3 | The job waits until the active host sees both standbys | |
+| 4 | Active | Majority |
+| 5 | The job enables drbd-reactor on each standby | |
+
+A new standby starts with drbd-reactor disabled, and it cannot become primary while it syncs. So the active host is the only host that can write until step 5. When the job fails before step 4, the active host stays without quorum, and the standbys cannot take over. **Configure Cluster** shows `Failed`. Fix the cause and run it again.
+
+When the active host already sees a standby of the new cluster, as when you replace a lost standby, it keeps its majority. The job then runs every host with quorum on.
 
 The script is idempotent. Use **Configure Cluster** to run the job again after a failure.
 
-The first sync copies the full volume. Atlas shows its progress in **Sync Progress**.
+The first sync copies the full disk. Atlas shows its progress in **Sync Progress**.
 
 ## Read the health
 
@@ -98,11 +108,11 @@ A job reads `drbdsetup status atlas --json` on each `Ready` or `Failed` instance
 
 When the host comes back, DRBD resyncs it. You do not need to do anything.
 
-When the host does not come back, archive its Atlas Instance and create a new `Standby`. The new instance takes the DRBD node ID of the archived one, and the job copies the full volume to it.
+When the host does not come back, archive its Atlas Instance and create a new `Standby`. The new instance takes the DRBD node ID of the archived one, and the job copies the full disk to it.
 
 Until a new standby is ready, the cluster has 2 copies. Another failure then stops Atlas until a host comes back.
 
 ## Limits
 
-- DRBD 9 comes from the LINBIT PPA as a DKMS module. The Ubuntu kernel has DRBD 8.4, which cannot talk to DRBD 9. The script loads the DKMS module.
+- DRBD 9 comes from the LINBIT PPA as a DKMS module. The Ubuntu kernel has DRBD 8.4, which cannot talk to DRBD 9. `atlas-vm` installs and loads the DKMS module, so `atlas-vm create` needs the PPA on every host.
 - When the DNS update fails for 5 minutes, systemd stops trying. The Atlas VM keeps running. Fix the cause, then run `systemctl restart atlas-vm-dns`.
