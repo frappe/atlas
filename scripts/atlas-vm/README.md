@@ -67,6 +67,10 @@ AWS uses one subnet in one availability zone, so a public IPv6 block can move to
 
 The VM answers on host port 2222. In Atlas mode, host ports 80 and 443 also reach it. Gateway mode forwards UDP port 51821 to its WireGuard interface.
 
+## Replicate the VM
+
+Set `[vm] disk_device` to run the VM from a replicated DRBD disk. drbd-reactor then starts and stops it. See [replicate the Atlas VM](../../docs/region/atlas-vm-cluster.md).
+
 ## Delete the VM
 
 ```sh
