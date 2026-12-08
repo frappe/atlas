@@ -868,6 +868,7 @@ private_network_cidr="{cidr}"
 					"path_on_host": str(self.paths.rootfs_image),
 					"is_root_device": True,
 					"is_read_only": False,
+					"cache_type": "Writeback",
 				}
 			],
 			"machine-config": {
