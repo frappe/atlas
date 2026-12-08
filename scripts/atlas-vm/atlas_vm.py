@@ -43,6 +43,7 @@ KERNEL_SHA256 = "3a33b65c88f98a5563c926d5b163ebe09706e5084ba587a19c1b15bd3e7a82d
 BOOT_ARGUMENTS = "console=ttyS0 reboot=k panic=1 pci=off root=/dev/vda rw"
 VM_NAME = "atlas"
 BENCH_NAME = "atlas"
+DNS_UPDATE_TIMEOUT_SECONDS = 300
 FIRECRACKER_VERSION = "v1.17.0"
 HOST_ADDRESS = "172.16.100.1"
 VM_ADDRESS = "172.16.100.2"
@@ -1278,6 +1279,19 @@ def command_logs(machine: VirtualMachine, arguments: argparse.Namespace) -> None
 	sys.stdout.write(path.read_text())
 
 
+def command_update_dns(machine: VirtualMachine, arguments: argparse.Namespace) -> None:
+	"""systemd runs this after the VM starts here, so it waits for the bench to answer."""
+	command = (
+		f"pilot frappe --site {machine.settings.site} update-atlas-dns-record "
+		f"{shlex.quote(arguments.metal_server)} --bench {BENCH_NAME}"
+	)
+	deadline = time.monotonic() + DNS_UPDATE_TIMEOUT_SECONDS
+	while machine.run_as_bench(command) != 0:
+		if time.monotonic() > deadline:
+			raise AtlasVmError("Atlas could not update its DNS record")
+		time.sleep(10)
+
+
 def command_setup(machine: VirtualMachine, arguments: argparse.Namespace) -> None:
 	if not machine.is_running:
 		raise AtlasVmError(f"{SERVICE_NAME} is not running; start it with: atlas-vm start")
@@ -1430,6 +1444,11 @@ def build_parser() -> argparse.ArgumentParser:
 		"--script", type=Path, help="run this local setup.py instead of the one in the repository"
 	)
 	setup.set_defaults(handler=command_setup)
+	update_dns = subparsers.add_parser(
+		"update-dns", help="point the Atlas DNS record at this host; systemd runs it after the VM starts"
+	)
+	update_dns.add_argument("metal_server", help="the Metal Server name of this host in Atlas")
+	update_dns.set_defaults(handler=command_update_dns)
 	reset_password = subparsers.add_parser("reset-password", help="set a new random password and print it")
 	reset_password.add_argument(
 		"target", choices=("pilot", "site"), help="the Pilot admin panel or the site Administrator"
