@@ -57,10 +57,10 @@ class AtlasVmCluster:
 			self._run_scripts()
 		except Exception as error:
 			frappe.log_error(title="Atlas VM cluster configuration failed", message=frappe.get_traceback())
-			self._set_live_status({"status": "Failed", "failure_message": str(error)})
+			self._set_final_status({"status": "Failed", "failure_message": str(error)})
 			return
 
-		self._set_live_status({"status": "Ready"})
+		self._set_final_status({"status": "Ready"})
 
 	def _run_scripts(self) -> None:
 		runners = {instance.name: instance.get_ssh_runner() for instance in self.instances}
@@ -131,6 +131,12 @@ class AtlasVmCluster:
 					).format(self.active.metal_server)
 				)
 			time.sleep(5)
+
+	def _set_final_status(self, values: dict[str, str | None]) -> None:
+		"""The health job updates the rows while the job runs. A new transaction keeps the update off the old
+		snapshot, which MariaDB refuses with error 1020."""
+		frappe.db.commit()  # nosemgrep
+		self._set_live_status(values)
 
 	def _set_live_status(self, values: dict[str, str | None]) -> None:
 		"""Skip a row that an operator archived while the job ran."""
