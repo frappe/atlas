@@ -111,16 +111,17 @@ class AtlasInstance(Document):
 		self._mark_active()
 
 	def sync_health(self) -> None:
-		"""Read the disk state of the host. The DRBD primary is the active instance."""
+		"""Read the disk state of the host. The DRBD primary is the active instance. A health read keeps
+		`modified`, so a form that is open stays current."""
 		result = self.get_ssh_runner().run_command(HEALTH_COMMAND, timeout_seconds=COMMAND_TIMEOUT_SECONDS)
 		if not result.is_success:
-			self.db_set("cluster_state", "Offline", commit=True)
+			self.db_set("cluster_state", "Offline", commit=True, update_modified=False)
 			return
 
 		health = read_replica_health(result.output)
 		if health.pop("is_primary"):
 			self._mark_active()
-		self.db_set({**health, "last_health_check": now_datetime()}, commit=True)
+		self.db_set({**health, "last_health_check": now_datetime()}, commit=True, update_modified=False)
 
 	def get_ssh_runner(self) -> SSHRunner:
 		return SSHRunner(frappe.get_doc("Metal Server", self.metal_server).ssh_host)
