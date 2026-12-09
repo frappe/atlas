@@ -21,7 +21,12 @@ COMMAND_TIMEOUT_SECONDS = 30
 STANDBY_CONNECT_TIMEOUT_SECONDS = 300
 ATLAS_VM_SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "atlas-vm" / "atlas_vm.py"
 HEALTH_COMMAND = "drbdsetup status atlas --json"
-HOST_KEY_COMMAND = "cat /root/.ssh/id_ed25519.pub 2>/dev/null || cat /root/.ssh/id_rsa.pub"
+# atlas-vm makes this key on a new host, but the job reads it before atlas-vm runs on a new standby.
+HOST_KEY_COMMAND = (
+	"test -f /root/.ssh/id_ed25519.pub || test -f /root/.ssh/id_rsa.pub"
+	" || ssh-keygen -q -t ed25519 -N '' -f /root/.ssh/id_ed25519;"
+	" cat /root/.ssh/id_ed25519.pub 2>/dev/null || cat /root/.ssh/id_rsa.pub"
+)
 ATLAS_VM_CONFIGURATION_FILE = "/var/lib/atlas-vm/atlas-vm.toml"
 # The free memory, CPUs and disk space of a host, and the space the disk file uses now.
 HOST_CAPACITY_COMMAND = (
