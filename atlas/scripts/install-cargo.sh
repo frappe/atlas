@@ -14,6 +14,7 @@ SITE="${SITE:-cargo.localhost}"
 ADMIN_DOMAIN="${ADMIN_DOMAIN:-}"
 BRANCH="${BRANCH:-develop}"
 REPO="${REPO:-https://github.com/frappe/cargo}"
+CLOUDTOOLKIT_REPO="${CLOUDTOOLKIT_REPO:-https://github.com/frappe/cloudtoolkit}"
 # Two different passwords. MariaDB's root password is not one of them: pilot generates
 # that itself when it initialises the bench.
 PILOT_ADMIN_PASSWORD="${PILOT_ADMIN_PASSWORD:-}"   # pilot's own admin panel
@@ -103,6 +104,7 @@ q_installer=$(printf '%q' "$INSTALLER")
 q_bench=$(printf '%q' "$BENCH")
 q_site=$(printf '%q' "$SITE")
 q_repo=$(printf '%q' "$REPO")
+q_cloudtoolkit_repo=$(printf '%q' "$CLOUDTOOLKIT_REPO")
 q_branch=$(printf '%q' "$BRANCH")
 q_admin_password=$(printf '%q' "$PILOT_ADMIN_PASSWORD")
 q_site_password=$(printf '%q' "$SITE_PASSWORD")
@@ -135,6 +137,7 @@ as_bench_user "pilot -b $q_bench frappe --site $q_site enable-scheduler"
 # `-p` keeps the value JSON. Stored as a string, Cargo's spawner refuses it.
 as_bench_user "pilot -b $q_bench frappe --site $q_site set-config -p default_storage_cluster_config $q_cluster_config"
 as_bench_user "pilot -b $q_bench frappe --site $q_site set-config -p default_telemetry_config $q_telemetry_config"
+as_bench_user "pilot --yes -b $q_bench get-app $q_cloudtoolkit_repo"
 as_bench_user "pilot --yes -b $q_bench get-app $q_repo --branch $q_branch --install-dependencies"
 
 # Production before the app: it brings up Redis and the workload, which installing Cargo
