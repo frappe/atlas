@@ -182,6 +182,7 @@ class CargoServerProvisioner:
 			"WILDCARD_DOMAIN": settings.wildcard_domain,
 			"DEFAULT_STORAGE_CLUSTER_CONFIG": storage_cluster_config_json(),
 			"DEFAULT_TELEMETRY_CONFIG": telemetry_config_json(),
+			"CLOUDTOOLKIT_REPO": "https://github.com/frappe/cloudtoolkit",
 		}
 
 	def update_proxy_routes(self) -> None:
