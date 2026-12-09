@@ -20,6 +20,7 @@ from atlas.atlas.core.host_binaries import (
 	source_digest,
 )
 from atlas.atlas.core.setup import AtlasSetup, AtlasSetupConfiguration
+from atlas.atlas.doctype.atlas_instance.atlas_instance import get_live_instance
 from atlas.atlas.object_storage import ObjectStorageError
 from atlas.metal_server.core.atlas_peer import AtlasPeer
 from atlas.metal_server.core.development_gateway import DevelopmentGateway
@@ -287,6 +288,28 @@ def configure_atlas_wireguard(context: CliCtxObj) -> None:
 			frappe.destroy()
 
 
+@click.command("update-atlas-dns-record")
+@click.argument("metal_server")
+@pass_context
+def update_atlas_dns_record(context: CliCtxObj, metal_server: str) -> None:
+	"""Point atlas.<wildcard domain> at the Metal Server that runs the Atlas VM now."""
+	if not context.sites:
+		raise SiteNotSpecifiedError
+
+	for site in context.sites:
+		try:
+			frappe.init(site)
+			frappe.connect()
+			name = get_live_instance(metal_server)
+			if not name:
+				raise click.ClickException(f"Metal Server {metal_server} has no live Atlas Instance")
+			frappe.get_doc("Atlas Instance", name).activate()
+			frappe.db.commit()  # nosemgrep
+			click.echo(f"{site}: the Atlas DNS record points at {metal_server}")
+		finally:
+			frappe.destroy()
+
+
 @click.command("deploy-dev-gateway")
 @click.argument("metal_server")
 @click.option(
@@ -358,4 +381,5 @@ commands = [
 	deploy_dev_gateway,
 	start_dev_listener,
 	import_metal_server,
+	update_atlas_dns_record,
 ]

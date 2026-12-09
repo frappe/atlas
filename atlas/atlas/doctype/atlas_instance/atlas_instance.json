@@ -1,0 +1,170 @@
+{
+ "actions": [],
+ "autoname": "UUID",
+ "creation": "2026-12-08 02:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "instance_section",
+  "metal_server",
+  "role",
+  "node_id",
+  "instance_column",
+  "status",
+  "activated_at",
+  "health_section",
+  "cluster_state",
+  "replication_state",
+  "health_column",
+  "sync_percent",
+  "last_health_check",
+  "failure_section",
+  "failure_message"
+ ],
+ "fields": [
+  {
+   "fieldname": "instance_section",
+   "fieldtype": "Section Break",
+   "label": "Instance"
+  },
+  {
+   "fieldname": "metal_server",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Metal Server",
+   "options": "Metal Server",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "default": "Standby",
+   "fieldname": "role",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Role",
+   "options": "Standby\nActive",
+   "reqd": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "node_id",
+   "fieldtype": "Int",
+   "label": "DRBD Node ID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "instance_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Pending",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Pending\nProvisioning\nReady\nFailed\nArchived",
+   "read_only": 1
+  },
+  {
+   "fieldname": "activated_at",
+   "fieldtype": "Datetime",
+   "label": "Activated At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "health_section",
+   "fieldtype": "Section Break",
+   "label": "Health"
+  },
+  {
+   "description": "Online when the host is in the DRBD majority.",
+   "fieldname": "cluster_state",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Cluster State",
+   "options": "\nOnline\nOffline",
+   "read_only": 1,
+   "show_description_on_click": 1
+  },
+  {
+   "fieldname": "replication_state",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Replication State",
+   "options": "\nUp To Date\nSyncing\nOutdated\nDisconnected\nDiskless",
+   "read_only": 1
+  },
+  {
+   "fieldname": "health_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "sync_percent",
+   "fieldtype": "Percent",
+   "label": "Sync Progress",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_health_check",
+   "fieldtype": "Datetime",
+   "label": "Last Health Check",
+   "read_only": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "failure_section",
+   "fieldtype": "Section Break",
+   "label": "Failure"
+  },
+  {
+   "fieldname": "failure_message",
+   "fieldtype": "Small Text",
+   "label": "Failure",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-09 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Atlas",
+ "name": "Atlas Instance",
+ "naming_rule": "UUID",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [
+  {
+   "color": "Orange",
+   "title": "Pending"
+  },
+  {
+   "color": "Blue",
+   "title": "Provisioning"
+  },
+  {
+   "color": "Green",
+   "title": "Ready"
+  },
+  {
+   "color": "Red",
+   "title": "Failed"
+  },
+  {
+   "color": "Gray",
+   "title": "Archived"
+  }
+ ],
+ "track_changes": 1
+}
