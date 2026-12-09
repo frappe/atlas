@@ -26,6 +26,7 @@ Tests sit beside the code as `test_*.py`.
 | Proxy setup | [Provision a proxy](../networking/http-proxy/provisioning.md) | [Service module](../../atlas/service/SPEC.md) | [Proxy provisioner](../../atlas/service/core/proxy/provisioning.py) |
 | Cargo setup and bucket | [Cargo service](../region/cargo.md) | [Service module](../../atlas/service/SPEC.md) | [Cargo provisioner](../../atlas/service/core/cargo/provisioning.py), [bucket job](../../atlas/service/core/cargo/bucket.py) |
 | IPv6 router setup | [IPv6 router](../networking/ipv6-router.md) | [Service module](../../atlas/service/SPEC.md) | [Router provisioner](../../atlas/service/core/ipv6_router/provisioning.py) |
+| Atlas VM replication | [Replicate the Atlas VM](../region/atlas-vm-cluster.md) | [Settings and providers](../../atlas/atlas/SPEC.md) | [Atlas Instance](../../atlas/atlas/doctype/atlas_instance/), [cluster job](../../atlas/atlas/core/atlas_vm_cluster.py), [host script](../../atlas/scripts/install-atlas-vm-replica.sh), [resize script](../../atlas/scripts/resize-atlas-vm.sh) |
 | Settings and TLS | [Configuration](../region/configuration.md) | [Settings and providers](../../atlas/atlas/SPEC.md) | [Atlas Settings](../../atlas/atlas/doctype/atlas_settings/) |
 | Browser console | [Console access](../compute/console.md) | [VM module](../../atlas/vm/SPEC.md) | [Realtime handlers](../../atlas/realtime/handlers.py) |
 | Scheduled jobs | [Atlas troubleshooting](../operate/atlas.md) | [Atlas app](../../atlas/SPEC.md) | [Hooks](../../atlas/hooks.py) |
