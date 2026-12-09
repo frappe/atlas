@@ -292,7 +292,7 @@ def configure_atlas_wireguard(context: CliCtxObj) -> None:
 @click.argument("metal_server")
 @pass_context
 def update_atlas_dns_record(context: CliCtxObj, metal_server: str) -> None:
-	"""Point atlas.<wildcard domain> at the Metal Server that runs the Atlas VM now."""
+	"""Point atlas.<wildcard domain> and atlas-pilot.<wildcard domain> at the Metal Server that runs the Atlas VM now."""
 	if not context.sites:
 		raise SiteNotSpecifiedError
 
