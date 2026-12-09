@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import time
+import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,13 +22,27 @@ STANDBY_CONNECT_TIMEOUT_SECONDS = 300
 ATLAS_VM_SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "atlas-vm" / "atlas_vm.py"
 HEALTH_COMMAND = "drbdsetup status atlas --json"
 HOST_KEY_COMMAND = "cat /root/.ssh/id_ed25519.pub 2>/dev/null || cat /root/.ssh/id_rsa.pub"
+ATLAS_VM_CONFIGURATION_FILE = "/var/lib/atlas-vm/atlas-vm.toml"
+# The free memory, CPUs and disk space of a host, and the space the disk file uses now.
+HOST_CAPACITY_COMMAND = (
+	"image=$(losetup -nO BACK-FILE /dev/loop42); nproc;"
+	" awk '/MemAvailable/ { print int($2 / 1024) }' /proc/meminfo;"
+	' df --output=avail -BM "$image" | tail -1 | tr -d M; du -BM "$image" | cut -f1 | tr -d M'
+)
 REPLICATION_STATES = {"UpToDate": "Up To Date", "Inconsistent": "Syncing", "Outdated": "Outdated"}
+
+
+@dataclass(frozen=True)
+class AtlasVmSize:
+	vcpu_count: int
+	memory_mib: int
+	disk_gib: int
 
 
 class AtlasVmCluster:
 	"""Run the replica script on the 3 hosts of the live Atlas Instances."""
 
-	def __init__(self) -> None:
+	def __init__(self, for_update: bool = True) -> None:
 		# Locking reads see rows that concurrent inserts and archives committed, and hold them until commit.
 		names = frappe.db.get_values(
 			"Atlas Instance",
@@ -34,10 +50,10 @@ class AtlasVmCluster:
 			"name",
 			order_by="node_id asc",
 			pluck=True,
-			for_update=True,
+			for_update=for_update,
 		)
 		self.instances: list[AtlasInstance] = [
-			frappe.get_doc("Atlas Instance", name, for_update=True) for name in names
+			frappe.get_doc("Atlas Instance", name, for_update=for_update) for name in names
 		]
 		self.active = next((instance for instance in self.instances if instance.role == "Active"), None)
 
@@ -62,6 +78,91 @@ class AtlasVmCluster:
 
 		self._set_final_status({"status": "Ready"})
 
+	def read_size(self) -> AtlasVmSize:
+		configuration = self._read(self.active.get_ssh_runner(), f"cat {ATLAS_VM_CONFIGURATION_FILE}")
+		vm = tomllib.loads(configuration).get("vm", {})
+		if not {"vcpu_count", "memory_mib", "disk_gib"} <= vm.keys():
+			frappe.throw(
+				_("Set vcpu_count, memory_mib and disk_gib in {0} on {1}.").format(
+					ATLAS_VM_CONFIGURATION_FILE, self.active.metal_server
+				)
+			)
+		return AtlasVmSize(vm["vcpu_count"], vm["memory_mib"], vm["disk_gib"])
+
+	def check_can_resize(self) -> None:
+		if not self.is_complete or any(instance.status != "Ready" for instance in self.instances):
+			frappe.throw(_("Resize the Atlas VM when the cluster has 3 Ready instances."))
+		if any(instance.replication_state != "Up To Date" for instance in self.instances):
+			frappe.throw(_("Resize the Atlas VM when every copy of its disk is Up To Date."))
+
+	def check_capacity(self, size: AtlasVmSize) -> None:
+		"""Each host must run the Atlas VM after a failover, so each host needs room for the new size. The same size
+		is valid, so a failed resize can run again."""
+		current = self.read_size()
+		if size.disk_gib < current.disk_gib:
+			frappe.throw(_("The disk can only grow. It is {0} GiB.").format(current.disk_gib))
+
+		for instance in self.instances:
+			self._check_host_capacity(instance, size, current)
+
+	def resize(self, size: AtlasVmSize) -> None:
+		"""Resize the standbys, then the active host. The active host moves the Atlas VM to a standby when the
+		vCPU count or memory size changes."""
+		self.check_can_resize()
+		self._set_live_status({"status": "Provisioning", "failure_message": None})
+		frappe.db.commit()  # nosemgrep
+
+		try:
+			self.check_capacity(size)
+			standbys = [instance for instance in self.instances if instance is not self.active]
+			for instance in [*standbys, self.active]:
+				self._run_resize_script(instance, size)
+		except Exception as error:
+			frappe.log_error(title="Atlas VM resize failed", message=frappe.get_traceback())
+			self._set_final_status({"status": "Failed", "failure_message": str(error)})
+			return
+
+		self._set_final_status({"status": "Ready"})
+
+	def _check_host_capacity(self, instance: AtlasInstance, size: AtlasVmSize, current: AtlasVmSize) -> None:
+		vcpus, memory_available_mib, disk_available_mib, disk_used_mib = map(
+			int, self._read(instance.get_ssh_runner(), HOST_CAPACITY_COMMAND).split()
+		)
+		if instance.role == "Active":
+			memory_available_mib += current.memory_mib
+		disk_needed_mib = size.disk_gib * 1024 - disk_used_mib
+
+		if size.vcpu_count > vcpus:
+			frappe.throw(_("{0} has {1} CPUs.").format(instance.metal_server, vcpus))
+		if size.memory_mib > memory_available_mib:
+			frappe.throw(
+				_("{0} has {1} MiB of memory for the Atlas VM.").format(
+					instance.metal_server, memory_available_mib
+				)
+			)
+		if size.disk_gib > current.disk_gib and disk_needed_mib > disk_available_mib:
+			frappe.throw(
+				_("{0} needs {1} MiB of free disk space and has {2} MiB.").format(
+					instance.metal_server, disk_needed_mib, disk_available_mib
+				)
+			)
+
+	def _run_resize_script(self, instance: AtlasInstance, size: AtlasVmSize) -> None:
+		result = instance.get_ssh_runner().run_script(
+			"resize-atlas-vm.sh",
+			data={
+				"ATLAS_VM_SCRIPT": ATLAS_VM_SCRIPT.read_text(),
+				"VCPU_COUNT": size.vcpu_count,
+				"MEMORY_MIB": size.memory_mib,
+				"DISK_GIB": size.disk_gib,
+			},
+			timeout_seconds=SCRIPT_TIMEOUT_SECONDS,
+		)
+		if not result.is_success:
+			frappe.throw(
+				_("resize-atlas-vm.sh failed on {0}: {1}").format(instance.metal_server, result.output[-500:])
+			)
+
 	def _run_scripts(self) -> None:
 		runners = {instance.name: instance.get_ssh_runner() for instance in self.instances}
 		active_runner = runners[self.active.name]
@@ -82,7 +183,7 @@ class AtlasVmCluster:
 				for instance in self.instances
 			),
 			"ATLAS_VM_SCRIPT": ATLAS_VM_SCRIPT.read_text(),
-			"ATLAS_VM_CONFIGURATION": self._read(active_runner, "cat /var/lib/atlas-vm/atlas-vm.toml"),
+			"ATLAS_VM_CONFIGURATION": self._read(active_runner, f"cat {ATLAS_VM_CONFIGURATION_FILE}"),
 			"VM_TRUSTED_KEYS": "\n".join(self._read(runner, HOST_KEY_COMMAND) for runner in runners.values()),
 		}
 		standbys = [instance for instance in self.instances if instance is not self.active]

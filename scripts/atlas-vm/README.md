@@ -54,7 +54,7 @@ sudo atlas-vm logs --setup --follow
 sudo atlas-vm restart
 sudo atlas-vm setup                         # Apply the configuration again.
 sudo atlas-vm reset-password pilot          # Use site for the site password.
-sudo atlas-vm resize --vcpu 8 --disk 60     # This restarts the VM. A disk can only grow.
+sudo atlas-vm resize --vcpu 8 --disk 60     # This restarts the VM. A disk can only grow. On a cluster, resize from Atlas.
 ```
 
 `atlas-vm setup` updates credentials and other mutable values. It also fast-forwards the Atlas app to the configured branch, migrates the site, and restarts the bench. It stops if the configuration changes a region or provider value after provider setup.

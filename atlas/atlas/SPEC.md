@@ -20,7 +20,7 @@ Behavior: [provider guide](../../docs/region/provider-guide.md), [configuration]
 | `certificate` | Authorities, certificates, and keys |
 | `tls.metal` | Regional Metal authority and node certificates |
 | `SSHTask` (DocType) | One SSH command for a host or VM |
-| `AtlasInstance` (DocType), `atlas_vm_cluster` | One host of the replicated Atlas VM, and the job that installs the 3 hosts. See [replicate the Atlas VM](../../docs/region/atlas-vm-cluster.md). |
+| `AtlasInstance` (DocType), `atlas_vm_cluster` | One host of the replicated Atlas VM, and the jobs that install and resize the 3 hosts. See [replicate the Atlas VM](../../docs/region/atlas-vm-cluster.md). |
 | `ssh`, `parsing` | Host access and strict input parsing |
 | `mesh_address`, `object_storage` | Mesh addressing and object storage |
 

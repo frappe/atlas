@@ -1,15 +1,19 @@
 from __future__ import annotations
 
+from dataclasses import asdict
+
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import now_datetime
+from frappe.utils import cint, now_datetime
+from frappe.utils.background_jobs import is_job_enqueued
 
 from atlas.atlas.core.atlas_vm_cluster import (
 	CLUSTER_SIZE,
 	COMMAND_TIMEOUT_SECONDS,
 	HEALTH_COMMAND,
 	AtlasVmCluster,
+	AtlasVmSize,
 	read_replica_health,
 )
 from atlas.atlas.core.dns_providers.base import DnsRecord
@@ -141,6 +145,39 @@ def get_live_instance(metal_server: str) -> str | None:
 
 def configure_atlas_vm_cluster() -> None:
 	AtlasVmCluster().configure()
+
+
+@frappe.whitelist(methods=["GET"])
+def get_atlas_vm_size() -> dict[str, int]:
+	frappe.has_permission("Atlas Instance", ptype="read", throw=True)
+	return asdict(AtlasVmCluster(for_update=False).read_size())
+
+
+@frappe.whitelist(methods=["POST"])
+def resize_atlas_vm(vcpu_count: int, memory_mib: int, disk_gib: int) -> None:
+	"""Check that every host has room, then resize in a job. Plain reads keep row locks off the SSH checks."""
+	frappe.has_permission("Atlas Instance", ptype="write", throw=True)
+	size = AtlasVmSize(cint(vcpu_count), cint(memory_mib), cint(disk_gib))
+	if min(size.vcpu_count, size.memory_mib, size.disk_gib) < 1:
+		frappe.throw(_("Give a vCPU count, memory size and disk size above 0."))
+	if is_job_enqueued(CLUSTER_JOB_ID):
+		frappe.throw(_("A cluster job runs. Try again when it ends."))
+
+	cluster = AtlasVmCluster(for_update=False)
+	cluster.check_can_resize()
+	cluster.check_capacity(size)
+	frappe.enqueue(
+		resize_atlas_vm_cluster,
+		queue="long",
+		job_id=CLUSTER_JOB_ID,
+		deduplicate=True,
+		enqueue_after_commit=True,
+		**asdict(size),
+	)
+
+
+def resize_atlas_vm_cluster(vcpu_count: int, memory_mib: int, disk_gib: int) -> None:
+	AtlasVmCluster().resize(AtlasVmSize(vcpu_count, memory_mib, disk_gib))
 
 
 def sync_atlas_instance_health() -> None:
