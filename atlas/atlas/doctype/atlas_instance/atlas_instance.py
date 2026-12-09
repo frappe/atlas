@@ -22,7 +22,7 @@ from atlas.atlas.core.ssh import SSHRunner
 CLUSTER_JOB_ID = "atlas-vm-cluster-configure"
 # The Atlas site and the Pilot admin of the Atlas VM.
 ATLAS_DNS_LABELS = ("atlas", "atlas-pilot")
-ATLAS_DNS_TTL_SECONDS = 60
+ATLAS_DNS_TTL_SECONDS = 180
 
 
 class AtlasInstance(Document):
