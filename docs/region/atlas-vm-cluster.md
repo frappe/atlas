@@ -50,9 +50,9 @@ When a standby stops, writes on the active host pause for about 2 to 4 seconds u
 
 ## How clients find the active host
 
-Atlas owns the DNS record `atlas.<wildcard domain>`. It is an A record with the public IPv4 address of the active host and a TTL of 60 seconds. Point the Atlas site name to it with a CNAME record one time.
+Atlas owns the DNS records `atlas.<wildcard domain>` and `atlas-pilot.<wildcard domain>`, the Pilot admin of the Atlas VM. Each is an A record with the public IPv4 address of the active host and a TTL of 180 seconds. Point the Atlas site name to it with a CNAME record one time.
 
-After the Atlas VM starts, systemd starts `atlas-vm-dns.service` on the same host. The unit runs `atlas-vm update-dns <Metal Server>`. That command runs `update-atlas-dns-record <Metal Server>` in the Atlas VM and tries again for 5 minutes while the bench starts. Atlas reads the address from the Metal Server, writes the record with the Route53 key in Atlas Settings, and marks the Atlas Instance `Active`. The hosts keep no DNS key.
+After the Atlas VM starts, systemd starts `atlas-vm-dns.service` on the same host. The unit runs `atlas-vm update-dns <Metal Server>`. That command runs `update-atlas-dns-record <Metal Server>` in the Atlas VM and tries again for 5 minutes while the bench starts. Atlas reads the address from the Metal Server, writes the records with the Route53 key in Atlas Settings, and marks the Atlas Instance `Active`. The hosts keep no DNS key.
 
 Only one Atlas VM can run, so only the Atlas on the active host can write the record. A failed DNS update does not stop or move the Atlas VM.
 
