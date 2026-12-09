@@ -20,7 +20,8 @@ from atlas.atlas.core.dns_providers.base import DnsRecord
 from atlas.atlas.core.ssh import SSHRunner
 
 CLUSTER_JOB_ID = "atlas-vm-cluster-configure"
-ATLAS_DNS_LABEL = "atlas"
+# The Atlas site and the Pilot admin of the Atlas VM.
+ATLAS_DNS_LABELS = ("atlas", "atlas-pilot")
 ATLAS_DNS_TTL_SECONDS = 60
 
 
@@ -97,7 +98,7 @@ class AtlasInstance(Document):
 		self.db_set("status", "Archived")
 
 	def activate(self) -> None:
-		"""Point the Atlas DNS record at this host and mark it active. `atlas-vm update-dns` calls it after the Atlas VM starts here."""
+		"""Point the Atlas DNS records at this host and mark it active. `atlas-vm update-dns` calls it after the Atlas VM starts here."""
 		if self.status == "Archived":
 			frappe.throw(_("{0} is archived.").format(self.name))
 		address = frappe.db.get_value("Metal Server", self.metal_server, "public_ipv4_address")
@@ -107,9 +108,8 @@ class AtlasInstance(Document):
 		settings = frappe.get_single("Atlas Settings")
 		settings.dns_provider_controller.upsert_records(
 			[
-				DnsRecord(
-					f"{ATLAS_DNS_LABEL}.{settings.wildcard_domain}", "A", [address], ATLAS_DNS_TTL_SECONDS
-				)
+				DnsRecord(f"{label}.{settings.wildcard_domain}", "A", [address], ATLAS_DNS_TTL_SECONDS)
+				for label in ATLAS_DNS_LABELS
 			]
 		)
 		self._mark_active()
