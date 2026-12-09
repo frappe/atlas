@@ -59,7 +59,7 @@ async function showResizeDialog(frm) {
 				reqd: 1,
 				default: size.memory_mib,
 				description: __(
-					"A new vCPU count or memory size moves the Atlas VM to a standby. Atlas stops for a few seconds."
+					"A new vCPU count or memory size restarts the Atlas VM on a standby."
 				),
 			},
 			{
@@ -68,7 +68,7 @@ async function showResizeDialog(frm) {
 				label: __("Disk (GiB)"),
 				reqd: 1,
 				default: size.disk_gib,
-				description: __("The disk can only grow. It grows while the Atlas VM runs."),
+				description: __("The disk can only grow. It grows without a restart."),
 			},
 		],
 		(values) =>
