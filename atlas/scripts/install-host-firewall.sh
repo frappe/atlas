@@ -47,6 +47,8 @@ table inet atlas_host {
 		iifname "$MESH_UPLINK_INTERFACE" ip saddr $PRIVATE_NETWORK_CIDR tcp dport { 9001, 9002 } accept
 		# Recovery path when wg0 is down.
 		iifname "$MESH_UPLINK_INTERFACE" ip saddr $PRIVATE_NETWORK_CIDR tcp dport 22 accept
+		# DRBD replication of the Atlas VM disk.
+		iifname "$MESH_UPLINK_INTERFACE" ip saddr $PRIVATE_NETWORK_CIDR tcp dport 7789 accept
 	}
 }
 EOF

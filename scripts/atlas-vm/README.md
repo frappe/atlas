@@ -54,7 +54,7 @@ sudo atlas-vm logs --setup --follow
 sudo atlas-vm restart
 sudo atlas-vm setup                         # Apply the configuration again.
 sudo atlas-vm reset-password pilot          # Use site for the site password.
-sudo atlas-vm resize --vcpu 8 --disk 60     # This restarts the VM. A disk can only grow.
+sudo atlas-vm resize --vcpu 8 --disk 60     # This restarts the VM. A disk can only grow. On a cluster, resize from Atlas.
 ```
 
 `atlas-vm setup` updates credentials and other mutable values. It also fast-forwards the Atlas app to the configured branch, migrates the site, and restarts the bench. It stops if the configuration changes a region or provider value after provider setup.
@@ -66,6 +66,10 @@ AWS uses one subnet in one availability zone, so a public IPv6 block can move to
 `atlas-vm stop` and a host shutdown send Ctrl+Alt+Del to the guest, so the guest shuts down cleanly before Firecracker exits. systemd starts the VM again 5 seconds after a guest reboot or a Firecracker crash. Only `atlas-vm stop` keeps it stopped.
 
 The VM answers on host port 2222. In Atlas mode, host ports 80 and 443 also reach it. Gateway mode forwards UDP port 51821 to its WireGuard interface.
+
+## Replicate the VM
+
+The VM disk is a file under DRBD, so Atlas can replicate it to 2 standby hosts. drbd-reactor starts the VM on the DRBD primary. See [replicate the Atlas VM](../../docs/region/atlas-vm-cluster.md).
 
 ## Delete the VM
 
