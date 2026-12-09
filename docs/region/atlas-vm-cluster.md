@@ -29,7 +29,9 @@ The disk is the file `/var/lib/atlas-vm/atlas/rootfs.ext4` on the root file syst
 
 `atlas-vm create` always puts the disk under DRBD, with the host alone. So a region without replication also runs DRBD and drbd-reactor, and Atlas can add standbys while the Atlas VM runs. The file is 128 MiB larger than `disk_gib`, because DRBD keeps its metadata at the end of the disk.
 
-`atlas-vm start` and `stop` enable and disable drbd-reactor on the host. On a cluster, `atlas-vm stop` on the active host moves the Atlas VM to a standby. The host does not run the Atlas VM again until you run `atlas-vm start` on it. `atlas-vm resize` refuses to run on a cluster.
+`atlas-vm start` and `stop` enable and disable drbd-reactor on the host. On a cluster, `atlas-vm stop` on the active host moves the Atlas VM to a standby. The host does not run the Atlas VM again until you run `atlas-vm start` on it.
+
+`atlas-vm resize` refuses to run on a cluster. Use [Resize the Atlas VM](#resize-the-atlas-vm) instead.
 
 ## What failover costs
 
@@ -103,6 +105,27 @@ A job reads `drbdsetup status atlas --json` on each `Ready` or `Failed` instance
 | Cluster State | `Online` when the host is in the DRBD majority. `Offline` when it is not or SSH fails. |
 | Replication State | The local DRBD disk: `Up To Date`, `Syncing`, `Outdated` or `Diskless`. `Disconnected` when the disk is up to date but a peer is missing. |
 | Sync Progress | The lowest percent in sync of the peers. |
+
+## Resize the Atlas VM
+
+Open any Atlas Instance of a complete cluster and click **Actions** > **Resize Atlas VM**. The dialog shows the current vCPU count, memory size and disk size from `atlas-vm.toml` on the active host.
+
+Atlas checks these conditions before it changes a host:
+
+| Check | Condition |
+|---|---|
+| Cluster | 3 instances, all `Ready` and `Up To Date` |
+| Disk | The disk can only grow. When it grows, each host has enough free space for the full disk file. |
+| vCPUs | Not more than the CPUs of each host |
+| Memory | Not more than the available memory of each host. The active host also counts the memory of the running Atlas VM. |
+
+When the checks pass, a job runs `resize-atlas-vm.sh` on the 2 standbys, then on the active host. The script runs `atlas-vm set-size`, which writes the new size to `atlas-vm.toml` and grows the disk file. On the active host, DRBD then grows the disk, Firecracker reads the new size, and `resize2fs` grows the file system while the Atlas VM runs.
+
+Firecracker sets the vCPU count and memory size at boot. `atlas-vm set-size` on the active host compares them with the running Atlas VM. When they differ, it waits until the standbys have synced the new disk space. Then, 30 seconds later, `drbd-reactorctl evict` moves the Atlas VM to a standby, which boots it with the new size.
+
+The delay lets the job, which runs in the Atlas VM, end first. Do not start another cluster job until the failover ends. In tests, writes paused for 4 to 6 seconds and no acknowledged write was lost.
+
+When the job fails, the instances show `Failed` and the hosts can have different sizes. Fix the cause and run **Configure Cluster**, which copies `atlas-vm.toml` from the active host to the standbys. Then resize again. A resize to the same size is valid, and it finishes the steps that did not run.
 
 ## Recover a lost host
 

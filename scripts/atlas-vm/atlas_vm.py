@@ -937,6 +937,24 @@ WantedBy=multi-user.target
 			write_file(DISABLED_REACTOR_FILE, REACTOR_CONFIGURATION)
 		run(["systemctl", "enable", "--now", "--quiet", "drbd-reactor"])
 
+	def schedule_failover(self) -> None:
+		"""Move the VM to a standby in 30 seconds, so the Atlas job that runs this ends first. A standby takes over
+		only with an up-to-date disk, so a grown disk syncs its new space first."""
+		run(["drbdsetup", "wait-sync-resource", DRBD_RESOURCE])
+		run(
+			[
+				"systemd-run",
+				"--unit",
+				"atlas-vm-failover",
+				"--collect",
+				"--on-active=30",
+				"drbd-reactorctl",
+				"evict",
+				DRBD_RESOURCE,
+			]
+		)
+		step("the VM moves to a standby in 30 seconds")
+
 	def disable_reactor(self) -> None:
 		"""Stop the VM here and demote the disk. On a cluster, a standby takes over."""
 		run(["drbd-reactorctl", "disable", "--now", DRBD_RESOURCE])
@@ -964,9 +982,14 @@ WantedBy={SERVICE_NAME}
 		run(["systemctl", "enable", "--quiet", DNS_UNIT_FILE.name])
 
 	def grow(self) -> None:
-		run(["truncate", "-s", f"{self.size_mib}M", str(self.image)])
-		run(["losetup", "-c", str(LOOP_DEVICE)])
+		self.grow_file()
 		run(["drbdadm", "resize", DRBD_RESOURCE])
+
+	def grow_file(self) -> None:
+		"""DRBD grows to the smallest disk of its hosts, so every host grows its file before the primary resizes."""
+		if self.image.stat().st_size < self.size_mib * 1024**2:
+			run(["truncate", "-s", f"{self.size_mib}M", str(self.image)])
+		run(["losetup", "-c", str(LOOP_DEVICE)])
 
 	def remove(self) -> None:
 		"""Take the disk out of DRBD. The disk file stays."""
@@ -1080,7 +1103,8 @@ class VirtualMachine:
 		return self.run_in_guest(f"su - {self.settings.bench_user} -c {shlex.quote(command)}")
 
 	def run_in_guest(self, command: str) -> int:
-		return subprocess.run(self.ssh_arguments([command])).returncode
+		"""ssh would read the rest of a script that pipes into a calling shell, so it gets no input."""
+		return subprocess.run(self.ssh_arguments([command]), stdin=subprocess.DEVNULL).returncode
 
 	def write_network_script(self) -> None:
 		forwards = " ".join(f"{host}:{guest}" for host, guest in self.port_forwards)
@@ -1200,6 +1224,27 @@ WantedBy=multi-user.target
 			run(["systemctl", "start", SERVICE_NAME])
 		step(f"wait for Secure Shell on port {self.settings.ssh_port}")
 		self.wait_for_ssh(console)
+
+	def grow_running_disk(self) -> None:
+		"""A patched drive makes Firecracker read the disk size again, so the guest grows without a restart."""
+		run(["drbdadm", "resize", DRBD_RESOURCE])
+		self.call_api("PATCH", "drives/rootfs", {"drive_id": "rootfs", "path_on_host": str(DRBD_DEVICE)})
+		if self.run_in_guest("resize2fs /dev/vda") != 0:
+			raise AtlasVmError("resize2fs failed in the guest; the VM runs with the old file system size")
+
+	def has_new_machine_size(self) -> bool:
+		running = json.loads(self.call_api("GET", "machine-config"))
+		return (running.get("vcpu_count"), running.get("mem_size_mib")) != (
+			self.settings.vcpu_count,
+			self.settings.memory_mib,
+		)
+
+	def call_api(self, method: str, path: str, body: dict[str, str] | None = None) -> str:
+		"""Call the Firecracker API of the running VM and return the response body."""
+		arguments = ["curl", "-fsS", "--unix-socket", str(self.paths.api_socket), "-X", method]
+		if body is not None:
+			arguments += ["-H", "Content-Type: application/json", "-d", json.dumps(body)]
+		return run([*arguments, f"http://localhost/{path}"], capture_output=True, text=True).stdout
 
 	def grow_disk(self) -> None:
 		if self.replicated_disk.is_configured:
@@ -1610,19 +1655,11 @@ def command_resize(machine: VirtualMachine, arguments: argparse.Namespace) -> No
 	if not machine.is_created:
 		raise AtlasVmError(f"no VM in {machine.paths.vm_directory}; run: atlas-vm create")
 	if machine.replicated_disk.peer_count:
-		raise AtlasVmError("atlas-vm cannot resize a VM with DRBD peers")
+		raise AtlasVmError(
+			"atlas-vm cannot resize a VM with DRBD peers; resize it from an Atlas Instance in Atlas"
+		)
 
-	changes: dict[str, int] = {}
-	if arguments.vcpu and arguments.vcpu != settings.vcpu_count:
-		changes["vcpu_count"] = arguments.vcpu
-	if arguments.memory and arguments.memory != settings.memory_mib:
-		changes["memory_mib"] = arguments.memory
-	if arguments.disk and arguments.disk != settings.disk_gib:
-		if arguments.disk < settings.disk_gib:
-			raise AtlasVmError(
-				f"a disk can only grow; it is {settings.disk_gib}G and cannot become {arguments.disk}G"
-			)
-		changes["disk_gib"] = arguments.disk
+	changes = read_size_changes(arguments, settings)
 	if not changes:
 		raise AtlasVmError("give a new --vcpu, --memory, or --disk value that differs from the current one")
 
@@ -1651,6 +1688,38 @@ def command_resize(machine: VirtualMachine, arguments: argparse.Namespace) -> No
 		if machine.run_in_guest("resize2fs /dev/vda") != 0:
 			raise AtlasVmError("resize2fs failed in the guest; the VM runs with the old file system size")
 	command_status(machine, arguments)
+
+
+def command_set_size(machine: VirtualMachine, arguments: argparse.Namespace) -> None:
+	"""Atlas runs this on each host of a cluster, the active host last. The disk grows while the VM runs.
+	Firecracker sets the vCPU count and memory size at boot, so a new value moves the VM to a standby."""
+	if not machine.replicated_disk.is_configured:
+		raise AtlasVmError("set-size needs a DRBD disk; use: atlas-vm resize")
+
+	changes = read_size_changes(arguments, machine.settings)
+	if changes:
+		machine.settings.update_sizes(changes)
+	machine.write_configuration()
+	machine.replicated_disk.grow_file()
+	if machine.is_running:
+		machine.grow_running_disk()
+		if machine.has_new_machine_size():
+			machine.replicated_disk.schedule_failover()
+
+
+def read_size_changes(arguments: argparse.Namespace, settings: Settings) -> dict[str, int]:
+	changes: dict[str, int] = {}
+	if arguments.vcpu and arguments.vcpu != settings.vcpu_count:
+		changes["vcpu_count"] = arguments.vcpu
+	if arguments.memory and arguments.memory != settings.memory_mib:
+		changes["memory_mib"] = arguments.memory
+	if arguments.disk and arguments.disk != settings.disk_gib:
+		if arguments.disk < settings.disk_gib:
+			raise AtlasVmError(
+				f"a disk can only grow; it is {settings.disk_gib}G and cannot become {arguments.disk}G"
+			)
+		changes["disk_gib"] = arguments.disk
+	return changes
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1727,6 +1796,13 @@ def build_parser() -> argparse.ArgumentParser:
 	resize.add_argument("--disk", type=int, help="new disk size in GiB; a disk can only grow")
 	resize.add_argument("--yes", action="store_true", help="do not ask for confirmation")
 	resize.set_defaults(handler=command_resize)
+	set_size = subparsers.add_parser(
+		"set-size", help="set the size on one host of a DRBD cluster; Atlas runs it on each host"
+	)
+	set_size.add_argument("--vcpu", type=int, help="new vCPU count, used at the next VM start")
+	set_size.add_argument("--memory", type=int, help="new memory size in MiB, used at the next VM start")
+	set_size.add_argument("--disk", type=int, help="new disk size in GiB; it grows while the VM runs")
+	set_size.set_defaults(handler=command_set_size)
 	destroy = subparsers.add_parser("destroy", help="stop the VM and delete every file it owns")
 	destroy.add_argument("--force", action="store_true", help="do not ask for confirmation")
 	destroy.add_argument(
