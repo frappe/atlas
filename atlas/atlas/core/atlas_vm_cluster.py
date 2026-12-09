@@ -125,8 +125,8 @@ class AtlasVmCluster:
 		self._set_final_status({"status": "Ready"})
 
 	def _check_host_capacity(self, instance: AtlasInstance, size: AtlasVmSize, current: AtlasVmSize) -> None:
-		vcpus, memory_available_mib, disk_available_mib, disk_used_mib = map(
-			int, self._read(instance.get_ssh_runner(), HOST_CAPACITY_COMMAND).split()
+		vcpus, memory_available_mib, disk_available_mib, disk_used_mib = (
+			int(value) for value in self._read(instance.get_ssh_runner(), HOST_CAPACITY_COMMAND).split()
 		)
 		if instance.role == "Active":
 			memory_available_mib += current.memory_mib

@@ -830,7 +830,9 @@ class ClusterHost:
 	@classmethod
 	def parse(cls, text: str) -> list[ClusterHost]:
 		hosts = []
-		for line in filter(None, map(str.strip, text.splitlines())):
+		for line in (line.strip() for line in text.splitlines()):
+			if not line:
+				continue
 			match = re.fullmatch(r"(\S+)\s+(\S+)\s+(\d+)", line)
 			if not match:
 				raise AtlasVmError(f"a cluster host needs a name, an address and a node ID: {line!r}")
