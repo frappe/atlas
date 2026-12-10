@@ -82,9 +82,19 @@ The HTTP and stream workers use separate maps. A custom-domain change passes thr
 
 ## Waking VMs
 
+OpenResty waits 3 seconds to connect to a site VM. A [sleepy VM](../../compute/sleepy-vms.md) wakes during this wait. A VM that does not exist fails quickly and does not hold a connection.
+
 When OpenResty cannot connect to a site VM, it treats the VM as waking up. It returns `503` with `Retry-After: 3`, `Cache-Control: no-store` and `X-Atlas-Waking: 1`. A browser `GET` or `HEAD` request that accepts `text/html` gets a "Your machine is waking up" page. The page checks the site every 3 seconds. It reloads when a response comes without `X-Atlas-Waking`. Other requests get a plain-text body with the same message.
 
 A VM that accepts the connection and then fails or times out keeps the normal `502` or `504` from OpenResty. The same applies to the control daemon on `127.0.0.1:9000`. Custom-domain HTTPS has no waking page because OpenResty does not decrypt that traffic.
+
+| Timeout | Value | Applies to |
+| --- | --- | --- |
+| `proxy_connect_timeout` | `3s` | HTTP connections to a site VM. |
+| `proxy_connect_timeout` | `5s` | Stream connections for custom-domain HTTPS. |
+| `preread_timeout` | `5s` | The TLS ClientHello on port `443`. |
+| `client_header_timeout` | `10s` | The request headers from a client. |
+| `proxy_read_timeout` | `600s` | The response from a VM, `3600s` for `/socket.io`. |
 
 ## Route state
 
