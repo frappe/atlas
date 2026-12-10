@@ -80,6 +80,12 @@ OpenResty sends an HTTP-01 challenge for a custom domain to the site VM on port 
 
 The HTTP and stream workers use separate maps. A custom-domain change passes through the private SNI bridge so both workers receive the same state.
 
+## Waking VMs
+
+When OpenResty cannot connect to a site VM, it treats the VM as waking up. It returns `503` with `Retry-After: 3`, `Cache-Control: no-store` and `X-Atlas-Waking: 1`. A browser `GET` or `HEAD` request that accepts `text/html` gets a "Your machine is waking up" page. The page checks the site every 3 seconds. It reloads when a response comes without `X-Atlas-Waking`. Other requests get a plain-text body with the same message.
+
+A VM that accepts the connection and then fails or times out keeps the normal `502` or `504` from OpenResty. The same applies to the control daemon on `127.0.0.1:9000`. Custom-domain HTTPS has no waking page because OpenResty does not decrypt that traffic.
+
 ## Route state
 
 OpenResty writes its live maps below `/var/lib/nginx` after a short delay:

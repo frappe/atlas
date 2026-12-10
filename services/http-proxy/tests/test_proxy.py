@@ -369,15 +369,24 @@ def test_socketio_upgrade():
 
 
 def test_dead_upstream_does_not_wedge_proxy():
-	"""One dead upstream must fail its own request and wedge nothing else.
-
-	Status 0 means curl hit --max-time first on a dropped SYN.
-	"""
+	"""One dead upstream must fail its own request within the connect timeout and wedge nothing else."""
 	set_site("dead", "fd00:a71a:5::dead")
-	status, _, _ = fetch("dead", extra=["--max-time", "8"])
-	assert status in (0, 502, 504), f"dead upstream gave {status}, expected gateway error/timeout"
+	status, body, headers = fetch("dead", extra=["--max-time", "8"])
+	assert status == 503, f"dead upstream gave {status}, expected the waking 503"
+	assert "retry-after: 3" in headers.lower()
+	assert "waking up" in body
 	set_site("acme", VM_A)
 	assert "upstream=vm-a" in fetch("acme")[1]
+
+
+@pytest.mark.parametrize("scheme", ["https", "http"])
+def test_dead_upstream_serves_the_waking_page_to_a_browser(scheme: str):
+	set_site("dead", "fd00:a71a:5::dead")
+	status, body, headers = fetch("dead", scheme=scheme, extra=["--max-time", "8", "-H", "Accept: text/html"])
+	assert status == 503
+	assert "Your machine is waking up" in body
+	assert "cache-control: no-store" in headers.lower()
+	assert "x-atlas-waking: 1" in headers.lower()
 
 
 def test_tls11_refused():
@@ -687,9 +696,10 @@ def test_non_v6_address_fails_clean():
 def test_misbehaving_upstream_502_not_crash():
 	"""vm-bad picks its failure mode from the forwarded Host. See misbehave.py."""
 	set_site("garbage", VM_BAD)
-	status, body, _ = fetch("garbage", extra=["--max-time", "8"])
+	status, body, _ = fetch("garbage", extra=["--max-time", "8", "-H", "Accept: text/html"])
 	assert status == 0 or status >= 500, f"garbage upstream gave {status}"
 	assert "upstream=" not in body
+	assert "waking up" not in body, "a connected upstream must keep the nginx error"
 	# The truncated mode sends a correct status line but a short body, thus the read
 	# of the client fails even when a status arrives.
 	set_site("truncated", VM_BAD)
