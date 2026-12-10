@@ -389,6 +389,14 @@ def test_dead_upstream_serves_the_waking_page_to_a_browser(scheme: str):
 	assert "x-atlas-waking: 1" in headers.lower()
 
 
+def test_a_live_vm_response_has_no_waking_header():
+	"""The waking page reloads on the first response without X-Atlas-Waking."""
+	set_site("acme", VM_A)
+	status, _, headers = fetch("acme", extra=["-H", "Accept: text/html"])
+	assert status == 200
+	assert "x-atlas-waking" not in headers.lower()
+
+
 def test_tls11_refused():
 	"""--tls-max stops curl from falling back up to a permitted version."""
 	host = f"acme.{ZONE}"
