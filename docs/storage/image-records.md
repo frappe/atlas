@@ -24,7 +24,11 @@ In Desk, use **Dangerous Actions > Change Kernel** on the VM form. The VM **Kern
 
 Metal stores the new kernel and restarts the VM at once. The restart is a cold boot, so the VM loses its memory state, and a sleeping VM loses its sleep checkpoint. Metal rejects the change with 409 when the VM is stopped, and with `in_rescue_mode` while rescue mode is enabled.
 
-The kernel modules stay on the VM disk. Docker, and eBPF tools that need kernel headers, fail until the guest installs the modules for the new kernel:
+The new kernel has no modules on the VM disk. On boot, the `atlas-kernel-modules` unit of an Ubuntu 24.04 or 26.04 image installs `linux-modules-<version>` from the Ubuntu archive before Docker and containerd start.
+
+The unit needs network access, and the archive must still list that version. If the install fails, `systemctl status atlas-kernel-modules` shows the reason.
+
+An older image does not have this unit. Docker, eBPF tools and the guest agent fail until the guest installs the modules:
 
 ```sh
 sudo apt-get install --no-install-recommends linux-modules-7.0.0-44-generic
