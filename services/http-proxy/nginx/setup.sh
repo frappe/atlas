@@ -77,8 +77,10 @@ install -m 0644 "$SERVICE_DIR/nginx/lua/stream/sni_router.lua"      "$LUA_DIR/sn
 install -m 0644 "$SERVICE_DIR/nginx/lua/stream/sni_persist.lua"     "$LUA_DIR/sni_persist.lua"
 install -m 0644 "$SERVICE_DIR/nginx/lua/http/unconfigured.lua"    "$LUA_DIR/unconfigured.lua"
 install -m 0644 "$SERVICE_DIR/nginx/lua/http/auto_proxy.lua"      "$LUA_DIR/auto_proxy.lua"
+install -m 0644 "$SERVICE_DIR/nginx/lua/http/waking.lua"          "$LUA_DIR/waking.lua"
 install -m 0644 "$SERVICE_DIR/nginx/pages/not_found.html" "$HTML_DIR/not_found.html"
 install -m 0644 "$SERVICE_DIR/nginx/pages/domain_unconfigured.html" "$HTML_DIR/domain_unconfigured.html"
+install -m 0644 "$SERVICE_DIR/nginx/pages/waking.html" "$HTML_DIR/waking.html"
 
 # Install the control daemon into its own isolated Python environment.
 curl -fsSL "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x${DEADSNAKES_KEY}" \
