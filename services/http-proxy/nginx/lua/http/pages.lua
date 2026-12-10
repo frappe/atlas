@@ -4,6 +4,7 @@ local ROOT = "/usr/share/nginx/html/"
 local FALLBACK = {
 	not_found = "Site not found.\n",
 	domain_unconfigured = "Domain not configured.\n",
+	waking = "The virtual machine is waking up.\n",
 }
 
 local cache = {}
