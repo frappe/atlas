@@ -42,8 +42,8 @@ if not address then
 	return pages.serve("not_found", ngx.HTTP_NOT_FOUND)
 end
 
-if address == "-" then
-	return pages.serve("not_found", ngx.HTTP_SERVICE_UNAVAILABLE)
+if pages.is_site_state(address) then
+	return pages.serve_site_state(address)
 end
 
 ngx.var.vm_upstream = "http://[" .. address .. "]:80"

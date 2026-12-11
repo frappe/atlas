@@ -25,7 +25,15 @@ The control daemon rejects `proxy` and every `proxy-*` site key. This rule keeps
 
 `/var/lib/nginx/region` stores the wildcard zone without `*.`. A host exactly one label below this zone uses the site map. For example, `erp.par-1.example.com` reads the `erp` key.
 
-The wildcard certificate covers site HTTPS traffic. An address of `-` returns `503` for that site.
+The wildcard certificate covers site HTTPS traffic. A site map value can also name a site state instead of a VM address. OpenResty then answers the site itself, so no request reaches a VM and a sleeping VM stays asleep.
+
+| Value | Status | Page |
+| --- | --- | --- |
+| `-` | `503` | "Site not found" |
+| `closed` | `503` | "This free trial has ended", for a site whose free trial ended and that its admin can still keep |
+| `deleted` | `410` | "This site was deleted", for a site whose server is terminated while its name stays reserved |
+
+The `closed` and `deleted` pages never assume that the visitor owns the site. They say what the site's admin can do in Frappe Cloud, so a person who only uses the site knows who to ask. Both pages link to Frappe Cloud and to support. A custom-domain address cannot be a site state, so the admin API refuses these values for a domain.
 
 ## Auto proxy traffic
 

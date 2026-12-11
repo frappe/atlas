@@ -1,4 +1,5 @@
 local cjson = require("cjson.safe")
+local pages = require("pages")
 local persist = require("persist")
 local domains_http_persist = require("domains_http_persist")
 
@@ -129,7 +130,7 @@ local function full_map(method, dict, store, error_message, bridge, count_key)
 	end
 	if bridge then
 		for _, address in pairs(desired) do
-			if address == "" or address == "-" then
+			if address == "" or pages.is_site_state(address) then
 				return send_json(400, { error = "domain addresses cannot be tombstones" })
 			end
 		end
@@ -156,7 +157,7 @@ local function one_mapping(method, dict, store, key, kind, bridge, count_key)
 		if not address then
 			return send_json(400, { error = err })
 		end
-		if bridge and address == "-" then
+		if bridge and pages.is_site_state(address) then
 			return send_json(400, { error = "domain addresses cannot be tombstones" })
 		end
 		if bridge then

@@ -81,6 +81,8 @@ install -m 0644 "$SERVICE_DIR/nginx/lua/http/waking.lua"          "$LUA_DIR/waki
 install -m 0644 "$SERVICE_DIR/nginx/pages/not_found.html" "$HTML_DIR/not_found.html"
 install -m 0644 "$SERVICE_DIR/nginx/pages/domain_unconfigured.html" "$HTML_DIR/domain_unconfigured.html"
 install -m 0644 "$SERVICE_DIR/nginx/pages/waking.html" "$HTML_DIR/waking.html"
+install -m 0644 "$SERVICE_DIR/nginx/pages/site_closed.html" "$HTML_DIR/site_closed.html"
+install -m 0644 "$SERVICE_DIR/nginx/pages/site_deleted.html" "$HTML_DIR/site_deleted.html"
 
 # Install the control daemon into its own isolated Python environment.
 curl -fsSL "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x${DEADSNAKES_KEY}" \

@@ -163,6 +163,28 @@ def test_tombstone_serves_503():
 	assert "Site not found" in body
 
 
+@pytest.mark.parametrize("scheme", ["https", "http"])
+@pytest.mark.parametrize(
+	("state", "status", "title"),
+	[("closed", 503, "This free trial has ended"), ("deleted", 410, "This site was deleted")],
+)
+def test_site_state_serves_its_page(scheme: str, state: str, status: int, title: str):
+	"""A closed or deleted site gets its own page, which tells a visitor who is not the admin what to do."""
+	set_site("ended", state)
+	got_status, body, headers = fetch("ended", scheme=scheme)
+	assert got_status == status
+	assert title in body
+	assert "The admin can" in body
+	assert "content-type: text/html; charset=utf-8" in headers.lower(), headers
+
+
+@pytest.mark.parametrize("state", ["-", "closed", "deleted"])
+def test_domain_address_cannot_be_a_site_state(state: str):
+	status, body = admin("PATCH", "/v1/domains/shop.example.com", json.dumps({"address": state}))
+	assert status == 400, body
+	assert "tombstones" in body
+
+
 def test_an_auto_proxy_host_reaches_the_vm_without_a_map_entry():
 	"""The label carries the tenant and the VM, so no route has to be published."""
 	admin("POST", "/v1/sites/sync", "{}")
