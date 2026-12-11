@@ -126,12 +126,23 @@
 			.solid:hover {
 				background: var(--surface-gray-9);
 			}
-			.route {
-				animation: route 6s linear infinite;
+			.trail {
+				animation: trail 1.2s 0.3s ease-out backwards;
 			}
-			@keyframes route {
-				to {
-					stroke-dashoffset: -28;
+			@keyframes trail {
+				from {
+					stroke-dashoffset: 1;
+				}
+			}
+			.plane {
+				transform-box: fill-box;
+				transform-origin: center;
+				animation: land 0.5s 1.3s ease-out backwards;
+			}
+			@keyframes land {
+				from {
+					opacity: 0;
+					transform: translate(-6px, -5px) rotate(-10deg);
 				}
 			}
 			@keyframes rise {
@@ -147,7 +158,8 @@
 				a {
 					transition: none;
 				}
-				.route {
+				.trail,
+				.plane {
 					animation: none;
 				}
 			}
@@ -174,11 +186,19 @@
 				</mask>
 				<text x="92" y="43.8" mask="url(#bar-mask)">this domain</text>
 				<rect x="54" y="66" width="172" height="86" rx="8" stroke="var(--on-20)" stroke-width="1.5" stroke-dasharray="4 3" />
-				<circle cx="76" cy="112" r="2.5" fill="var(--on-25)" />
-				<path class="route" d="M76 112C102 76 144 74 166 122" stroke="var(--on-25)" stroke-dasharray="3 4" />
-				<path d="M150 134h60" stroke="var(--on-12)" stroke-width="1.5" />
-				<path d="M166 124l24 7-21 2.5 3-4.5z" fill="var(--surface-base)" stroke="var(--on-40)" stroke-width="1.5" />
-				<path d="M172 129l18 2" stroke="var(--on-40)" />
+				<linearGradient id="trail-fade" gradientUnits="userSpaceOnUse" x1="72" x2="164" y1="0" y2="0">
+					<stop stop-color="#404040" />
+					<stop offset="1" stop-color="white" />
+				</linearGradient>
+				<mask id="trail-mask" maskUnits="userSpaceOnUse" x="60" y="66" width="120" height="70">
+					<path class="trail" d="M74 122C96 84 138 78 163 120" stroke="url(#trail-fade)" stroke-width="8" pathLength="1" stroke-dasharray="1" />
+				</mask>
+				<path d="M74 122C96 84 138 78 163 120" stroke="var(--on-40)" stroke-width="2" stroke-dasharray="0 6" mask="url(#trail-mask)" />
+				<ellipse cx="181" cy="135" rx="15" ry="1.6" fill="var(--on-08)" />
+				<g class="plane">
+					<path d="M167 121l26 10-23 3 4-6z" fill="var(--surface-base)" stroke="var(--on-40)" stroke-width="1.5" />
+					<path d="M174 128l19 3" stroke="var(--on-40)" />
+				</g>
 				<circle cx="26" cy="54" r="3" fill="var(--on-10)" />
 				<path d="M268 120l2-4 2 4-4-2 4 0-4 2z" fill="var(--on-16)" />
 				<path d="M270 36v6m-3-3h6" stroke="var(--on-20)" stroke-width="1.5" />
