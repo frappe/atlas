@@ -67,7 +67,7 @@ Update `ALLOWED_ACTIONS` when you add a button or move it between groups.
 
 `set_record_value` changes one editable field, such as **In Maintenance** of a Metal Server, and saves the record as the form does.
 
-`run_read_only_command` accepts a command only when a parser finds only read-only programs and arguments. It refuses redirection, command substitution, state-changing subcommands such as `systemctl restart` or `ip link set`, and paths that can hold a secret.
+`run_read_only_command` accepts a command only when each program, subcommand and option is on the allow-list in `atlas/operations/investigator/command_policy.py`. It refuses any character outside letters, digits, spaces, quotes and `- _ . / , : = @ + % ^ | ; &`, so comments, newlines, globs, redirection and substitution cannot change what bash runs. It also refuses state-changing subcommands such as `systemctl restart` or `ip link set`, output that holds a key such as `wg show all dump`, and paths that can hold a secret. Programs that read file content, such as `cat`, `grep` and `tail`, can read only `/var/log`, `/proc`, a few `/sys` folders and a few `/etc` files, so a device or a key file is never opened.
 
 No tool connects to a VM of a customer tenant, because Atlas has no SSH key on it.
 
