@@ -24,7 +24,11 @@ In Desk, use **Dangerous Actions > Change Kernel** on the VM form. The VM **Kern
 
 Metal stores the new kernel and restarts the VM at once. The restart is a cold boot, so the VM loses its memory state, and a sleeping VM loses its sleep checkpoint. Metal rejects the change with 409 when the VM is stopped, and with `in_rescue_mode` while rescue mode is enabled.
 
-The kernel modules stay on the VM disk. Docker, and eBPF tools that need kernel headers, fail until the guest installs the modules for the new kernel:
+The new kernel has no modules on the VM disk. On boot, the `atlas-kernel-modules` unit of an Ubuntu 24.04 or 26.04 image installs `linux-modules-<version>` from the Ubuntu archive before Docker and containerd start.
+
+The unit needs network access, and the archive must still list that version. If the install fails, `systemctl status atlas-kernel-modules` shows the reason.
+
+An older image does not have this unit. Docker, eBPF tools and the guest agent fail until the guest installs the modules:
 
 ```sh
 sudo apt-get install --no-install-recommends linux-modules-7.0.0-44-generic
@@ -36,7 +40,7 @@ To go back, change to the earlier kernel. The old modules stay on the disk.
 
 The Ubuntu builder publishes a kernel and root filesystem as a new Available System image. Each build gets a new record and its own rootfs path. A build with an unchanged kernel reuses its kernel record.
 
-Each Ubuntu image build uses the latest Ubuntu cloud image release and the newest kernel that Ubuntu supports for that release: the HWE (hardware enablement) kernel for 22.04 and 24.04, and the generic kernel for 26.04. The rescue image uses the 24.04 steps. The build log shows the download URLs.
+Each Ubuntu image build uses the latest Ubuntu cloud image release and the newest kernel that Ubuntu supports for that release: the HWE (hardware enablement) kernel for 24.04, and the generic kernel for 26.04. The rescue image uses the 24.04 steps. The build log shows the download URLs.
 
 Each image includes [`atlas-guest-agent`](../compute/index.md#read-vm-metrics). The builder compiles it from `metal/` with `make guest-agent` for the image architecture, so the build host needs `make`. Atlas downloads a Go toolchain when the host has none. On macOS, the build runs in Docker.
 
