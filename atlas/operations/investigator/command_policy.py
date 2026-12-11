@@ -209,7 +209,7 @@ def _split_commands(command: str) -> list[list[str]]:
 			else:
 				commands[-1].append(token)
 	except ValueError as error:
-		frappe.throw(_("The command cannot be parsed: {0}").format(error))
+		frappe.throw(_("The command cannot be parsed: {0}").format(str(error)))
 	return [words for words in commands if words]
 
 
