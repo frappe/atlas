@@ -269,6 +269,36 @@ install_kernel() {
 	depmod -b "$rootfs_directory" "$kernel_version"
 }
 
+# Change Kernel boots a kernel whose modules are not on the disk. vsock is a module too, so after the install
+# udev loads the drivers of devices that booted without one, and the guest agent sockets bind again.
+install_kernel_modules_service() {
+	cat > "$rootfs_directory/etc/systemd/system/atlas-kernel-modules.service" <<'EOF'
+[Unit]
+Description=Install the modules of the running kernel
+ConditionPathExists=!/lib/modules/%v/modules.dep
+Wants=network-online.target
+After=network-online.target
+Before=docker.service containerd.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=10min
+Environment=DEBIAN_FRONTEND=noninteractive
+ExecStart=/usr/bin/apt-get -o DPkg::Lock::Timeout=300 update
+ExecStart=/usr/bin/apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends linux-modules-%v
+ExecStart=/usr/bin/udevadm trigger --action=add
+ExecStart=/usr/bin/udevadm settle
+ExecStart=/usr/bin/systemctl restart systemd-modules-load.service atlas-guest-agent-*.socket
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+	install -d -m 0755 "$rootfs_directory/etc/systemd/system/multi-user.target.wants"
+	ln -sf /etc/systemd/system/atlas-kernel-modules.service \
+		"$rootfs_directory/etc/systemd/system/multi-user.target.wants/atlas-kernel-modules.service"
+}
+
 # Every Atlas Ubuntu image starts from these steps, so all of them boot and connect the same way.
 build_rootfs() {
 	local rootfs_path="$work_path/rootfs.squashfs"
@@ -277,6 +307,7 @@ build_rootfs() {
 	unsquashfs -q -d "$rootfs_directory" "$rootfs_path"
 
 	install_kernel
+	install_kernel_modules_service
 	install_cloud_init_datasource
 	install_guest_network
 	install_metadata_service
