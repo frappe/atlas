@@ -313,7 +313,7 @@ def change_virtual_machine_kernel(
 ) -> ApiResult[VirtualMachineResponse]:
 	"""Change the kernel.
 
-	The VM restarts on the new kernel and loses its memory state. `kernel_id` in the VM response shows the new kernel. Install the matching `linux-modules-<version>` package in the guest first. Without it, the guest cannot load modules, and Docker or eBPF can stop working.
+	The VM restarts on the new kernel and loses its memory state. `kernel_id` in the VM response shows the new kernel. New Ubuntu 24.04 and 26.04 images install the matching `linux-modules-<version>` package on boot. On an older image, install it in the guest first. Without it, the guest cannot load modules, and Docker or eBPF can stop working.
 	"""
 	virtual_machine = get_owned_virtual_machine(virtual_machine_id)
 	virtual_machine.change_kernel(payload.kernel_id)
