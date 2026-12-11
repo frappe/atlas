@@ -75,7 +75,7 @@ def run_read_only_command(
 ) -> dict:
 	"""Run a read-only command as root on a host or a tenant 0 VM, and return its scrubbed output.
 
-	Atlas refuses a command that is not on its read-only list: no redirection, no command substitution, and only programs such as cat, grep, journalctl, ss, ip, systemctl status, wg show, and zpool status.
+	Atlas refuses a command unless each program and option is on its read-only list, such as cat, grep, journalctl, ss, ip show, systemctl status, wg show, and zpool status. Use only letters, digits, spaces, quotes and the marks - _ . / , : = @ + % ^ | ; &. Comments, newlines, globs, redirection and substitution are refused. cat, grep, tail and other readers open only files in /var/log, /proc, /sys/fs/cgroup, /sys/class/net, /sys/block and a few /etc files.
 	"""
 	validate_read_only_command(command)
 	if not _is_virtual_machine(target):
