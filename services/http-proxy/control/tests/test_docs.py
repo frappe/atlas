@@ -2,15 +2,17 @@ import importlib
 import sys
 from pathlib import Path
 
+import bcrypt
 import pytest
 from fastapi.testclient import TestClient
 
 
-def _client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+def _client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, auth: str = "") -> TestClient:
 	"""Import the app with a configuration file the test controls."""
 	path = tmp_path / "proxy-control.toml"
 	path.write_text(
-		"""[control]
+		auth
+		+ """[control]
 domain = "proxy-001.par-1.example.com"
 
 [tls]
@@ -68,3 +70,16 @@ def test_the_reference_does_not_persist_credentials(tmp_path: Path, monkeypatch:
 	assert 'preferredSecurityScheme: "BearerAuth"' in page
 	assert 'defaultHttpClient: { targetKey: "shell", clientKey: "curl" }' in page
 	assert "hiddenClients" not in page
+
+
+def test_a_route_list_streams_every_replicated_route(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+	password_hash = bcrypt.hashpw(b"secret", bcrypt.gensalt(4)).decode()
+	client = _client(tmp_path, monkeypatch, f'[auth]\npassword_hash = "{password_hash}"\n\n')
+	main = sys.modules["proxy_control.main"]
+	monkeypatch.setattr(main, "ROUTES_PER_CHUNK", 2)
+	sites = {f"site-{index}": f"2001:db8::{index}" for index in range(5)}
+	main.cluster.snapshot.state = {"sites": sites, "domains": {}}
+
+	headers = {"Authorization": "Bearer secret"}
+	assert client.get("/v1/sites", headers=headers).json() == sites
+	assert client.get("/v1/domains", headers=headers).json() == {}
