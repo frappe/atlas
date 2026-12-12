@@ -7,6 +7,7 @@ import frappe
 import jwt
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from frappe.tests import UnitTestCase
+from frappe.utils import get_user_by_email
 from jwt import PyJWK
 from jwt.algorithms import OKPAlgorithm
 
@@ -169,7 +170,7 @@ class TestTokenSession(UnitTestCase):
 		):
 			authenticate_token()
 
-		set_user.assert_called_once_with(CENTRAL_TENANT_USER)
+		set_user.assert_called_once_with(get_user_by_email(CENTRAL_TENANT_USER))
 		self.assertTrue(current_identity().is_central)
 
 	def test_a_regional_token_becomes_its_tenant_user(self) -> None:
