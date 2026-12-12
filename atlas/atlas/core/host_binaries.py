@@ -19,8 +19,8 @@ from frappe.utils import get_bench_path
 
 from atlas.atlas.core.artifacts import publish_public_file
 
-# metal/go.mod and services/wg-mesh/cli/go.mod need 1.26.11.
-GO_VERSION = "1.26.11"
+# metal/go.mod and services/wg-mesh/cli/go.mod need 1.26.12.
+GO_VERSION = "1.26.12"
 GO_DOWNLOAD_URL = "https://go.dev/dl/go{version}.linux-{architecture}.tar.gz"
 BUILD_TIMEOUT_SECONDS = 900
 
