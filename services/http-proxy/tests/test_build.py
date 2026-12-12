@@ -267,29 +267,21 @@ def test_sync_uses_targeted_delete_not_flush_all():
 	assert "get_keys" in src and "delete" in src, "admin.lua sync no longer does targeted delete"
 
 
-def test_repeated_requests_reach_upstream():
-	"""The proxy forwards repeated requests successfully.
-
-	The number of backend connections is an implementation detail. OpenResty may
-	reuse a connection even without an explicit upstream keepalive pool.
-	"""
+def test_repeated_requests_reuse_one_upstream_connection():
+	"""A new connection for each request uses up the local ports of a busy proxy."""
 	_ensure_mapped("pool")
 	before = _upstream_conns()
 	host = f"pool.{ZONE}"
 	# One curl, N requests on ONE client connection, thus any pooling is the proxy's.
-	urls = [f"https://{host}:{HTTPS_PORT}/"] * 10
-	cmd = [
-		"curl",
-		"-sk",
-		"-o",
-		"/dev/null",
-		"--resolve",
-		f"{host}:{HTTPS_PORT}:127.0.0.1",
-		*urls,
-	]
-	subprocess.run(cmd, capture_output=True, text=True, check=False)
-	after = _upstream_conns()
-	assert after > before, "the repeated requests did not reach the upstream"
+	url = f"https://{host}:{HTTPS_PORT}/"
+	cmd = ["curl", "-sk", "-w", "%{http_code}\\n", "--resolve", f"{host}:{HTTPS_PORT}:127.0.0.1"]
+	for _ in range(10):
+		cmd += ["-o", "/dev/null", url]
+	result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+	assert result.stdout.split() == ["200"] * 10, result.stdout
+	# The read of the counter is one more connection.
+	new_connections = _upstream_conns() - before - 1
+	assert new_connections <= 1, f"10 requests opened {new_connections} upstream connections"
 
 
 # `nginx -t` spawns no workers, thus only these runtime tests catch a wrong mode on

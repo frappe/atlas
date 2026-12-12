@@ -25,7 +25,8 @@ if subdomain and subdomain ~= "" then
 		atlas_auto_proxy_host_prefixes
 	)
 	if virtual_machine_address then
-		ngx.var.vm_upstream = "http://[" .. virtual_machine_address .. "]:80"
+		ngx.ctx.vm_address = virtual_machine_address
+		ngx.var.vm_upstream = "http://site_vm"
 		return
 	end
 
@@ -39,7 +40,8 @@ if subdomain and subdomain ~= "" then
 	if address:find("^https?://") then
 		return ngx.redirect(address, ngx.HTTP_MOVED_TEMPORARILY)
 	end
-	ngx.var.vm_upstream = "http://[" .. address .. "]:80"
+	ngx.ctx.vm_address = address
+	ngx.var.vm_upstream = "http://site_vm"
 	return
 end
 
@@ -47,9 +49,5 @@ local backend = domains_http:get(host)
 if not backend then
 	return pages.serve("domain_unconfigured", ngx.HTTP_NOT_FOUND)
 end
-if backend:sub(1, 1) == "[" then
-	backend = backend:match("^(%b[])%:%d+$") or backend
-else
-	backend = "[" .. backend .. "]"
-end
-ngx.var.vm_upstream = "http://" .. backend .. ":80"
+ngx.ctx.vm_address = backend:match("^%[(.-)%]") or backend
+ngx.var.vm_upstream = "http://site_vm"
