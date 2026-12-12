@@ -75,16 +75,19 @@ class RouteState:
 		from its shared memory. A file can be up to one interval older than the served map."""
 		while True:
 			await asyncio.sleep(MAP_FILE_INTERVAL_SECONDS)
-			for kind in tuple(self.changed_kinds):
-				self.changed_kinds.discard(kind)
-				# Copy first: a mutation can change the map between encoded chunks.
-				body = await encode_map(dict(self.state.get(kind, {})))
-				try:
-					for path in self.map_files[kind]:
-						await asyncio.to_thread(_replace_file, path, body)
-				except OSError as error:
-					logger.error("cannot write the %s map file: %s", kind, error)
-					self.changed_kinds.add(kind)
+			await self.write_changed_maps()
+
+	async def write_changed_maps(self) -> None:
+		for kind in tuple(self.changed_kinds):
+			self.changed_kinds.discard(kind)
+			# Copy first: a mutation can change the map between encoded chunks.
+			body = await encode_map(dict(self.state.get(kind, {})))
+			try:
+				for path in self.map_files[kind]:
+					await asyncio.to_thread(_replace_file, path, body)
+			except OSError as error:
+				logger.error("cannot write the %s map file: %s", kind, error)
+				self.changed_kinds.add(kind)
 
 	@staticmethod
 	def has_routes(state: dict[str, Any], counts: dict[str, object]) -> bool:

@@ -513,38 +513,20 @@ class ClusterManager:
 					await self._replicate_batch(batch)
 			except BaseException as error:
 				# Every caller gets an answer, also when the batch fails in an unexpected way.
-				for _, future in batch:
-					if not future.done():
-						future.set_exception(_retryable_error("the mutation batch failed"))
+				_fail(batch, "the mutation batch failed")
 				if isinstance(error, asyncio.CancelledError):
 					raise
 
 	async def _replicate_batch(self, batch: list[tuple[Mutation, asyncio.Future[MutationResult]]]) -> None:
 		if self.is_enabled and self.leader_id != self.configuration.node_id:
-			for _, future in batch:
-				if not future.done():
-					future.set_exception(_retryable_error("leader changed"))
+			_fail(batch, "leader changed")
 			return
 
 		base_generation = self.snapshot.generation
 		entries: list[ReplicationEntry] = []
 		applied: list[tuple[asyncio.Future[MutationResult], dict[str, object]]] = []
 		try:
-			for mutation, future in batch:
-				if future.done():
-					continue
-				try:
-					prepared = await self.state_machine.prepare(
-						self.snapshot.state, mutation, self.serving_members
-					)
-					body = await self.state_machine.apply(self.snapshot.state, prepared)
-				except HTTPException as error:
-					future.set_exception(error)
-					continue
-				generation = base_generation + len(entries) + 1
-				self._advance(prepared, generation)
-				entries.append(ReplicationEntry(generation=generation, mutation=prepared))
-				applied.append((future, body))
+			await self._apply_on_leader(batch, entries, applied)
 		finally:
 			await self._persist([entry.mutation for entry in entries])
 		if not entries:
@@ -575,6 +557,29 @@ class ClusterManager:
 				)
 			else:
 				future.set_result(MutationResult(body, entry.generation))
+
+	async def _apply_on_leader(
+		self,
+		batch: list[tuple[Mutation, asyncio.Future[MutationResult]]],
+		entries: list[ReplicationEntry],
+		applied: list[tuple[asyncio.Future[MutationResult], dict[str, object]]],
+	) -> None:
+		"""Apply each waiting mutation and add it to `entries` and `applied`. A rejected one fails alone."""
+		for mutation, future in batch:
+			if future.done():
+				continue
+			try:
+				prepared = await self.state_machine.prepare(
+					self.snapshot.state, mutation, self.serving_members
+				)
+				body = await self.state_machine.apply(self.snapshot.state, prepared)
+			except HTTPException as error:
+				future.set_exception(error)
+				continue
+			generation = self.snapshot.generation + 1
+			self._advance(prepared, generation)
+			entries.append(ReplicationEntry(generation=generation, mutation=prepared))
+			applied.append((future, body))
 
 	async def _replicate(self, peer: ClusterPeer, request: BatchReplicationRequest) -> bool:
 		timeout_seconds = PEER_TIMEOUT_SECONDS + PEER_SECONDS_PER_MUTATION * len(request.entries)
@@ -797,3 +802,9 @@ def _retryable_error(error: str, **detail: object) -> HTTPException:
 		detail={"error": error, **detail, "retryable": True},
 		headers={"Retry-After": RETRY_AFTER_SECONDS},
 	)
+
+
+def _fail(batch: list[tuple[Mutation, asyncio.Future[MutationResult]]], error: str) -> None:
+	for _, future in batch:
+		if not future.done():
+			future.set_exception(_retryable_error(error))
