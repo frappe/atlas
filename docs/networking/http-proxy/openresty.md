@@ -90,10 +90,15 @@ When OpenResty cannot connect to a site VM, it treats the VM as waking up. It re
 
 A VM that accepts the connection and then fails or times out keeps the normal `502` or `504` from OpenResty. The same applies to the control daemon on `127.0.0.1:9000`. Custom-domain HTTPS has no waking page because OpenResty does not decrypt that traffic.
 
+OpenResty keeps connections to site VMs open and uses them again for the next requests. Without this, a busy site uses up the local ports of the proxy node. OpenResty closes a connection after 10 seconds without a request, before the guest nginx closes it. The close counts as a request for a sleepy VM, so it wakes a VM with an idle timeout of less than 10 seconds.
+
+A VM can stop without closing its connections, for example after a host crash. Its open connections then stay in the pool for up to 10 seconds. A request on one of them gets no waking page and waits up to `proxy_read_timeout`.
+
 | Timeout | Value | Applies to |
 | --- | --- | --- |
 | `proxy_connect_timeout` | `3s` | HTTP connections to a site VM. |
 | `proxy_connect_timeout` | `5s` | Stream connections for custom-domain HTTPS. |
+| `keepalive_timeout` | `10s` | An unused connection to a site VM. |
 | `preread_timeout` | `5s` | The TLS ClientHello on port `443`. |
 | `client_header_timeout` | `10s` | The request headers from a client. |
 | `proxy_read_timeout` | `600s` | The response from a VM, `3600s` for `/socket.io`. |
