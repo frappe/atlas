@@ -3,25 +3,31 @@ import gzip
 import hmac
 import random
 import time
-from dataclasses import dataclass
-from typing import Any, Literal, Protocol
+from typing import Any
 from uuid import uuid4
 
 import httpx
 from fastapi import HTTPException, status
-from pydantic import BaseModel, ConfigDict
 
 from .config import ClusterConfig, ClusterPeer
-from .store import ClusterSnapshot, SnapshotStore, encode_snapshot
+from .messages import (
+	BatchReplicationRequest,
+	HeartbeatRequest,
+	Mutation,
+	MutationResult,
+	ReplicationEntry,
+	ReplicationRequest,
+	StateMachine,
+	VoteRequest,
+)
+from .peers import PEER_CALL_ATTEMPTS, PEER_TIMEOUT_SECONDS, PeerClient
+from .store import ClusterSnapshot, SnapshotStore, change_records, encode_snapshot
 
 HEARTBEAT_INTERVAL_SECONDS = 0.1
 # A member that reported serving in a heartbeat this recently counts as serving.
 MEMBER_LIVE_SECONDS = 1.0
 # Long enough that a busy leader, whose event loop answers late, keeps its role.
 ELECTION_TIMEOUT_SECONDS = (1.0, 1.5)
-PEER_TIMEOUT_SECONDS = 0.2
-# One peer call retries once with the previous cluster password.
-PEER_CALL_ATTEMPTS = 2
 # The leader needs three sequential peer calls to repair one stale peer.
 PEER_REPAIR_CALLS = 3
 FORWARDED_WRITE_TIMEOUT_SECONDS = PEER_REPAIR_CALLS * PEER_CALL_ATTEMPTS * PEER_TIMEOUT_SECONDS + 0.3
@@ -37,103 +43,6 @@ MAXIMUM_WAITING_MUTATIONS = 500
 PEER_SECONDS_PER_MUTATION = 0.005
 RETRY_AFTER_SECONDS = "1"
 BEHIND_SECONDS_BEFORE_SNAPSHOT = 5.0
-
-
-class Mutation(BaseModel):
-	"""One ordered state mutation. The state machine validates `kind` and `value`."""
-
-	model_config = ConfigDict(extra="forbid")
-
-	kind: str
-	action: Literal["replace", "update", "delete"]
-	key: str = ""
-	value: Any = None
-	operation_id: str = ""
-
-
-class ReplicationRequest(BaseModel):
-	"""One mutation with its assigned generation."""
-
-	model_config = ConfigDict(extra="forbid")
-
-	term: int
-	leader_id: str
-	base_generation: int
-	generation: int
-	mutation: Mutation
-
-
-class ReplicationEntry(BaseModel):
-	"""One mutation of a batch with its assigned generation."""
-
-	model_config = ConfigDict(extra="forbid")
-
-	generation: int
-	mutation: Mutation
-
-
-class BatchReplicationRequest(BaseModel):
-	"""Mutations with consecutive generations, applied in order after `base_generation`."""
-
-	model_config = ConfigDict(extra="forbid")
-
-	term: int
-	leader_id: str
-	base_generation: int
-	entries: list[ReplicationEntry]
-
-
-class VoteRequest(BaseModel):
-	"""One request for an election vote."""
-
-	model_config = ConfigDict(extra="forbid")
-
-	term: int
-	candidate_id: str
-	generation: int
-	mutation_term: int = 0
-
-
-class HeartbeatRequest(BaseModel):
-	"""One leader heartbeat."""
-
-	model_config = ConfigDict(extra="forbid")
-
-	term: int
-	leader_id: str
-	generation: int
-	operation_id: str = ""
-
-
-class StateMachine(Protocol):
-	"""The service state that the cluster replicates. Every mutation must be safe to repeat."""
-
-	async def initial_state(self) -> dict[str, Any]:
-		"""Return the state of a node that has no stored snapshot."""
-
-	async def restore(self, state: dict[str, Any]) -> None:
-		"""Apply one complete state to the service."""
-
-	def is_serving(self) -> bool:
-		"""Report whether this node serves its traffic. Heartbeat replies carry it to the leader."""
-
-	async def prepare(
-		self, state: dict[str, Any], mutation: Mutation, serving_members: frozenset[str]
-	) -> Mutation:
-		"""Resolve a choice that only the leader can make, such as placement on a serving member.
-
-		The leader runs it once before replication, so every node applies the same result."""
-
-	async def apply(self, state: dict[str, Any], mutation: Mutation) -> dict[str, object]:
-		"""Validate one mutation, apply it to the service and to `state`, and return the response body."""
-
-
-@dataclass(frozen=True)
-class MutationResult:
-	"""Result returned after a replicated mutation."""
-
-	body: dict[str, object]
-	generation: int
 
 
 class ClusterManager:
@@ -153,7 +62,7 @@ class ClusterManager:
 		self.mutation_lock = asyncio.Lock()
 		self.persistence_lock = asyncio.Lock()
 		self.synchronization_lock = asyncio.Lock()
-		self.client = httpx.AsyncClient(timeout=PEER_TIMEOUT_SECONDS)
+		self.peers = PeerClient(configuration)
 		self.background_task: asyncio.Task[None] | None = None
 		self.acknowledged_at: dict[str, float] = {}
 		self.behind_generation = -1
@@ -217,7 +126,7 @@ class ClusterManager:
 					await task
 				except asyncio.CancelledError:
 					pass
-		await self.client.aclose()
+		await self.peers.close()
 
 	async def mutate(self, mutation: Mutation) -> MutationResult:
 		"""Forward or replicate one public mutation."""
@@ -349,7 +258,7 @@ class ClusterManager:
 		"""Restore the newest snapshot exposed by configured peers."""
 		peers = self._other_peers()
 		statuses = await asyncio.gather(
-			*(self._peer_get(peer, "/internal/cluster/status") for peer in peers),
+			*(self.peers.get(peer, "/internal/cluster/status") for peer in peers),
 			return_exceptions=True,
 		)
 		available = [
@@ -384,7 +293,7 @@ class ClusterManager:
 	def authenticate(self, password: str | None) -> None:
 		"""Authenticate one internal cluster request."""
 		accepted = [self.configuration.password]
-		if self._has_valid_previous_password:
+		if self.configuration.has_valid_previous_password:
 			accepted.append(self.configuration.previous_password)
 		if not password or not any(secret and hmac.compare_digest(password, secret) for secret in accepted):
 			raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="unauthorized")
@@ -420,7 +329,7 @@ class ClusterManager:
 		return now - self.behind_since >= BEHIND_SECONDS_BEFORE_SNAPSHOT
 
 	async def _fetch_snapshot(self, peer: ClusterPeer) -> ClusterSnapshot:
-		response = await self._peer_get(peer, "/internal/cluster/snapshot", SNAPSHOT_TIMEOUT_SECONDS)
+		response = await self.peers.get(peer, "/internal/cluster/snapshot", SNAPSHOT_TIMEOUT_SECONDS)
 		return await asyncio.to_thread(ClusterSnapshot.model_validate_json, response.content)
 
 	async def _synchronize_from_leader(self) -> None:
@@ -447,7 +356,7 @@ class ClusterManager:
 		)
 		responses = await asyncio.gather(
 			*(
-				self._peer_post(peer, "/internal/cluster/vote", request.model_dump())
+				self.peers.post(peer, "/internal/cluster/vote", request.model_dump())
 				for peer in self._other_peers()
 			),
 			return_exceptions=True,
@@ -478,7 +387,7 @@ class ClusterManager:
 		)
 		peers = self._other_peers()
 		responses = await asyncio.gather(
-			*(self._peer_post(peer, "/internal/cluster/heartbeat", request.model_dump()) for peer in peers),
+			*(self.peers.post(peer, "/internal/cluster/heartbeat", request.model_dump()) for peer in peers),
 			return_exceptions=True,
 		)
 		higher_term = max(
@@ -584,7 +493,7 @@ class ClusterManager:
 	async def _replicate(self, peer: ClusterPeer, request: BatchReplicationRequest) -> bool:
 		timeout_seconds = PEER_TIMEOUT_SECONDS + PEER_SECONDS_PER_MUTATION * len(request.entries)
 		try:
-			await self._peer_post(
+			await self.peers.post(
 				peer,
 				"/internal/cluster/replicate-batch",
 				request.model_dump(),
@@ -599,7 +508,7 @@ class ClusterManager:
 		# The mutation lock holds the snapshot at this batch, so it repairs the peer in one call.
 		# The peer has the batch route, so it also reads a compressed body.
 		body = await asyncio.to_thread(gzip.compress, await encode_snapshot(self.snapshot), 1)
-		await self._peer_post(
+		await self.peers.post(
 			peer,
 			"/internal/cluster/snapshot",
 			content=body,
@@ -619,7 +528,7 @@ class ClusterManager:
 				generation=entry.generation,
 				mutation=entry.mutation,
 			)
-			await self._peer_post(peer, "/internal/cluster/replicate", single.model_dump())
+			await self.peers.post(peer, "/internal/cluster/replicate", single.model_dump())
 			base_generation = entry.generation
 		return True
 
@@ -628,7 +537,7 @@ class ClusterManager:
 		if peer is None:
 			raise HTTPException(status_code=503, detail={"error": "leader unavailable"})
 		try:
-			body = await self._peer_post(
+			body = await self.peers.post(
 				peer,
 				"/internal/cluster/mutate",
 				mutation.model_dump(),
@@ -669,21 +578,7 @@ class ClusterManager:
 			await self._save_snapshot(self.snapshot)
 			return
 
-		first_generation = self.snapshot.generation - len(mutations) + 1
-		records = []
-		for generation, mutation in enumerate(mutations, start=first_generation):
-			record = {
-				"generation": generation,
-				"mutation_term": self.snapshot.mutation_term,
-				"operation_id": mutation.operation_id,
-				"kind": mutation.kind,
-				"key": mutation.key,
-			}
-			values = self.snapshot.state.get(mutation.kind, {})
-			if mutation.key in values:
-				record["value"] = values[mutation.key]
-			records.append(record)
-		await self._append(records)
+		await self._append(change_records(self.snapshot, mutations))
 
 	async def _set_term(self, term: int) -> None:
 		self.snapshot.term = term
@@ -714,56 +609,6 @@ class ClusterManager:
 
 		async with self.persistence_lock:
 			await asyncio.to_thread(self.store.append, records)
-
-	async def _peer_get(
-		self, peer: ClusterPeer, path: str, timeout_seconds: float = PEER_TIMEOUT_SECONDS
-	) -> httpx.Response:
-		response = await self.client.get(
-			f"{peer.address}{path}", headers=self._headers, timeout=timeout_seconds
-		)
-		if response.status_code == 401 and self._has_valid_previous_password:
-			response = await self.client.get(
-				f"{peer.address}{path}",
-				headers={"X-Atlas-Cluster-Password": self.configuration.previous_password},
-				timeout=timeout_seconds,
-			)
-		response.raise_for_status()
-		return response
-
-	async def _peer_post(
-		self,
-		peer: ClusterPeer,
-		path: str,
-		body: dict[str, object] | None = None,
-		timeout_seconds: float = PEER_TIMEOUT_SECONDS,
-		content: bytes | None = None,
-		headers: dict[str, str] | None = None,
-	) -> dict[str, object]:
-		headers = {**self._headers, "Content-Type": "application/json", **(headers or {})}
-		response = await self.client.post(
-			f"{peer.address}{path}", headers=headers, json=body, content=content, timeout=timeout_seconds
-		)
-		if response.status_code == 401 and self._has_valid_previous_password:
-			response = await self.client.post(
-				f"{peer.address}{path}",
-				headers={**headers, "X-Atlas-Cluster-Password": self.configuration.previous_password},
-				json=body,
-				content=content,
-				timeout=timeout_seconds,
-			)
-		response.raise_for_status()
-		return response.json() if response.content else {}
-
-	@property
-	def _headers(self) -> dict[str, str]:
-		return {"X-Atlas-Cluster-Password": self.configuration.password}
-
-	@property
-	def _has_valid_previous_password(self) -> bool:
-		return bool(
-			self.configuration.previous_password
-			and time.time() <= self.configuration.previous_password_valid_until
-		)
 
 	@property
 	def _majority(self) -> int:

@@ -7,6 +7,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .messages import Mutation
+
 # A chunk of this many entries takes a few milliseconds to encode.
 ENTRIES_PER_CHUNK = 20_000
 
@@ -93,6 +95,25 @@ class SnapshotStore:
 		)
 
 
+def change_records(snapshot: ClusterSnapshot, mutations: list[Mutation]) -> list[dict[str, Any]]:
+	"""Return the log records of the last applied `mutations`, with the value that each key holds now."""
+	first_generation = snapshot.generation - len(mutations) + 1
+	records = []
+	for generation, mutation in enumerate(mutations, start=first_generation):
+		record = {
+			"generation": generation,
+			"mutation_term": snapshot.mutation_term,
+			"operation_id": mutation.operation_id,
+			"kind": mutation.kind,
+			"key": mutation.key,
+		}
+		kind_state = snapshot.state.get(mutation.kind, {})
+		if mutation.key in kind_state:
+			record["value"] = kind_state[mutation.key]
+		records.append(record)
+	return records
+
+
 def replay(snapshot: ClusterSnapshot, record: dict[str, Any]) -> None:
 	if "voted_for" in record:
 		if record["term"] > snapshot.term:
@@ -104,11 +125,11 @@ def replay(snapshot: ClusterSnapshot, record: dict[str, Any]) -> None:
 
 	if record["generation"] <= snapshot.generation:
 		return
-	values = snapshot.state.setdefault(record["kind"], {})
+	kind_state = snapshot.state.setdefault(record["kind"], {})
 	if "value" in record:
-		values[record["key"]] = record["value"]
+		kind_state[record["key"]] = record["value"]
 	else:
-		values.pop(record["key"], None)
+		kind_state.pop(record["key"], None)
 	snapshot.generation = record["generation"]
 	snapshot.mutation_term = record["mutation_term"]
 	snapshot.operation_id = record["operation_id"]
@@ -133,10 +154,10 @@ async def encode_map(values: dict[str, Any]) -> bytes:
 
 	One JSON encode of a large map holds the interpreter lock long enough to delay heartbeats,
 	also in a thread. The map must not change until this returns."""
-	items = iter(values.items())
+	remaining_entries = iter(values.items())
 	parts = []
 	separator = b"{"
-	while chunk := dict(islice(items, ENTRIES_PER_CHUNK)):
+	while chunk := dict(islice(remaining_entries, ENTRIES_PER_CHUNK)):
 		parts.append(separator + json.dumps(chunk)[1:-1].encode())
 		separator = b","
 		await asyncio.sleep(0)

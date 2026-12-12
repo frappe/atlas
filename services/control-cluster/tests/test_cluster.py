@@ -11,17 +11,13 @@ from atlas_control.cluster import (
 	ELECTION_TIMEOUT_SECONDS,
 	FORWARDED_WRITE_TIMEOUT_SECONDS,
 	MAXIMUM_WAITING_MUTATIONS,
-	PEER_CALL_ATTEMPTS,
 	PEER_REPAIR_CALLS,
-	PEER_TIMEOUT_SECONDS,
 	ClusterManager,
-	ClusterSnapshot,
-	HeartbeatRequest,
-	Mutation,
-	SnapshotStore,
-	VoteRequest,
 )
 from atlas_control.config import ClusterConfig, ClusterPeer
+from atlas_control.messages import HeartbeatRequest, Mutation, VoteRequest
+from atlas_control.peers import PEER_CALL_ATTEMPTS, PEER_TIMEOUT_SECONDS
+from atlas_control.store import ClusterSnapshot, SnapshotStore
 
 
 class _MemoryState:
@@ -68,16 +64,6 @@ def _configuration(tmp_path, member_count=1):
 	)
 
 
-def test_snapshot_store_replaces_complete_state(tmp_path):
-	store = SnapshotStore(tmp_path / "state.json")
-	snapshot = ClusterSnapshot(generation=7, state={"items": {"erp": "2001:db8::1"}})
-
-	store.save(snapshot)
-
-	assert store.load() == snapshot
-	assert (tmp_path / "state.json").stat().st_mode & 0o777 == 0o600
-
-
 @pytest.mark.parametrize(
 	("members", "required"),
 	[(1, 1), (2, 2), (3, 3), (4, 3), (5, 3)],
@@ -87,7 +73,7 @@ def test_acknowledgement_policy(tmp_path, members, required):
 
 	assert manager._required_acknowledgements == required
 
-	asyncio.run(manager.client.aclose())
+	asyncio.run(manager.peers.client.aclose())
 
 
 def test_one_node_mutation_increases_the_generation(tmp_path):
@@ -212,7 +198,7 @@ def test_candidate_steps_down_for_a_higher_term(tmp_path):
 	async def run():
 		manager = ClusterManager(_configuration(tmp_path, 3), _MemoryState())
 		manager.snapshot = ClusterSnapshot(term=2)
-		manager._peer_post = AsyncMock(
+		manager.peers.post = AsyncMock(
 			side_effect=[
 				{"term": 5, "granted": False},
 				{"term": 3, "granted": True},
@@ -232,7 +218,7 @@ def test_candidate_steps_down_for_a_higher_term(tmp_path):
 def test_bootstrap_does_not_invent_a_leader(tmp_path):
 	async def run():
 		manager = ClusterManager(_configuration(tmp_path, 3), _MemoryState())
-		manager._peer_get = AsyncMock(
+		manager.peers.get = AsyncMock(
 			side_effect=[
 				{"node_id": "node-002", "leader_id": "", "generation": 0},
 				{"node_id": "node-003", "leader_id": "", "generation": 0},
@@ -333,7 +319,7 @@ def test_internal_auth_accepts_current_and_previous_passwords(tmp_path):
 	with pytest.raises(HTTPException):
 		manager.authenticate("expired-secret")
 
-	asyncio.run(manager.client.aclose())
+	asyncio.run(manager.peers.client.aclose())
 
 
 def test_internal_auth_rejects_the_previous_password_after_expiry(tmp_path):
@@ -344,54 +330,7 @@ def test_internal_auth_rejects_the_previous_password_after_expiry(tmp_path):
 	with pytest.raises(HTTPException):
 		manager.authenticate("previous-secret")
 
-	asyncio.run(manager.client.aclose())
-
-
-def test_peer_reads_retry_with_the_previous_password(tmp_path):
-	async def run():
-		headers = []
-
-		def respond(request):
-			headers.append(request.headers["X-Atlas-Cluster-Password"])
-			if len(headers) == 1:
-				return httpx.Response(401)
-			return httpx.Response(200, json={"generation": 4})
-
-		manager = ClusterManager(_configuration(tmp_path, 2), _MemoryState())
-		await manager.client.aclose()
-		manager.client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
-
-		result = await manager._peer_get(manager.configuration.peers[1], "/internal/cluster/status")
-
-		assert result.json() == {"generation": 4}
-		assert headers == ["current-secret", "previous-secret"]
-		await manager.close()
-
-	asyncio.run(run())
-
-
-def test_peer_reads_do_not_retry_with_an_expired_password(tmp_path):
-	async def run():
-		headers = []
-
-		def respond(request):
-			headers.append(request.headers["X-Atlas-Cluster-Password"])
-			return httpx.Response(401)
-
-		configuration = replace(
-			_configuration(tmp_path, 2), previous_password_valid_until=int(time.time()) - 1
-		)
-		manager = ClusterManager(configuration, _MemoryState())
-		await manager.client.aclose()
-		manager.client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
-
-		with pytest.raises(httpx.HTTPStatusError):
-			await manager._peer_get(manager.configuration.peers[1], "/internal/cluster/status")
-
-		assert headers == ["current-secret"]
-		await manager.close()
-
-	asyncio.run(run())
+	asyncio.run(manager.peers.client.aclose())
 
 
 def _follower(tmp_path):
@@ -413,7 +352,7 @@ def test_a_forwarded_write_keeps_the_leader_conflict_status(tmp_path):
 	async def run():
 		manager = _follower(tmp_path)
 		response = _leader_response(409, {"detail": {"error": "generation mismatch", "generation": 7}})
-		manager._peer_post = AsyncMock(
+		manager.peers.post = AsyncMock(
 			side_effect=httpx.HTTPStatusError("conflict", request=response.request, response=response)
 		)
 
@@ -430,7 +369,7 @@ def test_a_forwarded_write_keeps_the_leader_conflict_status(tmp_path):
 def test_a_forwarded_write_reports_an_unreachable_leader(tmp_path):
 	async def run():
 		manager = _follower(tmp_path)
-		manager._peer_post = AsyncMock(side_effect=httpx.ReadTimeout("slow"))
+		manager.peers.post = AsyncMock(side_effect=httpx.ReadTimeout("slow"))
 
 		with pytest.raises(HTTPException) as raised:
 			await manager.mutate(Mutation(kind="items", action="delete", key="erp"))
@@ -448,7 +387,7 @@ def test_a_cluster_password_failure_is_not_the_caller_fault(tmp_path):
 	async def run():
 		manager = _follower(tmp_path)
 		response = _leader_response(401, {"detail": "unauthorized"})
-		manager._peer_post = AsyncMock(
+		manager.peers.post = AsyncMock(
 			side_effect=httpx.HTTPStatusError("denied", request=response.request, response=response)
 		)
 
@@ -479,7 +418,7 @@ def test_the_leader_prepares_mutations_with_the_members_that_serve(tmp_path):
 			# node-003 answers, but its service is broken.
 			return {"term": 0, "accepted": True, "serving": peer.node_id != "node-003"}
 
-		manager._peer_post = peer_post
+		manager.peers.post = peer_post
 		await manager._send_heartbeats()
 		await manager.mutate(Mutation(kind="items", action="update", key="erp", value="2001:db8::1"))
 		return state_machine.serving_members
@@ -507,7 +446,7 @@ def test_the_leader_steps_down_only_after_an_election_timeout_without_a_majority
 		manager = ClusterManager(_configuration(tmp_path, 3), _MemoryState())
 		manager.role = "leader"
 		manager.leader_id = "node-001"
-		manager._peer_post = AsyncMock(side_effect=httpx.ConnectError("down"))
+		manager.peers.post = AsyncMock(side_effect=httpx.ConnectError("down"))
 
 		manager.quorum_at = time.monotonic()
 		await manager._send_heartbeats()

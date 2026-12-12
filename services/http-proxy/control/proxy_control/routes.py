@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from atlas_control.cluster import Mutation
+from atlas_control.messages import Mutation
 from atlas_control.store import encode_map
 from fastapi import HTTPException
 

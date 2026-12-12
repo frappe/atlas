@@ -4,15 +4,9 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Request, Response
 
-from .cluster import (
-	BatchReplicationRequest,
-	ClusterManager,
-	ClusterSnapshot,
-	HeartbeatRequest,
-	Mutation,
-	ReplicationRequest,
-	VoteRequest,
-)
+from .cluster import ClusterManager
+from .messages import BatchReplicationRequest, HeartbeatRequest, Mutation, ReplicationRequest, VoteRequest
+from .store import ClusterSnapshot
 
 
 def create_cluster_router(cluster: ClusterManager) -> APIRouter:

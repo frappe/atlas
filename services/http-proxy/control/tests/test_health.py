@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from atlas_control.cluster import ClusterSnapshot
 from atlas_control.config import ClusterPeer
+from atlas_control.store import ClusterSnapshot
 from fastapi.testclient import TestClient
 
 

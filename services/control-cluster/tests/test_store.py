@@ -39,3 +39,13 @@ def test_a_torn_record_does_not_break_later_starts(tmp_path):
 
 	snapshot = SnapshotStore(tmp_path / "cluster-state.json").load()
 	assert snapshot.state == {"items": {"erp": "::1", "shop": "::3"}}
+
+
+def test_snapshot_store_replaces_complete_state(tmp_path):
+	store = SnapshotStore(tmp_path / "state.json")
+	snapshot = ClusterSnapshot(generation=7, state={"items": {"erp": "2001:db8::1"}})
+
+	store.save(snapshot)
+
+	assert store.load() == snapshot
+	assert (tmp_path / "state.json").stat().st_mode & 0o777 == 0o600
