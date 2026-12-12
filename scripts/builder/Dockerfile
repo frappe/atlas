@@ -1,6 +1,6 @@
 FROM debian:trixie-slim
 
-ARG GO_VERSION=1.26.11
+ARG GO_VERSION=1.26.12
 ARG TARGETARCH
 
 RUN apt-get update \
