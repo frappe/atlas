@@ -17,7 +17,7 @@ concurrency:
 jobs:
   atlas:
     name: Atlas
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.SELF_HOSTED_RUNNERS == 'true' && !github.event.pull_request.head.repo.fork && 'self-hosted' || 'ubuntu-latest' }}
     steps:
       - name: Check out source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -147,7 +147,7 @@ jobs:
 
   metal:
     name: Metal
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.SELF_HOSTED_RUNNERS == 'true' && !github.event.pull_request.head.repo.fork && 'self-hosted' || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: metal
@@ -230,7 +230,7 @@ jobs:
 
   wg-mesh:
     name: WG Mesh
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.SELF_HOSTED_RUNNERS == 'true' && !github.event.pull_request.head.repo.fork && 'self-hosted' || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: services/wg-mesh
@@ -300,7 +300,7 @@ jobs:
 
   control-cluster:
     name: Control cluster
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.SELF_HOSTED_RUNNERS == 'true' && !github.event.pull_request.head.repo.fork && 'self-hosted' || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: services/control-cluster
@@ -342,7 +342,7 @@ jobs:
 
   wg-gateway:
     name: WireGuard gateway
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.SELF_HOSTED_RUNNERS == 'true' && !github.event.pull_request.head.repo.fork && 'self-hosted' || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: services/wg-gateway
@@ -403,7 +403,7 @@ jobs:
 
   http-proxy:
     name: HTTP proxy
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.SELF_HOSTED_RUNNERS == 'true' && !github.event.pull_request.head.repo.fork && 'self-hosted' || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: services/http-proxy
