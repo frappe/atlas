@@ -25,9 +25,11 @@ def ensure_tenant_user(tenant: str) -> str:
 		# The authentication hook runs before any route work, so this commit holds only the new
 		# user. Frappe rolls a read request back, and the user must outlive the request.
 		frappe.db.commit()  # nosemgrep
-	except (frappe.DuplicateEntryError, frappe.UniqueValidationError):
+	except frappe.DuplicateEntryError, frappe.UniqueValidationError:
 		frappe.db.rollback()
 		user = get_user_by_email(email)
+		if not user:
+			raise
 
 	return user
 
