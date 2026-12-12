@@ -147,3 +147,36 @@ def test_no_configured_prefix_leaves_every_site_key_usable():
 	asyncio.run(store.update("sites", "site-2avaxbsw", "2001:db8::1"))
 
 	assert client.requests[0][1] == "/v1/sites/site-2avaxbsw"
+
+
+def test_a_site_can_redirect_to_a_url_with_a_path_and_query():
+	store, client = _store()
+
+	asyncio.run(store.update("sites", "old", "https://new.example.com/app?ref=old"))
+
+	assert client.requests[0][2] == {"address": "https://new.example.com/app?ref=old"}
+
+
+@pytest.mark.parametrize(
+	"address",
+	["https://", "https:///path", "https://new.example.com/a b", "https://new.example.com/\r\nSet-Cookie: x=1"],
+)
+def test_an_invalid_redirect_url_is_refused(address: str):
+	store, client = _store()
+
+	with pytest.raises(HTTPException) as raised:
+		asyncio.run(store.update("sites", "old", address))
+
+	assert raised.value.status_code == 422
+	assert client.requests == []
+
+
+# Custom-domain HTTPS passes through to the VM, so the proxy cannot redirect it.
+def test_a_custom_domain_cannot_redirect():
+	store, client = _store()
+
+	with pytest.raises(HTTPException) as raised:
+		asyncio.run(store.replace("domains", {"shop.example.net": "https://new.example.com"}))
+
+	assert raised.value.status_code == 422
+	assert client.requests == []
