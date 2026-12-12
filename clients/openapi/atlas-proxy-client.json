@@ -6,7 +6,7 @@
         "description": "One address for one site or custom domain.",
         "properties": {
           "address": {
-            "description": "The backend IPv6 address. Use `-` only for a site to stop its traffic.",
+            "description": "The backend IPv6 address. For a site only, use `-` to stop its traffic, or an `https://` or `http://` URL to redirect every request to it with `302`.",
             "examples": [
               "2001:db8::10"
             ],
