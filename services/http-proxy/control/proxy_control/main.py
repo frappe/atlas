@@ -29,7 +29,7 @@ class AddressUpdate(BaseModel):
 	address: str = Field(
 		min_length=1,
 		examples=["2001:db8::10"],
-		description="The backend IPv6 address. Use `-` only for a site to stop its traffic.",
+		description="The backend IPv6 address. For a site only, use `-` to stop its traffic, or an `https://` or `http://` URL to redirect every request to it with `302`.",
 	)
 
 

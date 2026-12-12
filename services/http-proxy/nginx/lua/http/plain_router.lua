@@ -36,6 +36,9 @@ if subdomain and subdomain ~= "" then
 	if address == "-" then
 		return pages.serve("not_found", ngx.HTTP_SERVICE_UNAVAILABLE)
 	end
+	if address:find("^https?://") then
+		return ngx.redirect(address, ngx.HTTP_MOVED_TEMPORARILY)
+	end
 	ngx.var.vm_upstream = "http://[" .. address .. "]:80"
 	return
 end
