@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -89,6 +91,9 @@ class Authentication:
 		self.constrained_resources = constrained_resources
 		self._jwks_client: PyJWKClient | None = None
 		self._jwks_url = ""
+		# A bcrypt check takes hundreds of milliseconds. Keep the SHA-256 digest of the password
+		# that matched each hash, so later requests compare digests.
+		self._verified_digests: dict[str, bytes] = {}
 
 	def require(self, authorization: str | None = None) -> Authorization:
 		scheme, _, token = (authorization or "").partition(" ")
@@ -118,11 +123,18 @@ class Authentication:
 		if time.time() <= auth.previous_password_valid_until:
 			password_hashes.append(auth.previous_password_hash)
 
+		digest = hashlib.sha256(password.encode()).digest()
 		for password_hash in password_hashes:
 			if not password_hash:
 				continue
+			verified_digest = self._verified_digests.get(password_hash)
+			if verified_digest is not None:
+				if hmac.compare_digest(verified_digest, digest):
+					return True
+				continue
 			try:
 				if bcrypt.checkpw(password.encode(), password_hash.encode()):
+					self._verified_digests[password_hash] = digest
 					return True
 			except ValueError:
 				continue
