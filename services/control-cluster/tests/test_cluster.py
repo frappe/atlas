@@ -8,7 +8,9 @@ import pytest
 from fastapi import HTTPException
 
 from atlas_control.cluster import (
+	ELECTION_TIMEOUT_SECONDS,
 	FORWARDED_WRITE_TIMEOUT_SECONDS,
+	MAXIMUM_WAITING_MUTATIONS,
 	PEER_CALL_ATTEMPTS,
 	PEER_REPAIR_CALLS,
 	PEER_TIMEOUT_SECONDS,
@@ -361,7 +363,7 @@ def test_peer_reads_retry_with_the_previous_password(tmp_path):
 
 		result = await manager._peer_get(manager.configuration.peers[1], "/internal/cluster/status")
 
-		assert result == {"generation": 4}
+		assert result.json() == {"generation": 4}
 		assert headers == ["current-secret", "previous-secret"]
 		await manager.close()
 
@@ -483,3 +485,36 @@ def test_the_leader_prepares_mutations_with_the_members_that_serve(tmp_path):
 		return state_machine.serving_members
 
 	assert asyncio.run(run()) == frozenset({"node-001", "node-002"})
+
+
+def test_a_full_leader_queue_asks_the_client_to_retry(tmp_path):
+	async def run():
+		manager = ClusterManager(_configuration(tmp_path), _MemoryState())
+		manager.role = "leader"
+		manager.leader_id = "node-001"
+		manager.waiting_mutations = [None] * MAXIMUM_WAITING_MUTATIONS
+		with pytest.raises(HTTPException) as raised:
+			await manager.mutate(Mutation(kind="items", action="update", key="erp", value="::1"))
+		return raised.value
+
+	error = asyncio.run(run())
+	assert error.status_code == 503
+	assert error.headers["Retry-After"]
+
+
+def test_the_leader_steps_down_only_after_an_election_timeout_without_a_majority(tmp_path):
+	async def run():
+		manager = ClusterManager(_configuration(tmp_path, 3), _MemoryState())
+		manager.role = "leader"
+		manager.leader_id = "node-001"
+		manager._peer_post = AsyncMock(side_effect=httpx.ConnectError("down"))
+
+		manager.quorum_at = time.monotonic()
+		await manager._send_heartbeats()
+		role_after_one_round = manager.role
+
+		manager.quorum_at = time.monotonic() - ELECTION_TIMEOUT_SECONDS[0]
+		await manager._send_heartbeats()
+		return role_after_one_round, manager.role
+
+	assert asyncio.run(run()) == ("leader", "follower")
