@@ -8,7 +8,7 @@ the Host header and the headers the proxy injects. Answers a websocket upgrade o
 	GET /__stream   one byte, a pause, then the rest - proves the first byte
 	                arrives early with `proxy_buffering off`.
 	GET /__conns    the count of accepted connections - shows whether the proxy
-	                pools them. Today it does not.
+	                pools them.
 """
 
 import base64
