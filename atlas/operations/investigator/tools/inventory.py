@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from typing import Annotated
 
 import frappe
@@ -83,7 +84,7 @@ def describe_host(host: Annotated[str, "Metal Server name or title."], *, ctx: T
 		order_by="creation desc",
 		limit=RECENT_LIMIT,
 	)
-	owners = display_ids(log.owner for log in console_logs)
+	owners = _display_ids(log.owner for log in console_logs)
 	return {
 		"host": {field: document.get(field) for field in HOST_FIELDS},
 		"virtual_machines": [
@@ -173,7 +174,7 @@ def get_host_changes(
 		order_by="creation desc",
 		limit=RECENT_LIMIT,
 	)
-	authors = display_ids(version.owner for version in versions)
+	authors = _display_ids(version.owner for version in versions)
 	return {
 		"reported_by_host": TelemetryQuery().get_changes(server, hours).as_dict(),
 		"field_changes": [
@@ -224,7 +225,7 @@ def _recent_ssh_tasks(target_type: str, target: str) -> list[dict]:
 	)
 
 
-def display_ids(users) -> dict[str, str]:
+def _display_ids(users: Iterable[str]) -> dict[str, str]:
 	"""How to refer to each of `users`, as `get_user_display_id` does, in one query."""
 	users = set(users)
 	if not users:
