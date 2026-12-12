@@ -69,7 +69,7 @@ jobs:
             ~/pilot/databases
             ~/.config/systemd/user
           # The bench venv links to the runner Python, so a new patch release needs a new bench.
-          key: ${{ runner.os }}-pilot-bench-v1-python-${{ steps.python.outputs.python-version }}
+          key: ${{ runner.os }}-pilot-bench-v2-python-${{ steps.python.outputs.python-version }}
 
       - name: Set up Pilot
         run: |
