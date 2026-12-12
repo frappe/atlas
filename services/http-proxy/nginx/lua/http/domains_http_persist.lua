@@ -7,7 +7,6 @@ local LAST_DUMP_KEY = "domains_http_last_dump"
 
 local persist = {}
 
-local dump_scheduled = false
 
 function persist.serialize()
 	local keys = ngx.shared.domains_http:get_keys(0)
@@ -44,22 +43,6 @@ end
 
 function persist.last_dump()
 	return ngx.shared.meta:get(LAST_DUMP_KEY)
-end
-
-function persist.schedule_dump()
-	if dump_scheduled then
-		return
-	end
-	dump_scheduled = true
-	local ok, err = ngx.timer.at(1, function()
-		dump_scheduled = false
-		persist.dump()
-	end)
-	if not ok then
-		dump_scheduled = false
-		ngx.log(ngx.ERR, "domains_http_persist: timer failed: ", err, " - dumping inline")
-		persist.dump()
-	end
 end
 
 function persist.load()

@@ -81,9 +81,11 @@ cluster = ClusterManager(_config.cluster, route_state)
 @asynccontextmanager
 async def lifespan(_: FastAPI):
 	await cluster.start()
+	map_file_writer = asyncio.create_task(route_state.write_map_files())
 	try:
 		yield
 	finally:
+		map_file_writer.cancel()
 		await cluster.close()
 		await proxy.close()
 
