@@ -76,7 +76,11 @@ local function replace_map(dict, desired, count_key)
 	local existing = dict:get_keys(0)
 	local keep = {}
 	for key, value in pairs(desired) do
-		dict:set(key, value)
+		-- safe_set fails when the dictionary is full. set would drop other routes.
+		local ok, err = dict:safe_set(key, value)
+		if not ok then
+			return nil, err
+		end
 		keep[key] = true
 	end
 	for _, key in ipairs(existing) do
@@ -138,8 +142,10 @@ local function full_map(method, dict, store, error_message, bridge, count_key)
 			return send_json(503, { error = "SNI bridge unavailable", detail = bridge_error })
 		end
 	end
-	local entries = replace_map(dict, desired, count_key)
-	store.schedule_dump()
+	local entries, replace_error = replace_map(dict, desired, count_key)
+	if not entries then
+		return send_json(507, { error = "the map is full", detail = replace_error })
+	end
 	return send_json(200, { synced = true, entries = entries })
 end
 
@@ -165,11 +171,14 @@ local function one_mapping(method, dict, store, key, kind, bridge, count_key)
 				return send_json(503, { error = "SNI bridge unavailable", detail = bridge_error })
 			end
 		end
-		if not dict:get(key) then
+		local is_new = not dict:get(key)
+		local ok, set_error = dict:safe_set(key, address)
+		if not ok then
+			return send_json(507, { error = "the map is full", detail = set_error })
+		end
+		if is_new then
 			meta:incr(count_key, 1, 0)
 		end
-		dict:set(key, address)
-		store.schedule_dump()
 		return send_json(200, { [kind] = key, address = address })
 	end
 	if method == "DELETE" then
@@ -183,7 +192,6 @@ local function one_mapping(method, dict, store, key, kind, bridge, count_key)
 			dict:delete(key)
 			meta:incr(count_key, -1, 0)
 		end
-		store.schedule_dump()
 		return send(204)
 	end
 	return send_json(405, { error = "method not allowed" })

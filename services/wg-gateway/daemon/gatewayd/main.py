@@ -3,7 +3,8 @@ from typing import Annotated
 
 from atlas_control import docs
 from atlas_control.auth import Authentication, Authorization
-from atlas_control.cluster import ClusterManager, Mutation
+from atlas_control.cluster import ClusterManager
+from atlas_control.messages import Mutation
 from atlas_control.routes import create_cluster_router
 from fastapi import Depends, FastAPI, Response, status
 from pydantic import BaseModel, ConfigDict, Field

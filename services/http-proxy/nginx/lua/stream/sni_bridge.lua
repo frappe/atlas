@@ -4,16 +4,6 @@ local sni_persist = require("sni_persist")
 local domains = ngx.shared.domains
 
 -- HTTP admin updates use this short private line protocol to reach stream{}.
-local function normalize_backend(address)
-	if address:sub(1, 1) == "[" then
-		if address:match("%]:%d+$") then
-			return address
-		end
-		return address .. ":443"
-	end
-	return "[" .. address .. "]:443"
-end
-
 local function valid_address(address)
 	return type(address) == "string" and address ~= ""
 end
@@ -28,7 +18,7 @@ local function replace_map(desired)
 		keep[key] = true
 	end
 	for key, address in pairs(desired) do
-		domains:set(key, normalize_backend(address))
+		domains:set(key, sni_persist.normalize_backend(address))
 	end
 	for _, key in ipairs(existing) do
 		if not keep[key] then
@@ -74,7 +64,7 @@ elseif command == "PATCH" then
 		ngx.print("error: body must contain string key and address\n")
 		return
 	end
-	domains:set(payload.key, normalize_backend(payload.address))
+	domains:set(payload.key, sni_persist.normalize_backend(payload.address))
 elseif command == "DELETE" then
 	if type(payload.key) ~= "string" then
 		ngx.print("error: body must contain a string key\n")
@@ -86,5 +76,4 @@ else
 	return
 end
 
-sni_persist.schedule_dump()
 ngx.print("ok\n")

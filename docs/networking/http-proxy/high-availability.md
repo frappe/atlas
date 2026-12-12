@@ -16,15 +16,17 @@ Route 53 normally removes an unhealthy node from its answers. If all nodes are u
 
 Each node stores the site map, domain map, election term, last vote, last operation ID, and generation. The file is `/var/lib/nginx/cluster-state.json`.
 
+A node appends each change and each vote to a log file next to the snapshot, such as `cluster-state.json.42-<operation ID>.log`. After 10,000 log records, or after a full map replacement, the node writes a new snapshot and starts an empty log. At start, the node loads the snapshot and then applies the log.
+
 The generation increases for each change. The operation ID identifies a change when 2 snapshots have the same generation.
 
 ## Leader election
 
-A follower starts an election after its leader heartbeats stop. The election timeout is a random value from 300 ms through 450 ms.
+A follower starts an election after its leader heartbeats stop. The election timeout is a random value from 1000 ms through 1500 ms.
 
 A candidate needs a majority of votes. Each voter compares the candidate's term and generation with its local values.
 
-The leader sends a heartbeat every 100 ms. It becomes a follower if a heartbeat response shows a higher term.
+The leader sends a heartbeat every 100 ms. It becomes a follower if a heartbeat response shows a higher term, or when no majority acknowledges its heartbeats for 1000 ms. One slow heartbeat round does not end the leadership.
 
 ## Write path
 
@@ -45,9 +47,11 @@ sequenceDiagram
 
 Any ready node accepts a route change. A follower forwards the change to the leader with a 1500 ms timeout, which covers one peer repair.
 
-The leader applies the change locally and assigns the next generation. It sends the change to all other nodes at the same time.
+The leader applies the change locally and assigns the next generation. It collects the changes that arrive while a batch is in progress, and handles up to 100 changes as one batch. It writes the batch to its log with one disk sync and sends it to all other nodes at the same time.
 
-Each peer request has a 200 ms timeout. The leader returns success only after it receives the required acknowledgements.
+Each peer request has a timeout of 200 ms plus 5 ms for each change in the batch. The leader returns success only after it receives the required acknowledgements.
+
+When 500 changes wait for the leader, it rejects new changes with `503`, `retryable: true` and `Retry-After: 1`. Clients must wait and send the change again.
 
 A rejected change keeps the leader status, such as `409`. A follower returns `503` when it cannot reach the leader, and `502` when the cluster password fails.
 
@@ -61,7 +65,7 @@ A rejected change keeps the leader status, such as `409`. A follower returns `50
 
 The acknowledgement count includes the leader. Thus, a 5-node cluster continues to accept writes while 2 nodes are unavailable.
 
-A successful response can leave an unavailable node behind. A later heartbeat makes that node install the leader snapshot.
+A successful response can leave an unavailable node behind. The leader sends its snapshot, compressed with gzip, when the node rejects the next batch. A node that makes no progress for 5 s also downloads the leader snapshot.
 
 A `503` response can mean that some nodes applied the change. Send the same route change again because every route change is safe to repeat.
 

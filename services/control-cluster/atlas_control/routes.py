@@ -1,15 +1,12 @@
+import asyncio
+import gzip
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends, Header, Request, Response
 
-from .cluster import (
-	ClusterManager,
-	ClusterSnapshot,
-	HeartbeatRequest,
-	Mutation,
-	ReplicationRequest,
-	VoteRequest,
-)
+from .cluster import ClusterManager
+from .messages import BatchReplicationRequest, HeartbeatRequest, Mutation, ReplicationRequest, VoteRequest
+from .store import ClusterSnapshot
 
 
 def create_cluster_router(cluster: ClusterManager) -> APIRouter:
@@ -31,11 +28,20 @@ def create_cluster_router(cluster: ClusterManager) -> APIRouter:
 		return cluster.status()
 
 	@router.get("/snapshot")
-	async def internal_cluster_snapshot() -> ClusterSnapshot:
-		return cluster.snapshot
+	async def internal_cluster_snapshot(request: Request) -> Response:
+		body = await cluster.snapshot_json()
+		if "gzip" not in request.headers.get("Accept-Encoding", ""):
+			return Response(body, media_type="application/json")
+		# zlib releases the interpreter lock, so the thread does not delay heartbeats.
+		compressed = await asyncio.to_thread(gzip.compress, body, 1)
+		return Response(compressed, media_type="application/json", headers={"Content-Encoding": "gzip"})
 
 	@router.post("/snapshot")
-	async def install_cluster_snapshot(snapshot: ClusterSnapshot) -> dict[str, int]:
+	async def install_cluster_snapshot(request: Request) -> dict[str, int]:
+		body = await request.body()
+		if request.headers.get("Content-Encoding") == "gzip":
+			body = await asyncio.to_thread(gzip.decompress, body)
+		snapshot = await asyncio.to_thread(ClusterSnapshot.model_validate_json, body)
 		await cluster.install_snapshot(snapshot)
 		return {"generation": cluster.snapshot.generation}
 
@@ -51,6 +57,11 @@ def create_cluster_router(cluster: ClusterManager) -> APIRouter:
 	async def replicate_cluster_mutation(request: ReplicationRequest) -> dict[str, int]:
 		result = await cluster.apply_replication(request)
 		return {"generation": result.generation}
+
+	@router.post("/replicate-batch")
+	async def replicate_cluster_batch(request: BatchReplicationRequest) -> dict[str, int]:
+		await cluster.apply_batch(request)
+		return {"generation": cluster.snapshot.generation}
 
 	@router.post("/mutate")
 	async def forward_cluster_mutation(mutation: Mutation) -> dict[str, object]:

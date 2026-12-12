@@ -105,7 +105,7 @@ A VM can stop without closing its connections, for example after a host crash. I
 
 ## Route state
 
-OpenResty writes its live maps below `/var/lib/nginx` after a short delay:
+The control daemon writes the maps below `/var/lib/nginx` at most once each second after a change. OpenResty loads them once at start, so a restart does not wait for the control daemon. OpenResty does not write these files itself, because a read of a large map from shared memory stops traffic in that worker.
 
 | File | Data |
 | --- | --- |

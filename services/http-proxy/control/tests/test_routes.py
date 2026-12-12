@@ -1,7 +1,8 @@
 import asyncio
+import json
 
 import pytest
-from atlas_control.cluster import Mutation
+from atlas_control.messages import Mutation
 from fastapi import HTTPException
 
 from proxy_control.routes import RouteState
@@ -67,3 +68,21 @@ def test_health_needs_openresty_to_hold_every_kind_of_route_in_the_state():
 	assert RouteState.has_routes({}, {"sites": 0, "domains": 0})
 	assert not RouteState.has_routes(state, {"sites": 1, "domains": 0})
 	assert RouteState.has_routes(state, {"sites": 1, "domains": 1})
+
+
+def test_changed_maps_reach_the_files_that_openresty_loads(tmp_path):
+	files = {"sites": (tmp_path / "map.json",), "domains": (tmp_path / "domains.json", tmp_path / "sni.json")}
+	routes = RouteState(_MemoryMappings(), files)
+	state = {}
+
+	async def run():
+		await routes.apply(state, Mutation(kind="sites", action="update", key="erp", value="::1"))
+		await routes.apply(
+			state, Mutation(kind="domains", action="update", key="shop.example.com", value="::2")
+		)
+		await routes.write_changed_maps()
+
+	asyncio.run(run())
+	assert json.loads((tmp_path / "map.json").read_text()) == {"erp": "::1"}
+	assert json.loads((tmp_path / "domains.json").read_text()) == {"shop.example.com": "::2"}
+	assert json.loads((tmp_path / "sni.json").read_text()) == {"shop.example.com": "::2"}

@@ -6,7 +6,6 @@ local LAST_DUMP_KEY = "last_dump"
 
 local persist = {}
 
-local dump_scheduled = false
 
 -- Sort keys so the controller and proxy produce the same file bytes.
 function persist.serialize()
@@ -44,23 +43,6 @@ end
 
 function persist.last_dump()
 	return ngx.shared.meta:get(LAST_DUMP_KEY)
-end
-
-function persist.schedule_dump()
-	-- Debouncing avoids one disk write for every mapping in a large update.
-	if dump_scheduled then
-		return
-	end
-	dump_scheduled = true
-	local ok, err = ngx.timer.at(1, function()
-		dump_scheduled = false
-		persist.dump()
-	end)
-	if not ok then
-		dump_scheduled = false
-		ngx.log(ngx.ERR, "persist: timer failed: ", err, " - dumping inline")
-		persist.dump()
-	end
 end
 
 function persist.load()

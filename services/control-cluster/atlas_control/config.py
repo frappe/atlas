@@ -1,4 +1,5 @@
 import re
+import time
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -46,6 +47,10 @@ class ClusterConfig:
 	def is_enabled(self) -> bool:
 		"""Report whether this node has cluster membership."""
 		return bool(self.node_id and self.password and self.peers)
+
+	@property
+	def has_valid_previous_password(self) -> bool:
+		return bool(self.previous_password and time.time() <= self.previous_password_valid_until)
 
 
 def read_toml(path: Path) -> dict[str, object]:
