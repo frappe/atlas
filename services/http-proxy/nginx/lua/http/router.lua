@@ -33,7 +33,8 @@ local virtual_machine_address = auto_proxy.get_virtual_machine_address(
 	atlas_auto_proxy_host_prefixes
 )
 if virtual_machine_address then
-	ngx.var.vm_upstream = "http://[" .. virtual_machine_address .. "]:80"
+	ngx.ctx.vm_address = virtual_machine_address
+	ngx.var.vm_upstream = "http://site_vm"
 	return
 end
 
@@ -50,4 +51,5 @@ if address:find("^https?://") then
 	return ngx.redirect(address, ngx.HTTP_MOVED_TEMPORARILY)
 end
 
-ngx.var.vm_upstream = "http://[" .. address .. "]:80"
+ngx.ctx.vm_address = address
+ngx.var.vm_upstream = "http://site_vm"
