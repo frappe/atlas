@@ -1,8 +1,11 @@
+import re
 from typing import Any
 
 from fastapi import HTTPException
 
 from .client import ProxyClient
+
+REDIRECT_URL = re.compile(r"https?://[^/?#\x00-\x20\x7f]+[^\x00-\x20\x7f]*")
 
 
 class MappingStore:
@@ -38,6 +41,7 @@ class MappingStore:
 	async def update(self, kind: str, key: str, address: str) -> dict[str, Any]:
 		self._validate_kind(kind)
 		self._validate_key(kind, key)
+		self._validate_address(kind, address)
 		return await self._forward("PATCH", f"/v1/{kind}/{key}", {"address": address})
 
 	async def delete(self, kind: str, key: str) -> None:
@@ -69,9 +73,20 @@ class MappingStore:
 		if kind == "domains" and self._is_wildcard_subdomain(key):
 			raise HTTPException(status_code=409, detail=f"{key} belongs in the site map")
 
+	def _validate_address(self, kind: str, address: str) -> None:
+		if not address.startswith(("http://", "https://")):
+			return
+
+		if kind != "sites":
+			raise HTTPException(status_code=422, detail="only a site route can redirect")
+
+		if not REDIRECT_URL.fullmatch(address):
+			raise HTTPException(status_code=422, detail=f"{address!r} is not a valid redirect URL")
+
 	def _without_reserved(self, kind: str, values: dict[str, str]) -> dict[str, str]:
-		for key in values:
+		for key, address in values.items():
 			self._validate_key(kind, key)
+			self._validate_address(kind, address)
 		return values
 
 	def _is_wildcard_subdomain(self, key: str) -> bool:

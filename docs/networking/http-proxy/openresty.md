@@ -27,6 +27,8 @@ The control daemon rejects `proxy` and every `proxy-*` site key. This rule keeps
 
 The wildcard certificate covers site HTTPS traffic. An address of `-` returns `503` for that site.
 
+An address that starts with `https://` or `http://` redirects every request for that site to this exact URL with `302`. The request path and query are not added. Use it for a site that moved, for example `{"address": "https://erp.example.com/app"}`. A custom domain cannot redirect, because OpenResty does not decrypt its HTTPS traffic.
+
 ## Auto proxy traffic
 
 An auto-proxy name sends HTTP to a VM without a saved site-map entry. The hostname uses a configured prefix, such as `site-` or `*-vm-`, followed by a base-36 label. OpenResty sends the request to the decoded VM mesh address on port `80`.

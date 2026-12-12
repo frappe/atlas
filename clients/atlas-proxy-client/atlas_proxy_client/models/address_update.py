@@ -23,7 +23,8 @@ class AddressUpdate:
     """ One address for one site or custom domain.
 
         Attributes:
-            address (str): The backend IPv6 address. Use `-` only for a site to stop its traffic.
+            address (str): The backend IPv6 address. For a site only, use `-` to stop its traffic, or an `https://` or
+                `http://` URL to redirect every request to it with `302`.
      """
 
     address: str

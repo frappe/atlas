@@ -163,6 +163,17 @@ def test_tombstone_serves_503():
 	assert "Site not found" in body
 
 
+@pytest.mark.parametrize("scheme", ["https", "http"])
+def test_a_redirect_sends_every_request_to_the_exact_target(scheme: str):
+	target = "https://new.example.com/app?ref=old"
+	set_site("moved", target)
+
+	status, _, headers = fetch("moved", path="/login?next=/desk", scheme=scheme)
+
+	assert status == 302
+	assert f"location: {target}" in headers.lower()
+
+
 def test_an_auto_proxy_host_reaches_the_vm_without_a_map_entry():
 	"""The label carries the tenant and the VM, so no route has to be published."""
 	admin("POST", "/v1/sites/sync", "{}")
