@@ -126,6 +126,9 @@ as_bench_user "curl -fsSL $q_installer | bash"
 # `new` only writes bench.toml. `init` is what builds the bench: virtualenv, framework,
 # Node and Redis. Without it there is nothing for a site to be created in.
 as_bench_user "pilot --yes new $q_bench --database mariadb --admin-password $q_admin_password"
+# Cargo is the only workload on its VM. The sandbox sets NoNewPrivileges on the workers, which
+# blocks tools that need a file capability, such as ping. `init` applies it.
+as_bench_user "pilot --yes -b $q_bench set-bench-config production_sandbox false"
 as_bench_user "pilot --yes -b $q_bench init --no-dev"
 as_bench_user "pilot --yes -b $q_bench new-site $q_site --admin-password $q_site_password"
 

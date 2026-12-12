@@ -26,7 +26,7 @@ The storage-node count must be at least the replication factor. The [service VM 
 Atlas waits for the VM to leave draft state. A job then runs these steps:
 
 1. Wait for root SSH through the VM host.
-2. Run `install-cargo.sh` in a synchronous SSH Task.
+2. Run `install-cargo.sh` in a synchronous SSH Task. It turns off the Pilot [sandbox](https://github.com/frappe/pilot/blob/develop/docs/sandbox.md) for the Cargo bench, because Cargo is the only workload on its VM.
 3. Point `cargo` and `cargo-pilot` proxy routes at the VM's mesh IPv6 address.
 4. Call Cargo's ping endpoint through the regional proxy and expect `pong`.
 5. Set Cargo Server to `Active` and queue the Atlas bucket request.
