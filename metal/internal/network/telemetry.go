@@ -3,6 +3,7 @@ package network
 import (
 	"context"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -14,7 +15,10 @@ import (
 // seconds, and WireGuard makes a new handshake every 2 minutes while packets flow, so a working tunnel always has one.
 const meshHandshakeWindow = 3 * time.Minute
 
-// CollectTelemetry reports, for each mesh peer that Atlas sent, 1 when its tunnel had a handshake in the window.
+var meshHandshakePattern = regexp.MustCompile(`(?m)^(wg\d+)\t(\S+)\t(\d+)$`)
+
+// CollectTelemetry reports, for each mesh peer that Atlas sent, 1 when each of its mesh tunnels had a handshake in the
+// window.
 func (manager *WireGuardManager) CollectTelemetry(ctx context.Context) ([]telemetry.Sample, error) {
 	manager.mutex.Lock()
 	peers, err := loadWireGuardPeers(manager.configuration.StatePath)
@@ -23,30 +27,34 @@ func (manager *WireGuardManager) CollectTelemetry(ctx context.Context) ([]teleme
 		return nil, err
 	}
 
-	output, err := manager.commands.Output(ctx, "wg", "show", manager.configuration.InterfaceName, "latest-handshakes")
+	output, err := manager.commands.Output(ctx, "wg", "show", "all", "latest-handshakes")
 	if err != nil {
 		return nil, err
 	}
-	return meshPeerSamples(peers, output, time.Now()), nil
+	return meshPeerSamples(peers, output, manager.configuration.InterfaceName, time.Now()), nil
 }
 
-// meshPeerSamples reads `wg show latest-handshakes` lines: a public key and a Unix time, 0 before the first handshake.
-func meshPeerSamples(peers []WireGuardPeer, handshakes string, now time.Time) []telemetry.Sample {
-	latest := make(map[string]int64)
-	for _, line := range strings.Split(handshakes, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) != 2 {
+// meshPeerSamples reads `wg show all latest-handshakes` lines: an interface, a public key and a Unix time, 0 before
+// the first handshake. It skips the Atlas interface and keeps the oldest handshake of each peer over the mesh tunnels.
+func meshPeerSamples(peers []WireGuardPeer, handshakes string, atlasInterface string, now time.Time) []telemetry.Sample {
+	oldest := make(map[string]int64)
+	for _, match := range meshHandshakePattern.FindAllStringSubmatch(handshakes, -1) {
+		if match[1] == atlasInterface {
 			continue
 		}
-		if seconds, err := strconv.ParseInt(fields[1], 10, 64); err == nil {
-			latest[fields[0]] = seconds
+		seconds, err := strconv.ParseInt(match[3], 10, 64)
+		if err != nil {
+			continue
+		}
+		if previous, found := oldest[match[2]]; !found || seconds < previous {
+			oldest[match[2]] = seconds
 		}
 	}
 
 	samples := make([]telemetry.Sample, 0, len(peers))
 	for _, peer := range peers {
 		connected := 0.0
-		if seconds := latest[peer.PublicKey]; seconds > 0 && now.Sub(time.Unix(seconds, 0)) < meshHandshakeWindow {
+		if seconds := oldest[peer.PublicKey]; seconds > 0 && now.Sub(time.Unix(seconds, 0)) < meshHandshakeWindow {
 			connected = 1
 		}
 		samples = append(samples, telemetry.Sample{
