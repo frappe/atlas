@@ -1,6 +1,7 @@
 import asyncio
 import gzip
 import hmac
+import logging
 import random
 import time
 from typing import Any
@@ -27,9 +28,6 @@ HEARTBEAT_INTERVAL_SECONDS = 0.1
 MEMBER_LIVE_SECONDS = 1.0
 # Long enough that a busy leader, whose event loop answers late, keeps its role.
 ELECTION_TIMEOUT_SECONDS = (1.0, 1.5)
-# The leader needs three sequential peer calls to repair one stale peer.
-PEER_REPAIR_CALLS = 3
-FORWARDED_WRITE_TIMEOUT_SECONDS = PEER_REPAIR_CALLS * PEER_CALL_ATTEMPTS * PEER_TIMEOUT_SECONDS + 0.3
 # A snapshot holds every route, so its transfer needs more time than one mutation.
 SNAPSHOT_TIMEOUT_SECONDS = 30.0
 # The store rewrites the full snapshot after this many logged changes.
@@ -42,6 +40,12 @@ MAXIMUM_WAITING_MUTATIONS = 500
 PEER_SECONDS_PER_MUTATION = 0.005
 RETRY_AFTER_SECONDS = "1"
 BEHIND_SECONDS_BEFORE_SNAPSHOT = 5.0
+# A forwarded write waits for one batch and one snapshot repair, each retried once after a password change.
+FORWARDED_WRITE_TIMEOUT_SECONDS = PEER_CALL_ATTEMPTS * (
+	PEER_TIMEOUT_SECONDS + PEER_SECONDS_PER_MUTATION * MUTATIONS_PER_BATCH + SNAPSHOT_TIMEOUT_SECONDS
+)
+
+logger = logging.getLogger(__name__)
 
 
 class ClusterManager:
@@ -417,6 +421,7 @@ class ClusterManager:
 				_fail(batch, "the mutation batch failed")
 				if isinstance(error, asyncio.CancelledError):
 					raise
+				logger.exception("the mutation batch failed")
 
 	async def _replicate_batch(self, batch: list[tuple[Mutation, asyncio.Future[MutationResult]]]) -> None:
 		if self.is_enabled and self.leader_id != self.configuration.node_id:

@@ -45,7 +45,7 @@ sequenceDiagram
     Node-->>Client: Success
 ```
 
-Any ready node accepts a route change. A follower forwards the change to the leader with a 1500 ms timeout, which covers one peer repair.
+Any ready node accepts a route change. A follower forwards the change to the leader and waits up to 61.4 s. This covers one batch and one snapshot repair of a peer.
 
 The leader applies the change locally and assigns the next generation. It collects the changes that arrive while a batch is in progress, and handles up to 100 changes as one batch. It writes the batch to its log with one disk sync and sends it to all other nodes at the same time.
 

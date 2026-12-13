@@ -9,24 +9,22 @@ local function valid_address(address)
 end
 
 local function replace_map(desired)
-	local existing = domains:get_keys(0)
-	local keep = {}
 	for key, address in pairs(desired) do
 		if type(key) ~= "string" or not valid_address(address) then
 			return nil, "error: body must be an object of domain->address strings"
 		end
-		keep[key] = true
+	end
+	-- Delete first, so a full dictionary has room for the new map.
+	for _, key in ipairs(domains:get_keys(0)) do
+		if desired[key] == nil then
+			domains:delete(key)
+		end
 	end
 	for key, address in pairs(desired) do
 		-- safe_set fails when the dictionary is full. set would drop other routes.
 		local ok, err = domains:safe_set(key, sni_persist.normalize_backend(address))
 		if not ok then
 			return nil, "full: " .. err
-		end
-	end
-	for _, key in ipairs(existing) do
-		if not keep[key] then
-			domains:delete(key)
 		end
 	end
 	return true

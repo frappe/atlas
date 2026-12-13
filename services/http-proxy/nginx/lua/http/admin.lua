@@ -73,19 +73,17 @@ local function decode_address()
 end
 
 local function replace_map(dict, desired, count_key)
-	local existing = dict:get_keys(0)
-	local keep = {}
+	-- Delete first, so a full dictionary has room for the new map.
+	for _, key in ipairs(dict:get_keys(0)) do
+		if desired[key] == nil then
+			dict:delete(key)
+		end
+	end
 	for key, value in pairs(desired) do
 		-- safe_set fails when the dictionary is full. set would drop other routes.
 		local ok, err = dict:safe_set(key, value)
 		if not ok then
 			return nil, err
-		end
-		keep[key] = true
-	end
-	for _, key in ipairs(existing) do
-		if not keep[key] then
-			dict:delete(key)
 		end
 	end
 	local entries = table_size(desired)

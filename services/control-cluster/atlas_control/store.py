@@ -58,6 +58,7 @@ class SnapshotStore:
 			replay(snapshot, json.loads(line))
 		self.log_records = len(lines)
 		self.log_file = log_path.open("a")
+		self._sync_directory()
 		return snapshot
 
 	def save(self, snapshot: ClusterSnapshot, body: bytes | None = None) -> None:
@@ -79,11 +80,7 @@ class SnapshotStore:
 		os.chmod(log_path, 0o600)
 		self.log_records = 0
 		# The new snapshot and log names must be on disk before the old log goes.
-		directory = os.open(self.path.parent, os.O_RDONLY)
-		try:
-			os.fsync(directory)
-		finally:
-			os.close(directory)
+		self._sync_directory()
 		for stale_log in self.path.parent.glob(f"{self.path.name}.*.log"):
 			if stale_log != log_path:
 				stale_log.unlink(missing_ok=True)
@@ -94,6 +91,13 @@ class SnapshotStore:
 		self.log_file.flush()
 		os.fsync(self.log_file.fileno())
 		self.log_records += len(records)
+
+	def _sync_directory(self) -> None:
+		directory = os.open(self.path.parent, os.O_RDONLY)
+		try:
+			os.fsync(directory)
+		finally:
+			os.close(directory)
 
 	def _log_path(self, snapshot: ClusterSnapshot) -> Path:
 		return self.path.with_name(

@@ -9,14 +9,12 @@ from fastapi import HTTPException
 
 from atlas_control.cluster import (
 	ELECTION_TIMEOUT_SECONDS,
-	FORWARDED_WRITE_TIMEOUT_SECONDS,
 	MAXIMUM_WAITING_MUTATIONS,
-	PEER_REPAIR_CALLS,
 	ClusterManager,
 )
 from atlas_control.config import ClusterConfig, ClusterPeer
 from atlas_control.messages import HeartbeatRequest, Mutation, VoteRequest
-from atlas_control.peers import PEER_CALL_ATTEMPTS, PEER_TIMEOUT_SECONDS
+from atlas_control.peers import PEER_TIMEOUT_SECONDS
 from atlas_control.store import ClusterSnapshot, SnapshotStore
 
 
@@ -413,11 +411,6 @@ def test_a_cluster_password_failure_is_not_the_caller_fault(tmp_path):
 		await manager.close()
 
 	asyncio.run(run())
-
-
-def test_the_forward_budget_covers_a_peer_repair(tmp_path):
-	"""A repaired peer needs three sequential leader calls. Each one can retry after a password change."""
-	assert FORWARDED_WRITE_TIMEOUT_SECONDS > PEER_REPAIR_CALLS * PEER_CALL_ATTEMPTS * PEER_TIMEOUT_SECONDS
 
 
 def test_the_leader_prepares_mutations_with_the_members_that_serve(tmp_path):
