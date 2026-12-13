@@ -1,12 +1,17 @@
+import asyncio
+import json
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
 
 import httpx
 from atlas_control import docs
 from atlas_control.auth import Authentication, Authorization
-from atlas_control.cluster import ClusterManager, Mutation
+from atlas_control.cluster import ClusterManager
+from atlas_control.messages import Mutation
 from atlas_control.routes import create_cluster_router
 from fastapi import Body, Depends, FastAPI, Path, Response, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .client import ProxyClient
@@ -19,6 +24,8 @@ SCOPES = frozenset({"*", "site:*", "domain:*"})
 CONSTRAINED_RESOURCES = frozenset({"site", "domain"})
 SITE_MAP_EXAMPLE = {"erp": "2001:db8::10", "shop": "2001:db8::11"}
 DOMAIN_MAP_EXAMPLE = {"www.example.com": "2001:db8::20"}
+# A list sends this many routes between two event-loop turns, so heartbeats keep their timing.
+ROUTES_PER_CHUNK = 20_000
 
 
 class AddressUpdate(BaseModel):
@@ -75,9 +82,11 @@ cluster = ClusterManager(_config.cluster, route_state)
 @asynccontextmanager
 async def lifespan(_: FastAPI):
 	await cluster.start()
+	map_file_writer = asyncio.create_task(route_state.write_map_files())
 	try:
 		yield
 	finally:
+		map_file_writer.cancel()
 		await cluster.close()
 		await proxy.close()
 
@@ -143,9 +152,10 @@ async def readyz() -> Response:
 	tags=["Sites"],
 	summary="List site routes",
 	description="Read site routes during reconciliation.",
+	response_model=dict[str, str],
 )
-async def get_sites(authorization: ControlAuthorization) -> dict[str, str]:
-	return authorization.filter("site", await maps.get("sites"))
+async def get_sites(authorization: ControlAuthorization) -> StreamingResponse:
+	return _route_list(authorization, "site", "sites")
 
 
 @app.put(
@@ -173,9 +183,10 @@ async def replace_sites(
 	tags=["Domains"],
 	summary="List domain routes",
 	description="Read custom-domain routes during reconciliation.",
+	response_model=dict[str, str],
 )
-async def get_domains(authorization: ControlAuthorization) -> dict[str, str]:
-	return authorization.filter("domain", await maps.get("domains"))
+async def get_domains(authorization: ControlAuthorization) -> StreamingResponse:
+	return _route_list(authorization, "domain", "domains")
 
 
 @app.put(
@@ -280,6 +291,24 @@ async def cluster_status(authorization: ControlAuthorization) -> dict[str, objec
 
 
 docs.add_routes(app)
+
+
+def _route_list(authorization: Authorization, resource: str, kind: str) -> StreamingResponse:
+	"""Stream the replicated routes in chunks. One large JSON encode would stop the heartbeats."""
+	authorization.require(resource, "read")
+	routes = list(cluster.snapshot.state.get(kind, {}).items())
+
+	async def chunks() -> AsyncIterator[bytes]:
+		separator = "{"
+		for start in range(0, len(routes), ROUTES_PER_CHUNK):
+			readable = authorization.filter(resource, dict(routes[start : start + ROUTES_PER_CHUNK]))
+			if readable:
+				yield (separator + json.dumps(readable)[1:-1]).encode()
+				separator = ","
+			await asyncio.sleep(0)
+		yield b"{}" if separator == "{" else b"}"
+
+	return StreamingResponse(chunks(), media_type="application/json")
 
 
 if __name__ == "__main__":

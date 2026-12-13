@@ -6,7 +6,7 @@ import time
 from collections import Counter
 from typing import Any
 
-from atlas_control.cluster import Mutation
+from atlas_control.messages import Mutation
 from fastapi import HTTPException
 
 from .config import GatewayConfig, Node

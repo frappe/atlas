@@ -862,32 +862,10 @@ def test_concurrent_crud_stays_coherent():
 	admin("POST", "/v1/sites/sync", "{}")
 
 
-def test_debounce_coalesces_burst():
-	"""A burst is persisted by one or more delayed dumps, not one per update."""
-	admin("POST", "/v1/sites/sync", "{}")
-	previous = _last_dump() or 0
-	admin("POST", "/v1/dump")
-	baseline = _wait_for_dump(previous)
-	for i in range(8):
-		set_site(f"burst{i}", VM_A)
-	seen = set()
-	deadline = time.time() + 6
-	while time.time() < deadline:
-		ld = _last_dump()
-		if ld:
-			seen.add(round(ld, 3))
-		time.sleep(0.1)
-	after = _last_dump()
-	assert after and after > baseline, f"burst never dumped (baseline={baseline}, after={after})"
-	assert len(seen) < 8, f"writes did not coalesce: {len(seen)} distinct dumps for 8 writes"
-	admin("POST", "/v1/sites/sync", "{}")
-
-
 def test_undumped_write_lost_on_restart():
-	"""The debounce is a durability window: an undumped write dies on a restart.
+	"""OpenResty writes map.json only on /v1/dump. The control daemon writes it after a change.
 
-	The reconcile of Atlas is the backstop, thus this is intended. Pin it so the
-	window cannot widen silently.
+	A write through the admin socket alone thus dies on a restart.
 	"""
 	admin("POST", "/v1/sites/sync", "{}")
 	set_site("durable", VM_A)
