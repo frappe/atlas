@@ -70,7 +70,7 @@ Put VM, request, and migration IDs in logs. The `atlas_service_node` and `atlas_
 | `metal_migration_*` | Destination host | State transitions, duration, downtime, and transfer size |
 | `metal_image_*`, `metal_snapshot_*` | Storage | Image import, snapshot creation, and snapshot upload duration and size |
 | `metal_process_*`, `metal_telemetry_*` | metald | Start time, memory, goroutines, pushes, dropped events |
-| `metal_network_*` | metald | `metal_network_mesh_peer_connected{peer}`: 1 when the WireGuard tunnel to that peer host had a handshake in the last 3 minutes. Each peer sends a keepalive every 25 seconds, so a working tunnel always has one. `metal_network_public_up`: 1 while the device of the IPv4 default route is up. |
+| `metal_network_*` | metald | `metal_network_mesh_peer_connected{peer}`: 1 when each mesh tunnel (`wg1` to `wgN`) to that peer host had a handshake in the last 3 minutes. Each peer sends a keepalive every 25 seconds, so a working tunnel always has one. `metal_network_public_up`: 1 while the device of the IPv4 default route is up. |
 
 | `atlas_*` | Atlas, as resource `atlas` | Regional inventory, the machines that must send (`atlas_machine`), capacity, migrations, placement, API calls, queues, public IPs, images, service readiness, the free space of its own root, bench, and MariaDB file systems, and the days left on the wildcard and metald TLS certificates |
 | `system_*` | The Datum agent on service VMs and the Cargo VM | The machine metrics of the contract |
