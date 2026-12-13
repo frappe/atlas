@@ -16,18 +16,6 @@ class Mutation(BaseModel):
 	operation_id: str = ""
 
 
-class ReplicationRequest(BaseModel):
-	"""One mutation with its assigned generation."""
-
-	model_config = ConfigDict(extra="forbid")
-
-	term: int
-	leader_id: str
-	base_generation: int
-	generation: int
-	mutation: Mutation
-
-
 class ReplicationEntry(BaseModel):
 	"""One mutation of a batch with its assigned generation."""
 
@@ -37,7 +25,7 @@ class ReplicationEntry(BaseModel):
 	mutation: Mutation
 
 
-class BatchReplicationRequest(BaseModel):
+class ReplicationRequest(BaseModel):
 	"""Mutations with consecutive generations, applied in order after `base_generation`."""
 
 	model_config = ConfigDict(extra="forbid")

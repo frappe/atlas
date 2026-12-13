@@ -11,7 +11,6 @@ from fastapi import HTTPException, status
 
 from .config import ClusterConfig, ClusterPeer
 from .messages import (
-	BatchReplicationRequest,
 	HeartbeatRequest,
 	Mutation,
 	MutationResult,
@@ -144,18 +143,7 @@ class ClusterManager:
 			self.batch_task = asyncio.create_task(self._run_batches())
 		return await future
 
-	async def apply_replication(self, request: ReplicationRequest) -> MutationResult:
-		"""Apply one leader-assigned mutation. A leader of an older version sends these."""
-		batch = BatchReplicationRequest(
-			term=request.term,
-			leader_id=request.leader_id,
-			base_generation=request.base_generation,
-			entries=[ReplicationEntry(generation=request.generation, mutation=request.mutation)],
-		)
-		bodies = await self.apply_batch(batch)
-		return MutationResult(bodies[0] if bodies else {}, request.generation)
-
-	async def apply_batch(self, request: BatchReplicationRequest) -> list[dict[str, object]]:
+	async def apply_replication(self, request: ReplicationRequest) -> None:
 		"""Apply leader-assigned mutations in order, and skip the ones this node already holds."""
 		async with self.mutation_lock:
 			if not self._is_member(request.leader_id):
@@ -169,16 +157,16 @@ class ClusterManager:
 			self.leader_id = request.leader_id
 
 			entries = self._unapplied_entries(request)
-			bodies: list[dict[str, object]] = []
+			applied = 0
 			try:
 				for entry in entries:
-					bodies.append(await self.state_machine.apply(self.snapshot.state, entry.mutation))
+					await self.state_machine.apply(self.snapshot.state, entry.mutation)
 					self._advance(entry.mutation, entry.generation)
+					applied += 1
 			finally:
-				await self._persist([entry.mutation for entry in entries[: len(bodies)]])
-			return bodies
+				await self._persist([entry.mutation for entry in entries[:applied]])
 
-	def _unapplied_entries(self, request: BatchReplicationRequest) -> list[ReplicationEntry]:
+	def _unapplied_entries(self, request: ReplicationRequest) -> list[ReplicationEntry]:
 		"""Return the entries after this node's generation. A retried batch repeats applied entries."""
 		generation = self.snapshot.generation
 		if request.base_generation == generation:
@@ -441,7 +429,7 @@ class ClusterManager:
 		if not entries:
 			return
 
-		request = BatchReplicationRequest(
+		request = ReplicationRequest(
 			term=self.snapshot.term,
 			leader_id=self.configuration.node_id,
 			base_generation=base_generation,
@@ -490,23 +478,20 @@ class ClusterManager:
 			entries.append(ReplicationEntry(generation=generation, mutation=prepared))
 			applied.append((future, body))
 
-	async def _replicate(self, peer: ClusterPeer, request: BatchReplicationRequest) -> bool:
+	async def _replicate(self, peer: ClusterPeer, request: ReplicationRequest) -> bool:
 		timeout_seconds = PEER_TIMEOUT_SECONDS + PEER_SECONDS_PER_MUTATION * len(request.entries)
 		try:
 			await self.peers.post(
 				peer,
-				"/internal/cluster/replicate-batch",
+				"/internal/cluster/replicate",
 				request.model_dump(),
 				timeout_seconds=timeout_seconds,
 			)
 			return True
 		except httpx.HTTPStatusError as error:
-			if error.response.status_code == 404:
-				return await self._replicate_one_by_one(peer, request)
 			if not self._is_generation_conflict(error.response):
 				raise
 		# The mutation lock holds the snapshot at this batch, so it repairs the peer in one call.
-		# The peer has the batch route, so it also reads a compressed body.
 		body = await asyncio.to_thread(gzip.compress, await encode_snapshot(self.snapshot), 1)
 		await self.peers.post(
 			peer,
@@ -515,21 +500,6 @@ class ClusterManager:
 			timeout_seconds=SNAPSHOT_TIMEOUT_SECONDS,
 			headers={"Content-Encoding": "gzip"},
 		)
-		return True
-
-	async def _replicate_one_by_one(self, peer: ClusterPeer, request: BatchReplicationRequest) -> bool:
-		"""Replicate to a peer of an older version, which has no batch route."""
-		base_generation = request.base_generation
-		for entry in request.entries:
-			single = ReplicationRequest(
-				term=request.term,
-				leader_id=request.leader_id,
-				base_generation=base_generation,
-				generation=entry.generation,
-				mutation=entry.mutation,
-			)
-			await self.peers.post(peer, "/internal/cluster/replicate", single.model_dump())
-			base_generation = entry.generation
 		return True
 
 	async def _forward(self, mutation: Mutation) -> MutationResult:
