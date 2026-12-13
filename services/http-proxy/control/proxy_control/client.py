@@ -2,6 +2,8 @@ from typing import Any
 
 import httpx
 
+REQUEST_TIMEOUT_SECONDS = 5
+
 
 class ProxyClient:
 	"""Send asynchronous HTTP requests to OpenResty through its Unix socket."""
@@ -10,11 +12,12 @@ class ProxyClient:
 		self.client = httpx.AsyncClient(
 			transport=httpx.AsyncHTTPTransport(uds=socket_path),
 			base_url="http://localhost",
-			timeout=5,
 		)
 
-	async def request(self, method: str, path: str, body: Any = None) -> tuple[int, Any]:
-		response = await self.client.request(method, path, json=body)
+	async def request(
+		self, method: str, path: str, body: Any = None, timeout_seconds: float = REQUEST_TIMEOUT_SECONDS
+	) -> tuple[int, Any]:
+		response = await self.client.request(method, path, json=body, timeout=timeout_seconds)
 		if not response.content:
 			return response.status_code, None
 		try:

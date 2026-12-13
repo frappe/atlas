@@ -12,7 +12,7 @@ class _RecordingClient:
 	def __init__(self):
 		self.requests = []
 
-	async def request(self, method, path, body=None):
+	async def request(self, method, path, body=None, timeout_seconds=None):
 		self.requests.append((method, path, body))
 		return 200, {}
 
