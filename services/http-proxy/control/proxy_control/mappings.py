@@ -3,8 +3,11 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from .client import ProxyClient
+from .client import REQUEST_TIMEOUT_SECONDS, ProxyClient
 
+# OpenResty took 5.6 s to replace 1,000,000 routes under traffic. A leader snapshot
+# repair waits for this replace, so it must stay below SNAPSHOT_TIMEOUT_SECONDS (30 s).
+FULL_MAP_TIMEOUT_SECONDS = 20
 REDIRECT_URL = re.compile(r"https?://[^/?#\x00-\x20\x7f]+[^\x00-\x20\x7f]*")
 
 
@@ -27,7 +30,9 @@ class MappingStore:
 
 	async def get(self, kind: str) -> dict[str, str]:
 		self._validate_kind(kind)
-		status, body = await self.client.request("GET", f"/v1/{kind}")
+		status, body = await self.client.request(
+			"GET", f"/v1/{kind}", timeout_seconds=FULL_MAP_TIMEOUT_SECONDS
+		)
 		self._check_response(status, body)
 		if not self._is_map(body):
 			raise HTTPException(status_code=502, detail="proxy returned an invalid map")
@@ -36,7 +41,9 @@ class MappingStore:
 	async def replace(self, kind: str, values: dict[str, str]) -> dict[str, Any]:
 		"""Replace one complete map."""
 		self._validate_kind(kind)
-		return await self._forward("PUT", f"/v1/{kind}", self._without_reserved(kind, values))
+		return await self._forward(
+			"PUT", f"/v1/{kind}", self._without_reserved(kind, values), FULL_MAP_TIMEOUT_SECONDS
+		)
 
 	async def update(self, kind: str, key: str, address: str) -> dict[str, Any]:
 		self._validate_kind(kind)
@@ -106,8 +113,10 @@ class MappingStore:
 				return True
 		return False
 
-	async def _forward(self, method: str, path: str, body: Any = None) -> dict[str, Any]:
-		status, response_body = await self.client.request(method, path, body)
+	async def _forward(
+		self, method: str, path: str, body: Any = None, timeout_seconds: float = REQUEST_TIMEOUT_SECONDS
+	) -> dict[str, Any]:
+		status, response_body = await self.client.request(method, path, body, timeout_seconds)
 		self._check_response(status, response_body)
 		return response_body if isinstance(response_body, dict) else {}
 
