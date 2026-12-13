@@ -2,6 +2,7 @@
 -- description: Servers that should run are available.
 -- scope: Region
 -- slo_target: 99.9
+-- sla_target: 99.5
 -- sort_order: 2
 -- Only the hosts that Atlas lists count, because any sender can send metal_vm_wanted_running.
 SELECT w.resource_id AS resource_id,

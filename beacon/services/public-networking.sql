@@ -3,6 +3,7 @@
 -- scope: Region
 -- status_page_group: Networking
 -- slo_target: 99.9
+-- sla_target: 99.5
 -- sort_order: 5
 -- Each host that Atlas lists counts once: metald sends metal_network_public_up, 1 while the device of the IPv4 default route is up.
 -- Each IPv6 router node counts once: it is good while its tc eBPF program is attached to eth0, because without it the routed IPv6 addresses of the region stop.

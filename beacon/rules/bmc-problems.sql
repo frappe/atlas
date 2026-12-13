@@ -7,6 +7,7 @@
 -- interval: 300
 -- pending_for: 300
 -- resolve_after: 900
+-- depends_on: atlas-silent, atlas-api-errors, atlas-api-unreachable
 -- Atlas reads each BMC every 5 minutes. A critical BMC event pages. An unhealthy component and an unreachable or unread BMC are Medium. A warning event is Low.
 SELECT resource_id, alert_key, max(value) AS value, any(detail) AS detail, any(severity) AS severity
 FROM (
