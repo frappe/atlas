@@ -291,6 +291,21 @@ def test_elected_leader_snapshot_can_replace_an_uncommitted_generation(tmp_path)
 	asyncio.run(run())
 
 
+def test_a_leader_of_an_older_term_cannot_push_its_snapshot(tmp_path):
+	async def run():
+		manager = ClusterManager(_configuration(tmp_path, 3), _MemoryState())
+		manager.snapshot = ClusterSnapshot(term=5, generation=7)
+
+		with pytest.raises(HTTPException) as error:
+			await manager.install_snapshot(ClusterSnapshot(term=4, generation=8), from_leader=True)
+
+		assert error.value.status_code == 409
+		assert manager.snapshot.generation == 7
+		await manager.close()
+
+	asyncio.run(run())
+
+
 def test_only_generation_conflicts_trigger_snapshot_repair(tmp_path):
 	manager = ClusterManager(_configuration(tmp_path, 3), _MemoryState())
 	request = httpx.Request("POST", "https://node-002.example.com/internal/cluster/replicate")

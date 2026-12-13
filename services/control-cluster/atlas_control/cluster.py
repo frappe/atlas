@@ -178,14 +178,18 @@ class ClusterManager:
 			status_code=409, detail={"error": "generation mismatch", "generation": self.snapshot.generation}
 		)
 
-	async def install_snapshot(self, snapshot: ClusterSnapshot, allow_older: bool = False) -> None:
-		"""Install one complete snapshot."""
+	async def install_snapshot(
+		self, snapshot: ClusterSnapshot, allow_older: bool = False, from_leader: bool = False
+	) -> None:
+		"""Install one complete snapshot. A leader of an older term cannot push its snapshot."""
 		async with self.mutation_lock:
 			if snapshot.generation < self.snapshot.generation and not allow_older:
 				raise HTTPException(
 					status_code=409,
 					detail={"error": "generation is older", "generation": self.snapshot.generation},
 				)
+			if from_leader and snapshot.term < self.snapshot.term:
+				raise HTTPException(status_code=409, detail={"term": self.snapshot.term})
 			installed = snapshot.model_copy(
 				update={
 					"term": max(snapshot.term, self.snapshot.term),

@@ -120,6 +120,13 @@ local function sni_request(command, payload)
 	return true
 end
 
+local function bridge_failure(detail)
+	if type(detail) == "string" and detail:sub(1, 5) == "full:" then
+		return send_json(507, { error = "the map is full", detail = detail })
+	end
+	return send_json(503, { error = "SNI bridge unavailable", detail = detail })
+end
+
 local function full_map(method, dict, store, error_message, bridge, count_key)
 	if method == "GET" then
 		return send(200, store.serialize(), "application/json")
@@ -139,7 +146,7 @@ local function full_map(method, dict, store, error_message, bridge, count_key)
 		end
 		local ok, bridge_error = sni_request("SYNC", desired)
 		if not ok then
-			return send_json(503, { error = "SNI bridge unavailable", detail = bridge_error })
+			return bridge_failure(bridge_error)
 		end
 	end
 	local entries, replace_error = replace_map(dict, desired, count_key)
@@ -168,7 +175,7 @@ local function one_mapping(method, dict, store, key, kind, bridge, count_key)
 		if bridge then
 			local ok, bridge_error = sni_request("PATCH", { key = key, address = address })
 			if not ok then
-				return send_json(503, { error = "SNI bridge unavailable", detail = bridge_error })
+				return bridge_failure(bridge_error)
 			end
 		end
 		local is_new = not dict:get(key)
@@ -185,7 +192,7 @@ local function one_mapping(method, dict, store, key, kind, bridge, count_key)
 		if bridge then
 			local ok, bridge_error = sni_request("DELETE", { key = key })
 			if not ok then
-				return send_json(503, { error = "SNI bridge unavailable", detail = bridge_error })
+				return bridge_failure(bridge_error)
 			end
 		end
 		if dict:get(key) then

@@ -48,25 +48,28 @@ class RouteState:
 
 	async def apply(self, state: dict[str, Any], mutation: Mutation) -> dict[str, object]:
 		self.state = state
-		self.changed_kinds.add(mutation.kind)
-		if mutation.action == "replace":
-			if not _is_map(mutation.value):
-				raise HTTPException(status_code=400, detail="a map replacement needs string values")
-			values = self.mappings.without_reserved(mutation.kind, mutation.value)
-			body = await self.mappings.replace(mutation.kind, values)
-			state[mutation.kind] = dict(values)
-			return body
+		try:
+			if mutation.action == "replace":
+				if not _is_map(mutation.value):
+					raise HTTPException(status_code=400, detail="a map replacement needs string values")
+				values = self.mappings.without_reserved(mutation.kind, mutation.value)
+				body = await self.mappings.replace(mutation.kind, values)
+				state[mutation.kind] = dict(values)
+				return body
 
-		if mutation.action == "update":
-			if not isinstance(mutation.value, str):
-				raise HTTPException(status_code=400, detail="a route update needs one address")
-			body = await self.mappings.update(mutation.kind, mutation.key, mutation.value)
-			state.setdefault(mutation.kind, {})[mutation.key] = mutation.value
-			return body
+			if mutation.action == "update":
+				if not isinstance(mutation.value, str):
+					raise HTTPException(status_code=400, detail="a route update needs one address")
+				body = await self.mappings.update(mutation.kind, mutation.key, mutation.value)
+				state.setdefault(mutation.kind, {})[mutation.key] = mutation.value
+				return body
 
-		await self.mappings.delete(mutation.kind, mutation.key)
-		state.setdefault(mutation.kind, {}).pop(mutation.key, None)
-		return {}
+			await self.mappings.delete(mutation.kind, mutation.key)
+			state.setdefault(mutation.kind, {}).pop(mutation.key, None)
+			return {}
+		finally:
+			# Mark the map after it changes: the file writer can run while OpenResty answers.
+			self.changed_kinds.add(mutation.kind)
 
 	async def write_map_files(self) -> None:
 		"""Write each changed map to the files that OpenResty loads at start.

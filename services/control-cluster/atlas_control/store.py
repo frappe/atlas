@@ -78,6 +78,12 @@ class SnapshotStore:
 		self.log_file = log_path.open("w")
 		os.chmod(log_path, 0o600)
 		self.log_records = 0
+		# The new snapshot and log names must be on disk before the old log goes.
+		directory = os.open(self.path.parent, os.O_RDONLY)
+		try:
+			os.fsync(directory)
+		finally:
+			os.close(directory)
 		for stale_log in self.path.parent.glob(f"{self.path.name}.*.log"):
 			if stale_log != log_path:
 				stale_log.unlink(missing_ok=True)

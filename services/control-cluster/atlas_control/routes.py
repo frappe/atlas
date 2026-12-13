@@ -38,7 +38,7 @@ def create_cluster_router(cluster: ClusterManager) -> APIRouter:
 	async def install_cluster_snapshot(request: Request) -> dict[str, int]:
 		body = await asyncio.to_thread(gzip.decompress, await request.body())
 		snapshot = await asyncio.to_thread(ClusterSnapshot.model_validate_json, body)
-		await cluster.install_snapshot(snapshot)
+		await cluster.install_snapshot(snapshot, from_leader=True)
 		return {"generation": cluster.snapshot.generation}
 
 	@router.post("/vote")

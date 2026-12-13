@@ -86,3 +86,32 @@ def test_changed_maps_reach_the_files_that_openresty_loads(tmp_path):
 	assert json.loads((tmp_path / "map.json").read_text()) == {"erp": "::1"}
 	assert json.loads((tmp_path / "domains.json").read_text()) == {"shop.example.com": "::2"}
 	assert json.loads((tmp_path / "sni.json").read_text()) == {"shop.example.com": "::2"}
+
+
+def test_a_map_written_while_openresty_answers_is_written_again(tmp_path):
+	files = {"sites": (tmp_path / "map.json",), "domains": (tmp_path / "domains.json",)}
+	mappings = _MemoryMappings()
+	routes = RouteState(mappings, files)
+	openresty_called = asyncio.Event()
+	openresty_answers = asyncio.Event()
+
+	async def slow_update(kind, key, address):
+		openresty_called.set()
+		await openresty_answers.wait()
+		return {"site": key, "address": address}
+
+	mappings.update = slow_update
+
+	async def run():
+		state = {}
+		mutation = asyncio.create_task(
+			routes.apply(state, Mutation(kind="sites", action="update", key="erp", value="::1"))
+		)
+		await openresty_called.wait()
+		await routes.write_changed_maps()
+		openresty_answers.set()
+		await mutation
+		await routes.write_changed_maps()
+
+	asyncio.run(run())
+	assert json.loads((tmp_path / "map.json").read_text()) == {"erp": "::1"}

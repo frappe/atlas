@@ -13,12 +13,16 @@ local function replace_map(desired)
 	local keep = {}
 	for key, address in pairs(desired) do
 		if type(key) ~= "string" or not valid_address(address) then
-			return false
+			return nil, "error: body must be an object of domain->address strings"
 		end
 		keep[key] = true
 	end
 	for key, address in pairs(desired) do
-		domains:set(key, sni_persist.normalize_backend(address))
+		-- safe_set fails when the dictionary is full. set would drop other routes.
+		local ok, err = domains:safe_set(key, sni_persist.normalize_backend(address))
+		if not ok then
+			return nil, "full: " .. err
+		end
 	end
 	for _, key in ipairs(existing) do
 		if not keep[key] then
@@ -55,8 +59,9 @@ if type(payload) ~= "table" then
 end
 
 if command == "SYNC" then
-	if not replace_map(payload) then
-		ngx.print("error: body must be an object of domain->address strings\n")
+	local ok, replace_error = replace_map(payload)
+	if not ok then
+		ngx.print(replace_error, "\n")
 		return
 	end
 elseif command == "PATCH" then
@@ -64,7 +69,11 @@ elseif command == "PATCH" then
 		ngx.print("error: body must contain string key and address\n")
 		return
 	end
-	domains:set(payload.key, sni_persist.normalize_backend(payload.address))
+	local ok, set_error = domains:safe_set(payload.key, sni_persist.normalize_backend(payload.address))
+	if not ok then
+		ngx.print("full: ", set_error, "\n")
+		return
+	end
 elseif command == "DELETE" then
 	if type(payload.key) ~= "string" then
 		ngx.print("error: body must contain a string key\n")
