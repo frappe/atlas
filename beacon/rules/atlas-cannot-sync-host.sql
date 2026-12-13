@@ -5,11 +5,12 @@
 -- runbook_url: https://github.com/frappe/atlas/blob/develop/beacon/runbooks/atlas-cannot-sync-host.md
 -- charts: host-sync-age, atlas-host-sync-age
 -- interval: 60
--- pending_for: 60
+-- pending_for: 300
 -- resolve_after: 120
+-- depends_on: atlas-silent, atlas-api-errors, atlas-api-unreachable
 -- Start from the Running hosts that Atlas lists, so a host whose sync series stops stays in alert.
 SELECT h.server AS resource_id, '' AS alert_key, ifNull(s.age, -1) AS value,
-       concat(if(value < 0, 'no host sync reported', concat('no host sync for ', toString(round(value)), ' s (limit 120 s)')),
+       concat(if(value < 0, 'no host sync reported', concat('no host sync for ', toString(round(value)), ' s (limit 300 s)')),
               ', metald still reports') AS detail
 FROM (
     SELECT labels['server'] AS server, argMax(labels['status'], ts) AS status
@@ -29,5 +30,5 @@ LEFT JOIN (
     WHERE metric = 'metal_build_info' AND ts > now() - INTERVAL 15 MINUTE
     GROUP BY resource_id
 ) AS m ON m.resource_id = h.server
-WHERE h.status = 'Running' AND (s.age IS NULL OR s.age > 120) AND m.last_ts >= now() - INTERVAL 5 MINUTE
+WHERE h.status = 'Running' AND (s.age IS NULL OR s.age > 300) AND m.last_ts >= now() - INTERVAL 5 MINUTE
 SETTINGS join_use_nulls = 1
