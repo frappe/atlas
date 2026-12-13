@@ -13,6 +13,7 @@ FROM (
            replaceRegexpAll(message, '^[0-9/]+ [0-9:]+ .[a-z]+. [0-9#]+: ([*][0-9]+ )?|, client: .*$', '') AS message
     FROM datum.logs
     WHERE ts > now() - INTERVAL 1 HOUR AND level IN ('error', 'critical', 'alert', 'emergency') AND source != 'error_log'
+      AND NOT (service = 'nginx' AND (message LIKE '%upstream%' OR message LIKE '%Connection reset by peer%' OR message LIKE '%Connection refused%' OR message LIKE '%timed out%'))
       AND resource_id IN (
           SELECT labels['machine'] FROM datum.samples_recent
           WHERE metric = 'atlas_machine' AND resource_id = 'atlas' AND labels['kind'] IN ('host', 'service') AND ts > now() - INTERVAL 1 HOUR

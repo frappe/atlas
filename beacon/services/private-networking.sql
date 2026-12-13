@@ -3,6 +3,7 @@
 -- scope: Region
 -- status_page_group: Networking
 -- slo_target: 99.9
+-- sla_target: 99.5
 -- sort_order: 6
 -- Each host sends metal_network_mesh_peer_connected for each peer host: 1 when their WireGuard tunnel had a handshake in the last 3 minutes.
 -- Only the hosts that Atlas lists count, and only tunnels to peers that still send, so a host that is down does not count against the others.

@@ -3,6 +3,7 @@
 -- scope: Region
 -- status_page_group: Networking
 -- slo_target: 99.9
+-- sla_target: 99.5
 -- sort_order: 7
 -- Atlas probes /healthz of each active gateway node each minute and sends atlas_service_healthy. It passes while the node has its peer state and wg0 is configured.
 SELECT node AS resource_id,

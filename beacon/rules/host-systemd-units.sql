@@ -13,6 +13,7 @@ FROM (
     SELECT resource_id, labels['unit'] AS unit, argMax(labels['state'], ts) AS state
     FROM datum.samples_recent
     WHERE metric = 'system_systemd_unit_state' AND value > 0 AND ts > now() - INTERVAL 5 MINUTE
+      AND NOT match(labels['unit'], '^(fwupd|fwupd-refresh|udisks2)(\\.service)?$')
     GROUP BY resource_id, unit
 )
 WHERE state = 'failed'
@@ -20,5 +21,6 @@ UNION ALL
 SELECT resource_id, concat('restarts:', labels['unit']), sum(increase),
        concat(labels['unit'], ' restarted ', toString(sum(increase)), ' times in 1 h (limit 3)'), 'Low'
 FROM datum.counter_increase(metric = 'system_systemd_unit_restarts_total', window = 3600)
+WHERE NOT match(labels['unit'], '^(fwupd|fwupd-refresh|udisks2)(\\.service)?$')
 GROUP BY resource_id, labels['unit']
 HAVING sum(increase) >= 3
