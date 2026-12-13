@@ -96,6 +96,20 @@ def test_require_rejects_an_incorrect_password(tmp_path):
 		authentication_for(path).require("Bearer incorrect-password")
 
 
+def test_a_verified_password_skips_bcrypt_on_later_requests(tmp_path, monkeypatch):
+	path = write_config(tmp_path / "proxy-control.toml", has_jwks=False, password=PASSWORD)
+	authentication = authentication_for(path)
+	authentication.require(f"Bearer {PASSWORD}")
+
+	def fail_checkpw(*_):
+		raise AssertionError("bcrypt ran again")
+
+	monkeypatch.setattr(bcrypt, "checkpw", fail_checkpw)
+	authentication.require(f"Bearer {PASSWORD}")
+	with pytest.raises(HTTPException):
+		authentication.require("Bearer incorrect-password")
+
+
 class _FakeJWKClient:
 	def __init__(self, keys: list[PyJWK]):
 		self.keys = keys
