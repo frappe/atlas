@@ -1,5 +1,5 @@
 -- title: Proxy
--- description: The proxies pass requests to sites and return few errors of their own.
+-- description: The proxies answer the requests for sites.
 -- scope: Region
 -- slo_target: 99.9
 -- sla_target: 99.5
@@ -9,9 +9,10 @@
 -- Only the proxy VMs that Atlas lists count, because any sender can send proxy_requests_total.
 -- Each row names the proxy node, not its VM, so a firing alert on the node, such as Service node not ready, makes a silent proxy count as bad.
 -- A proxy keeps its row for 30 minutes after its last sample, so Beacon can count it as silent. A silent row has its average events of a minute, all good: Beacon makes them bad only under a cause alert.
--- A proxy error is a 5xx that the proxy made itself (origin proxy). A 5xx from the site's own code is good here.
+-- Each request that the proxy answers is good, also a 5xx. The proxy answers 503 for a site that is not active and 504 for a site that does not answer, so its 5xx tell about the sites, not the proxy.
+-- A proxy that stops answering stops logging requests, so only a silent proxy counts as bad. Readiness also fails when the proxy control loses quorum, so it matters only for a silent proxy.
 SELECT n.node AS resource_id,
-       toInt64(if(c.resource_id = '', s.per_minute, c.valid - c.bad)) AS good,
+       toInt64(if(c.resource_id = '', s.per_minute, c.valid)) AS good,
        toInt64(if(c.resource_id = '', s.per_minute, c.valid)) AS valid,
        s.last_ts AS last_ts
 FROM (
@@ -36,9 +37,7 @@ INNER JOIN (
     WHERE metric = 'atlas_service_node' AND resource_id = 'atlas' AND labels['service'] = 'proxy' AND ts > now() - INTERVAL 15 MINUTE
 ) AS n ON n.virtual_machine = s.resource_id
 LEFT JOIN (
-    SELECT resource_id,
-           sumIf(increase, labels['status_class'] = '5xx' AND labels['origin'] = 'proxy') AS bad,
-           sum(increase) AS valid
+    SELECT resource_id, sum(increase) AS valid
     FROM datum.counter_increase(metric = 'proxy_requests_total', window = 90)
     GROUP BY resource_id
 ) AS c ON c.resource_id = s.resource_id
