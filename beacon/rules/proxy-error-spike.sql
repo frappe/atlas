@@ -4,7 +4,7 @@
 -- resource_type: Proxy Server
 -- charts: proxy-requests, proxy-response-time
 -- interval: 60
--- pending_for: 120
+-- pending_for: 300
 -- resolve_after: 300
 -- A proxy error is a 5xx that the proxy made itself. A 5xx that the site sent (origin upstream) is the site's own fault, so it counts only as a request.
 -- The rule fires on a spike, 5 times the error share of the last 70 minutes, or on more than 5% errors for 70 minutes, so a steady failure does not hide in its own baseline.

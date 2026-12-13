@@ -2,6 +2,7 @@
 -- description: The proxies pass requests to sites and return few errors of their own.
 -- scope: Region
 -- slo_target: 99.9
+-- sla_target: 99.5
 -- sort_order: 3
 -- major_outage_below: 50
 -- Proxies share the traffic, so one proxy of three down gives about 67%. That is a Partial Outage. Two down is Major.
