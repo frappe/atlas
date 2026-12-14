@@ -73,19 +73,33 @@ local function decode_address()
 end
 
 local function replace_map(dict, desired, count_key)
-	-- Delete first, so a full dictionary has room for the new map.
+	local stale = {}
 	for _, key in ipairs(dict:get_keys(0)) do
 		if desired[key] == nil then
-			dict:delete(key)
+			stale[#stale + 1] = key
 		end
 	end
+	local function delete_stale()
+		for _, key in ipairs(stale) do
+			dict:delete(key)
+		end
+		stale = {}
+	end
+
+	-- Add before delete, so a reader never sees fewer routes than the old or the new map has.
+	-- A full dictionary deletes the stale keys first to make room.
 	for key, value in pairs(desired) do
 		-- safe_set fails when the dictionary is full. set would drop other routes.
 		local ok, err = dict:safe_set(key, value)
+		if not ok and err == "no memory" and #stale > 0 then
+			delete_stale()
+			ok, err = dict:safe_set(key, value)
+		end
 		if not ok then
 			return nil, err
 		end
 	end
+	delete_stale()
 	local entries = table_size(desired)
 	meta:set(count_key, entries)
 	return entries
