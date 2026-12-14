@@ -26,6 +26,7 @@ import (
 	"github.com/frappe/atlas/metal/internal/console"
 	"github.com/frappe/atlas/metal/internal/firecracker"
 	"github.com/frappe/atlas/metal/internal/host"
+	"github.com/frappe/atlas/metal/internal/host/topology"
 	"github.com/frappe/atlas/metal/internal/metrics"
 	"github.com/frappe/atlas/metal/internal/network"
 	traffic "github.com/frappe/atlas/metal/internal/network/traffic"
@@ -43,6 +44,9 @@ const (
 	meshSetupTimeout       = 2 * time.Minute
 	imageReconcileInterval = time.Hour
 	guestCheckInterval     = time.Minute
+
+	// topologyRetryDelay lets a passing sysfs change, such as a CPU coming online, finish.
+	topologyRetryDelay = time.Second
 )
 
 //	@title			Metal API
@@ -178,6 +182,19 @@ func connectMesh(options options) (*network.Mesh, error) {
 	return mesh, nil
 }
 
+// readTopology reads the host topology, and tries once more after a failure.
+func readTopology(logger *slog.Logger) (topology.Topology, error) {
+	hostTopology, err := topology.Read("/sys")
+	if err == nil {
+		return hostTopology, nil
+	}
+
+	logger.Warn("could not read the host topology; trying again", "error", err)
+	time.Sleep(topologyRetryDelay)
+
+	return topology.Read("/sys")
+}
+
 // wireGuardStatePath holds the managed WireGuard peer state under base_dir.
 func wireGuardStatePath(options options) string {
 	return filepath.Join(options.baseDir, "wireguard-peers.json")
@@ -268,6 +285,12 @@ func serve(options options, logger *slog.Logger) (serveError error) {
 	// Patches change state from an older metald, so they run before anything reads it.
 	if err := patches.Run(options.baseDir, logger); err != nil {
 		return err
+	}
+	hostTopology, err := readTopology(logger)
+	if err != nil {
+		logger.Warn("metald starts without the host topology", "error", err)
+	} else {
+		logger.Info("read the host topology", "topology", hostTopology)
 	}
 	units, err := platform.Connect(context.Background())
 	if err != nil {
