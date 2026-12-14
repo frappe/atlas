@@ -28,9 +28,10 @@ class TestHostBinaryRelease(UnitTestCase):
 		"""A new version for unchanged source starts a Metald Update that changes nothing."""
 		previous = released_binary("v1.9.0", "old-digest")
 
-		self.assertEqual(get_next_version(None, "digest"), FIRST_VERSION)
-		self.assertEqual(get_next_version(previous, "old-digest"), "v1.9.0")
-		self.assertEqual(get_next_version(previous, "new-digest"), "v1.10.0")
+		self.assertEqual(get_next_version(None, "digest", False), FIRST_VERSION)
+		self.assertEqual(get_next_version(previous, "old-digest", False), "v1.9.0")
+		self.assertEqual(get_next_version(previous, "new-digest", False), "v1.10.0")
+		self.assertEqual(get_next_version(previous, "new-digest", True), "v1.9.1")
 
 	def test_find_returns_the_newest_release_of_the_same_source(self) -> None:
 		"""A site that runs an older release commit must get that release's binary, not the latest one."""
