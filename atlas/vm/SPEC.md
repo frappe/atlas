@@ -15,6 +15,8 @@ This file identifies code owners and rules that a code change must preserve. The
 | `core/sleepy_rebalance.py` | Automatic pressure checks, VM migration priority, and selected-only drain planning. |
 | `core/placement/` | Host selection, capacity reservations, and placement strategies. |
 | `core/placement/affinity.py` | Affinity rule types, their validation, and their stored JSON form. |
+| `core/placement/trace.py` | What one placement saw and decided, written as a Placement Decision Trace. |
+| `doctype/placement_decision_trace/` | Trace storage in the SQLite log database, its host rows, and retention. |
 | `core/vm_migration.py` and `core/vm_resize.py` | Host moves and shape changes. |
 | `core/metal_client.py` and `core/metal_models.py` | Metal transport, errors, and typed responses. |
 | `core/image_builder.py` and `scripts/build_ubuntu*_image.sh` | Base and rescue recipes, shared guest setup, and publication. |
@@ -42,6 +44,9 @@ This file identifies code owners and rules that a code change must preserve. The
 - `PlacementContext` owns the affinity rules, so the strategies do not know about them. It removes the hosts that fail the rules from the snapshot, and checks the rules again under the host lock. Keep both checks: the snapshot can be 1 second old. A failed check under the lock counts as contention, so the next attempt reads a fresh snapshot.
 - A migration to a destination that an operator names does not apply the affinity rules.
 - A `within` rule reads the VMs of every host in the group of the candidate host. Placement locks each of those hosts without waiting, and keeps the locks until the draft commits.
+- Every strategy filters hosts with `get_eligible_hosts` and selects with `select_from_ranked`. These methods record the hosts without room and the rank order in the trace. `core/placement/test_trace.py` runs every registered strategy to check this.
+- `PlacementTrace` copies values that placement already holds and runs no query. It is written after the transaction commits or rolls back, and after the response in a request, so no host lock waits on it. See [placement decision traces](../../docs/compute/placement.md#placement-decision-traces).
+- Frappe does not store the child rows of a virtual DocType, so the Placement Decision Trace controller writes and loads its host rows. Retention deletes host rows by the creation time of their trace.
 - Atlas changes one network value, then sends the complete network object to Metal. Public address requests own their corresponding default routes. A per-VM file lock serializes these read-and-replace changes. A change that waits more than 10 seconds returns a conflict, and no database lock waits on Metal.
 - Guest-specific keys, metadata, and mesh addresses go through Metal and guest metadata. Do not bake them into a shared image.
 - Atlas SSH to a guest runs `ip netns exec metal-<id> nc 172.16.0.2 22` on the current host. It depends on the Metal namespace name and guest address in `linux_allocator.go`.
@@ -51,7 +56,8 @@ This file identifies code owners and rules that a code change must preserve. The
 
 ## Add or change behavior
 
-- For a new host ranking rule, add a `PlacementStrategy` subclass under `core/placement/strategies/` and register it. Keep capacity checks in the shared placement path. Read [host selection](../../docs/compute/placement.md).
+- For a new host ranking rule, add a `PlacementStrategy` subclass under `core/placement/strategies/` and register it. Keep capacity checks in the shared placement path. Filter with `get_eligible_hosts` and select with `select_from_ranked`, so the trace records the decision. Read [host selection](../../docs/compute/placement.md).
+- For a new host outcome or trace field, change `core/placement/trace.py` and both trace DocTypes together. Read [placement decision traces](../../docs/compute/placement.md#placement-decision-traces).
 - For an affinity rule type, change `core/placement/affinity.py` and the matching payload models in `api/models.py` together, then regenerate the API client. Read [affinity rules](../../docs/compute/placement.md#affinity-rules).
 - For create, resize, move, or delete rules, start in the owning service above. Read [VM lifecycle](../../docs/compute/index.md) and [migration](../../docs/compute/migration.md).
 - For image transfer or deletion, start in the image owner above. Read [image records](../../docs/storage/image-records.md).
