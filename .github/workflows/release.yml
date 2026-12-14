@@ -62,9 +62,25 @@ jobs:
             python3 -I atlas/atlas/core/host_binary_release.py \
               --tag "$VERSION" $PREVIOUS_MANIFEST --output release
 
+      # Mergify opens each backport, so GitHub credits it. Credit the author of the original pull request.
+      - name: Write the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
+        run: |
+          notes=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f tag_name="$VERSION" -f target_commitish="$GITHUB_SHA" ${PREVIOUS:+-f previous_tag_name="$PREVIOUS"} --jq .body)
+
+          for number in $(grep -oE '\(backport #[0-9]+\) by @mergify\[bot\]' <<< "$notes" | grep -oE '[0-9]+' | sort -u); do
+            author=$(gh pr view "$number" --json author --jq 'if .author.is_bot then "\(.author.login | ltrimstr("app/"))[bot]" else .author.login end')
+            notes=${notes//"(backport #$number) by @mergify[bot]"/"(backport #$number) by @$author"}
+          done
+          printf '%s\n' "$notes" > release-notes.md
+
       # gh publishes the release only after it uploads every file.
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
-        run: gh release create "$VERSION" release/* --target "$GITHUB_SHA" --title "$VERSION" --generate-notes
+        run: gh release create "$VERSION" release/* --target "$GITHUB_SHA" --title "$VERSION" --notes-file release-notes.md
