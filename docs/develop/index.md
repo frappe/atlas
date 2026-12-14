@@ -97,6 +97,8 @@ Check the release pull request and merge it with **Create a merge commit**. Do n
 
 When a backport merges into `hotfix`, the workflow tags `hotfix` and publishes a patch release. If a release pull request is open, the workflow also merges `hotfix` into its branch, so the next minor release has the patch. When that merge has a conflict, the workflow comments on the pull request, and a person resolves the conflict.
 
+After each release, the workflow opens or updates a pull request in [`frappe/marketplace`](https://github.com/frappe/marketplace) that advertises the release commit on `hotfix`. Pilot installs Atlas from that commit after the marketplace check passes and the pull request merges. The `MARKETPLACE_PR_TOKEN` secret must be able to push a branch and open a pull request in `frappe/marketplace`.
+
 The notes list the merged pull requests. Mergify opens each backport, so the workflow credits the author of the original pull request. Branch pushes use the `RELEASE_DEPLOY_KEY` deploy key, because `GITHUB_TOKEN` cannot push a change to a workflow file. Immutable releases are on, so a published release and its tag cannot change. Fix a bad release with a new release.
 
 The workflow also builds `metald` and the WG Mesh CLI in the `ghcr.io/frappe/atlas-builder` image. It attaches the 2 binaries and `host-binaries.json` to the release. The manifest gives each binary its version, source digest, SHA-256 and download URL. The release becomes public only after every file is uploaded.
