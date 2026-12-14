@@ -740,6 +740,17 @@ class TestServer(UnitTestCase):
 
 		self.assertEqual((server.save.call_count, server.upgrade_metald.call_count), (2, 2))
 
+	def test_cpu_pinning_toggle_flips_the_check_and_upgrades_metald(self) -> None:
+		"""Each toggle saves the opposite check and queues Upgrade Metald, which writes it into metald.toml."""
+		server = self._server(status="Running")
+		server.save, server.upgrade_metald = Mock(), Mock()
+
+		for is_enabled in (1, 0):
+			MetalServer.toggle_cpu_pinning(server)
+			self.assertEqual(server.is_cpu_pinning_enabled, is_enabled)
+
+		self.assertEqual((server.save.call_count, server.upgrade_metald.call_count), (2, 2))
+
 	def test_cpu_template_toggle_fails_when_metald_cannot_upgrade(self) -> None:
 		"""The request transaction then rolls back the saved check."""
 		server = self._server(status="Stopped")
