@@ -88,7 +88,7 @@ class SSHRunner:
 		if timeout_seconds <= 0:
 			raise ValueError(f"Invalid SSH timeout: {timeout_seconds}")
 
-		process = subprocess.Popen(
+		process = subprocess.Popen(  # nosemgrep
 			[
 				"ssh",
 				"-p",

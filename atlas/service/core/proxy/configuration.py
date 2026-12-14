@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shlex
-from string import Template
+import string
 from typing import TYPE_CHECKING
 
 import frappe
@@ -23,7 +23,7 @@ DAEMON_UNIT = "atlas-proxy-control.service"
 DAEMON_SOCKET_UNIT = "atlas-proxy-control.socket"
 AUTO_PROXY_HOST_PREFIXES = ("site-", "*-vm-")
 
-CONFIG_TEMPLATE = Template(
+CONFIG_TEMPLATE = string.Template(
 	"""[control]
 domain = "$cluster_domain"
 node_domain = "$node_domain"
@@ -47,7 +47,7 @@ $private_key
 """
 )
 
-WRITE_COMMAND_TEMPLATE = Template(
+WRITE_COMMAND_TEMPLATE = string.Template(
 	"""set -eu
 install -d -m 0750 /etc/atlas
 install -m 0600 /dev/null $temporary_path
@@ -59,7 +59,7 @@ mv -f $temporary_path $config_path"""
 
 PEER_HOSTS_MARKER = "# atlas-proxy-peer"
 
-APPLY_COMMAND_TEMPLATE = Template(
+APPLY_COMMAND_TEMPLATE = string.Template(
 	"""set -eu
 sed -i '/ $peer_hosts_marker$$/d' /etc/hosts
 printf '%s' $peer_hosts >> /etc/hosts

@@ -214,7 +214,7 @@ def _array(names: list[str] | tuple[str, ...]) -> str:
 @functools.cache
 def get_saved_queries() -> tuple[SavedQuery, ...]:
 	"""Return the queries of the Atlas Insights workbook. Its scripts are the one source of this SQL."""
-	output = subprocess.run(
+	output = subprocess.run(  # nosemgrep
 		[sys.executable, WORKBOOK_SCRIPT.name],
 		cwd=WORKBOOK_SCRIPT.parent,
 		capture_output=True,

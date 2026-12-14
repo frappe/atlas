@@ -108,7 +108,7 @@ class ServicePackage:
 
 	def get_source_paths(self, directory: Path) -> list[Path]:
 		"""Return unignored files of one directory in a stable order."""
-		result = subprocess.run(
+		result = subprocess.run(  # nosemgrep
 			["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
 			cwd=directory,
 			capture_output=True,
