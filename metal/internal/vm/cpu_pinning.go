@@ -120,13 +120,20 @@ func (manager *Manager) cpuPinningRequest(ctx context.Context, starting *Runtime
 			return pinning.Request{}, fmt.Errorf("read the CPU pin of VM %s: %w", starting.ID, err)
 		}
 		specification := starting.Specification
-		request.VirtualMachines = append(request.VirtualMachines, pinningVirtualMachine(Information{
+		virtualMachine := pinningVirtualMachine(Information{
 			ID:                    starting.ID,
 			CPUMillicores:         specification.CPUMillicores,
 			MemoryMiB:             specification.MemoryMiB,
 			SleepAfterIdleSeconds: specification.SleepAfterIdleSeconds,
 			CPUBurst:              specification.CPUBurst,
-		}, currentCPUs))
+		}, currentCPUs)
+
+		// A VM without records, such as a warm image build, is short-lived and no later pass sees it, so it
+		// runs in a pool instead of taking dedicated CPUs and moving other VMs.
+		if !slices.Contains(identifiers, starting.ID) {
+			virtualMachine.HasDedicatedCPUs = false
+		}
+		request.VirtualMachines = append(request.VirtualMachines, virtualMachine)
 	}
 
 	return request, nil
