@@ -60,6 +60,7 @@ The default path is `/var/lib/metal/metald.toml`. A missing default file is perm
 | `firecracker.sockets_dir` | `/run/metal` | API socket links. |
 | `firecracker.cpu_template_file` | built-in host profile | Explicit CPU template JSON override. See [CPU templates](../../../docs/compute/cpu-templates.md). |
 | `firecracker.cpu_template_disabled` | `false` | Boot every VM without a CPU template. Atlas sets it from the Metal Server **Disable CPU Template** check. Cannot be set with `cpu_template_file`. |
+| `firecracker.cpu_pinning_enabled` | `false` | Pins VMs to host CPUs with the greedy strategy. Atlas sets it from the Metal Server **Enable CPU Pinning** check. See [CPU pinning](../../../docs/compute/runtime.md#cpu-pinning). |
 | `jailer.binary_path` | `/usr/bin/jailer` | Jailer binary. |
 | `zfs.pool` | `metal` | ZFS pool name. |
 | `wireguard.interface` | `wg0` | Underlay interface. |
@@ -69,8 +70,6 @@ The default path is `/var/lib/metal/metald.toml`. A missing default file is perm
 | `wg_mesh.controller_address` | none | Atlas tenant-0 mesh address on `wg0`. VMs of tenant 0 reach it. |
 | `wg_mesh.vm_mtu` | `1380` | VM veth and guest mesh MTU, published as MMDS `mesh-mtu`. Atlas sets it from the private network MTU. A value above `1380` must fit `wg0` with 56 header bytes. See [mesh MTU](../../../docs/networking/host-networking.md#mesh-mtu). |
 | `traffic_monitor.enabled` | `true` | Enables idle shutdown. |
-| `pinning.enabled` | `false` | Pins VMs to host CPUs. See [CPU pinning](../../../docs/compute/runtime.md#cpu-pinning). |
-| `pinning.strategy` | `greedy` | CPU allocation strategy. An unknown name stops metald. |
 | `migration.final_delta_mib` | `512` | Delta size that triggers the final snapshot. |
 | `migration.transfer_port` | `9002` | Snapshot stream port. Same on every host. |
 | `migration.require_guest_ssh` | `false` | Requires a guest SSH handshake before memory snapshot migration source cleanup. |
