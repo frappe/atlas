@@ -32,6 +32,8 @@ SERVICE_DOCTYPES = {
 	"IPv6 Router Server": "ipv6_router",
 	"Wireguard Gateway Server": "wireguard_gateway",
 }
+# /healthz passes while the node serves traffic. /readyz also needs the cluster in quorum.
+HEALTH_PROBED_SERVICES = ("proxy", "wireguard_gateway")
 
 
 class AtlasGauges:
@@ -254,14 +256,14 @@ class AtlasGauges:
 
 	def add_service_readiness(self) -> None:
 		"""Name the VM of each active service node, and probe its readiness URL. The IPv6 router has none.
-		A WireGuard gateway node is also probed at /healthz, which passes while it serves its devices."""
+		A proxy or WireGuard gateway node is also probed at /healthz."""
 		nodes, health_urls = [], {}
 		for doctype, service in SERVICE_DOCTYPES.items():
 			for name in frappe.get_all(doctype, filters={"status": "Active"}, pluck="name"):
 				node = frappe.get_doc(doctype, name)
 				url = None if service == "ipv6_router" else f"https://{node.get_domain()}/readyz"
 				nodes.append((service, name, node.virtual_machine, url))
-				if service == "wireguard_gateway":
+				if service in HEALTH_PROBED_SERVICES:
 					health_urls[name] = f"https://{node.get_domain()}/healthz"
 
 		cargo = frappe.get_single("Cargo Server")
@@ -290,7 +292,7 @@ class AtlasGauges:
 			self.add("atlas_service_node", 1, **labels)
 			if url:
 				self.add("atlas_service_ready", int(ready), **labels)
-			if service == "wireguard_gateway":
+			if service in HEALTH_PROBED_SERVICES:
 				self.add("atlas_service_healthy", int(health[name]), **labels)
 
 	def add_jobs(self) -> None:
