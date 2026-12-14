@@ -29,7 +29,7 @@ The default path is `/var/lib/metal/metald.toml`. A missing default file is perm
 `main.go` starts services in this order:
 
 1. Configuration, TLS credentials, and the control and coordination listeners.
-2. Directories, [patches](../../../docs/develop/metal.md#change-stored-state-with-a-patch), the [host topology](../../internal/host/topology/SPEC.md), systemd, storage stores, and the WireGuard manager.
+2. Directories, [patches](../../../docs/develop/metal.md#change-stored-state-with-a-patch), the [host topology](../../internal/host/topology/SPEC.md) and the CPU pinning config, systemd, storage stores, and the WireGuard manager.
 3. WG Mesh and the optional traffic monitor.
 4. Firecracker runtime, SSH session recovery, record validation, and the VM manager.
 5. Host service and reconcilers.
@@ -69,6 +69,8 @@ The default path is `/var/lib/metal/metald.toml`. A missing default file is perm
 | `wg_mesh.controller_address` | none | Atlas tenant-0 mesh address on `wg0`. VMs of tenant 0 reach it. |
 | `wg_mesh.vm_mtu` | `1380` | VM veth and guest mesh MTU, published as MMDS `mesh-mtu`. Atlas sets it from the private network MTU. A value above `1380` must fit `wg0` with 56 header bytes. See [mesh MTU](../../../docs/networking/host-networking.md#mesh-mtu). |
 | `traffic_monitor.enabled` | `true` | Enables idle shutdown. |
+| `pinning.enabled` | `false` | Pins VMs to host CPUs. See [CPU pinning](../../../docs/compute/runtime.md#cpu-pinning). |
+| `pinning.strategy` | `greedy` | CPU allocation strategy. An unknown name stops metald. |
 | `migration.final_delta_mib` | `512` | Delta size that triggers the final snapshot. |
 | `migration.transfer_port` | `9002` | Snapshot stream port. Same on every host. |
 | `migration.require_guest_ssh` | `false` | Requires a guest SSH handshake before memory snapshot migration source cleanup. |

@@ -47,6 +47,16 @@ machines/<id>/metrics/     seven days of daily VM usage files
 | `HasDedicatedCPUs` | True for a VM with whole CPUs, no burst and no idle sleep: it gets CPUs of its own. Other VMs have shared CPUs. The class follows the configuration, not the state. |
 | `VirtualCPUCount` | `ceil(cpu_millicores / 1000)`, the same count as `Specification.VirtualCPUCount`. |
 
+## CPU pinning
+
+`cpu_pinning.go` owns CPU pinning when `ManagerConfig.CPUPinning` is set.
+
+- `PinForStart` runs from the launch, right before a unit starts. It counts the starting VM from its machine, not its records, so a waking VM and a warm image build count. Only the starting VM's own pin can fail it.
+- `PinCPUs` runs every minute from the [reconciler](../reconciler/SPEC.md) and writes only changed pins.
+- One mutex covers every allocation and pin write. Neither method takes a VM lock, and no code takes a VM lock while it holds the mutex.
+- Pins of VMs with shared CPUs are written before pins of VMs with dedicated CPUs, so pools shrink first.
+- The strategy and the hard rules are in [vm/pinning](pinning/SPEC.md).
+
 ## Reconciliation
 
 | Desired power state | Action |

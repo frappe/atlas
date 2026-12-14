@@ -6,7 +6,7 @@ For Go code, follow the repository [Go anti-pattern rules](../../../../llm/go-co
 
 ## Purpose
 
-Package `pinning` chooses the CPUs of every VM on the host. A `Strategy` makes the choice. `Allocate` checks the result against the hard rules, so no strategy can break them. The package imports only `host/topology` and the standard library. Nothing calls it yet.
+Package `pinning` chooses the CPUs of every VM on the host. A `Strategy` makes the choice. `Allocate` checks the result against the hard rules, so no strategy can break them. The package imports only `host/topology` and the standard library. The [VM manager](../SPEC.md#cpu-pinning) calls it, and `NewStrategy` maps the `pinning.strategy` config value to a strategy.
 
 ## Contract
 
@@ -30,7 +30,7 @@ Package `pinning` chooses the CPUs of every VM on the host. A `Strategy` makes t
 
 ## Add a strategy
 
-Add a type in a new file that implements `Strategy`, and its tests. Run each test case through `Allocate`, so the contract checks it too. A strategy may fail only when it cannot keep the hard rules.
+Add a type in a new file that implements `Strategy`, a case in `NewStrategy`, and its tests. Run each test case through `Allocate`, so the contract checks it too. A strategy may fail only when it cannot keep the hard rules.
 
 ## Greedy
 

@@ -36,6 +36,7 @@ This package implements `vm.Runtime` and `vm.WarmRuntime`. It owns the jail, gue
 - Imported sleep checkpoints use `RuntimeMachine.SavedStateSourceUserID` during installation. Host-local metadata retains `origin_identity` for retry. [Saved-state tests](saved_state_test.go) check destination identity and compatibility validation. See [migration recovery](../../../docs/compute/migration-engine.md).
 - `RefreshDisk` changes live drive limits. Unlimited values send zero-sized buckets to clear temporary migration limits.
 - `Remove` deletes runtime files. The VM manager releases storage and network.
+- With a `CPUPinner` set, every launch calls `PinForStart` right before the unit starts. A failed pin clears the unit's last pin and the launch goes on.
 
 ## SSH console sessions
 

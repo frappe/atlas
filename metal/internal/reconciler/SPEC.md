@@ -19,6 +19,7 @@ This package schedules convergence work. It owns no VM, image, snapshot, or traf
 | `MigrationReconciler` | Advances each active destination migration. |
 | `GuestChecker` | Pings running guests every minute, so a silent guest counts as unavailable. |
 | `CPUBurstLimiter` | Runs `Manager.LimitCPUBursts` every 10 seconds, so a burstable VM above its baseline is limited. |
+| `CPUPinningReconciler` | Runs `Manager.PinCPUs` every minute when CPU pinning is on. Host syncs do not wake it, because every start already pins every VM. |
 | `passScheduler` | Runs a pass at startup, on an interval, and on request. |
 
 ## Pass model
