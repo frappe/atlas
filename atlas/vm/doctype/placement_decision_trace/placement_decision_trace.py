@@ -1,11 +1,7 @@
-from itertools import batched
-
-import frappe
 from frappe.utils.logging import get_log_db, log_cutoff, log_table
 from frappe.utils.sqlite_document import SQLiteLogDocument
 
 HOST_DOCTYPE = "Placement Decision Trace Host"
-HOST_ROWS_PER_INSERT = 500
 
 
 class PlacementDecisionTrace(SQLiteLogDocument):
@@ -56,66 +52,49 @@ class PlacementDecisionTrace(SQLiteLogDocument):
 		virtual_machine: DF.Data | None
 	# end: auto-generated types
 
-	def db_insert(self, *args, **kwargs) -> None:
-		"""Insert the trace, then its host rows in batched multi-row statements."""
-		# The parent insert names the trace and retries a name collision, so it runs first.
-		super().db_insert(*args, **kwargs)
+	def set_user_and_timestamp(self) -> None:
+		"""Keep the placement time. Frappe inserts a queued trace up to 15 minutes later."""
+		creation = self.creation
+		super().set_user_and_timestamp()
+		if creation:
+			# Retention deletes host rows by the creation of their trace.
+			self.creation = creation
+			for host in self.hosts:
+				host.creation = creation
+
+	def validate(self) -> None:
+		"""Store an error code that is not a Result option as `error`, and keep the code in the message."""
+		if self.result not in self.meta.get_options("result").split("\n"):
+			self.error_message = f"{self.result}: {self.error_message}"
+			self.result = "error"
+
+	def after_insert(self) -> None:
+		"""Insert the host rows. Frappe does not write the child rows of a virtual DocType."""
 		if not self.hosts:
 			return
 
-		rows = []
-		for index, host in enumerate(self.hosts, start=1):
-			host.update(
-				{
-					"name": frappe.generate_hash(),
-					"parent": self.name,
-					"parenttype": self.doctype,
-					"parentfield": "hosts",
-					"idx": index,
-					# Retention deletes host rows by the creation of their trace.
-					"creation": self.creation,
-					"modified": self.modified,
-					"owner": self.owner,
-					"modified_by": self.modified_by,
-				}
-			)
-			rows.append(host.get_valid_dict(convert_dates_to_str=True, ignore_virtual=True))
-
-		self._get_host_table()
+		rows = [host.get_valid_dict(convert_dates_to_str=True, ignore_virtual=True) for host in self.hosts]
 		columns = list(rows[0])
-		column_list = ", ".join(f"`{column}`" for column in columns)
-		placeholders = "({})".format(", ".join("?" * len(columns)))
 		database = get_log_db()
-		# Plain placeholders skip slow query building. Batches stay under SQLite's 32,766 bound values.
-		for batch in batched(rows, HOST_ROWS_PER_INSERT, strict=False):
-			database.sql(
-				f"INSERT INTO `tab{HOST_DOCTYPE}` ({column_list}) VALUES {', '.join([placeholders] * len(batch))}",
-				[row[column] for row in batch for column in columns],
-			)
+		try:
+			database.bulk_insert(HOST_DOCTYPE, columns, [[row[column] for column in columns] for row in rows])
+		except Exception:
+			# The log database commits each statement. Delete the partial trace, so a replay of the
+			# queued record stores all of it.
+			database.delete(HOST_DOCTYPE, {"parent": self.name})
+			self.delete()
+			raise
 		database.commit()
 
 	def load_from_db(self) -> None:
 		"""Load the trace, then its host rows in their original order."""
 		super().load_from_db()
-		query_builder, table = self._get_host_table()
-		rows = get_log_db().sql(
-			query_builder.from_(table).select(table.star).where(table.parent == self.name).orderby(table.idx),
-			as_dict=True,
+		self.set(
+			"hosts",
+			get_log_db().get_values(
+				HOST_DOCTYPE, {"parent": self.name}, "*", order_by="idx asc", as_dict=True
+			),
 		)
-		self.set("hosts", rows)
-
-	@staticmethod
-	def _get_host_table():
-		"""Return the host row table, with an index on its parent for loading one trace."""
-		query_builder, table = log_table(HOST_DOCTYPE)
-		# Frappe indexes only `creation` and search fields, and logs every DDL statement, so this runs
-		# once per request or job.
-		if not frappe.flags.has_placement_trace_host_index:
-			get_log_db().sql_ddl(
-				f"CREATE INDEX IF NOT EXISTS `tab{HOST_DOCTYPE}_parent_idx` ON `tab{HOST_DOCTYPE}` (`parent`)"
-			)
-			frappe.flags.has_placement_trace_host_index = True
-		return query_builder, table
 
 	@staticmethod
 	def clear_old_logs(days: int = 30) -> None:

@@ -1,4 +1,5 @@
 from frappe.model.document import Document
+from frappe.utils.logging import ensure_log_table, get_log_db
 
 
 class PlacementDecisionTraceHost(Document):
@@ -45,3 +46,12 @@ class PlacementDecisionTraceHost(Document):
 		total_storage_mib: DF.Int
 		used_storage_mib: DF.Int
 	# end: auto-generated types
+
+
+def on_doctype_update() -> None:
+	"""Index host rows by trace and order, which is how a trace loads them.
+
+	Frappe indexes `parent` only for child tables in the primary database.
+	"""
+	ensure_log_table("Placement Decision Trace Host")
+	get_log_db().add_index("Placement Decision Trace Host", ["parent", "idx"])
