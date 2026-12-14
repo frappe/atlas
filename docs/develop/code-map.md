@@ -44,6 +44,7 @@ Tests sit beside the code as `test_*.py`.
 | VM networking | [Networking](../networking/host-networking.md) | [Network](../../metal/internal/network/SPEC.md) | [Linux allocator](../../metal/internal/network/linux_allocator.go) |
 | Migration | [Metal migration](../compute/migration-engine.md) | [Migration](../../metal/internal/vm/migration/SPEC.md) | [Migration package](../../metal/internal/vm/migration/) |
 | Host sync | [Host sync](../region/host-sync.md) | [Host](../../metal/internal/host/SPEC.md) | [Host service](../../metal/internal/host/service.go) |
+| Host topology | [Daemon and API](../region/metald.md#host-topology) | [Topology](../../metal/internal/host/topology/SPEC.md) | [Topology reader](../../metal/internal/host/topology/topology.go) |
 | Package map | [Metal overview](metal.md) | [Internal packages](../../metal/SPEC.md) | [Internal packages](../../metal/internal/) |
 
 Tests sit next to the code as `*_test.go`. Host integration tests need a Linux host. See [integration testing](metal-testing.md).
