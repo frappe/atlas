@@ -102,6 +102,17 @@ func TestDedicatedVMsWithClashingCPUsGetSeparateCPUs(t *testing.T) {
 	requireCPUs(t, allocation, "b", 0, 1)
 }
 
+// TestDedicatedVMWithADuplicatePinIsPlacedAgain checks that a current pin that names one CPU twice is
+// not kept, so the VM gets distinct CPUs instead of the whole allocation failing its check.
+func TestDedicatedVMWithADuplicatePinIsPlacedAgain(t *testing.T) {
+	virtualMachine := dedicatedVM("a", 2)
+	virtualMachine.CurrentCPUs = []int{5, 5}
+
+	allocation := mustAllocate(t, twoNodeHost(), 0, virtualMachine)
+
+	requireCPUs(t, allocation, "a", 0, 1)
+}
+
 // TestDedicatedVMsNeverTakeReservedCPUs checks that the reserved CPUs (14 and 15) stay out of every
 // dedicated set, even when VMs with dedicated CPUs fill the rest of the host.
 func TestDedicatedVMsNeverTakeReservedCPUs(t *testing.T) {
