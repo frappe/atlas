@@ -12,6 +12,7 @@ from typing import cast
 
 if TYPE_CHECKING:
   from ..models.affinity_unsatisfied_error import AffinityUnsatisfiedError
+  from ..models.capacity_unknown_error import CapacityUnknownError
   from ..models.out_of_capacity_error import OutOfCapacityError
   from ..models.placement_busy_error import PlacementBusyError
 
@@ -31,10 +32,11 @@ class CapacityUnavailableResponse:
     caller can retry a busy placement at once and escalate a full one.
 
         Attributes:
-            error (AffinityUnsatisfiedError | OutOfCapacityError | PlacementBusyError): Capacity failure details.
+            error (AffinityUnsatisfiedError | CapacityUnknownError | OutOfCapacityError | PlacementBusyError): Capacity
+                failure details.
      """
 
-    error: AffinityUnsatisfiedError | OutOfCapacityError | PlacementBusyError
+    error: AffinityUnsatisfiedError | CapacityUnknownError | OutOfCapacityError | PlacementBusyError
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -43,10 +45,13 @@ class CapacityUnavailableResponse:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.affinity_unsatisfied_error import AffinityUnsatisfiedError # noqa: PLC0415
+        from ..models.capacity_unknown_error import CapacityUnknownError # noqa: PLC0415
         from ..models.out_of_capacity_error import OutOfCapacityError # noqa: PLC0415
         from ..models.placement_busy_error import PlacementBusyError # noqa: PLC0415
         error: dict[str, Any]
         if isinstance(self.error, OutOfCapacityError):
+            error = self.error.to_dict()
+        elif isinstance(self.error, CapacityUnknownError):
             error = self.error.to_dict()
         elif isinstance(self.error, PlacementBusyError):
             error = self.error.to_dict()
@@ -68,10 +73,11 @@ class CapacityUnavailableResponse:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.affinity_unsatisfied_error import AffinityUnsatisfiedError # noqa: PLC0415
+        from ..models.capacity_unknown_error import CapacityUnknownError # noqa: PLC0415
         from ..models.out_of_capacity_error import OutOfCapacityError # noqa: PLC0415
         from ..models.placement_busy_error import PlacementBusyError # noqa: PLC0415
         d = dict(src_dict)
-        def _parse_error(data: object) -> AffinityUnsatisfiedError | OutOfCapacityError | PlacementBusyError:
+        def _parse_error(data: object) -> AffinityUnsatisfiedError | CapacityUnknownError | OutOfCapacityError | PlacementBusyError:
             try:
                 if not isinstance(data, dict):
                     raise TypeError()
@@ -85,20 +91,30 @@ class CapacityUnavailableResponse:
             try:
                 if not isinstance(data, dict):
                     raise TypeError()
-                error_type_1 = PlacementBusyError.from_dict(data)
+                error_type_1 = CapacityUnknownError.from_dict(data)
 
 
 
                 return error_type_1
             except (TypeError, ValueError, AttributeError, KeyError):
                 pass
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                error_type_2 = PlacementBusyError.from_dict(data)
+
+
+
+                return error_type_2
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
             if not isinstance(data, dict):
                 raise TypeError()
-            error_type_2 = AffinityUnsatisfiedError.from_dict(data)
+            error_type_3 = AffinityUnsatisfiedError.from_dict(data)
 
 
 
-            return error_type_2
+            return error_type_3
 
         error = _parse_error(d.pop("error"))
 

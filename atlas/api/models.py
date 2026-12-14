@@ -89,6 +89,17 @@ class OutOfCapacityError(BaseModel):
 	fields: list[ApiErrorField] = Field(description="Invalid request fields, or an empty list.")
 
 
+class CapacityUnknownError(BaseModel):
+	"""A host sent no recent capacity sample, for example while Atlas updates.
+
+	The fleet may have room. Retry after the `Retry-After` header.
+	"""
+
+	code: Literal["capacity_unknown"] = Field(description="Stable machine-readable error code.")
+	message: str = Field(description="Safe description of the failure.")
+	fields: list[ApiErrorField] = Field(description="Invalid request fields, or an empty list.")
+
+
 class PlacementBusyError(BaseModel):
 	"""Every candidate host was held by another placement.
 
@@ -109,7 +120,7 @@ class AffinityUnsatisfiedError(BaseModel):
 
 
 CapacityError = Annotated[
-	OutOfCapacityError | PlacementBusyError | AffinityUnsatisfiedError,
+	OutOfCapacityError | CapacityUnknownError | PlacementBusyError | AffinityUnsatisfiedError,
 	Field(discriminator="code"),
 ]
 
