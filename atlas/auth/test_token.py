@@ -31,10 +31,11 @@ def build_token(
 	audience: str = AUDIENCE,
 	scope: str = "*",
 	expires_in: int = 300,
+	issued_in: int = 0,
 	constraints: dict | None = None,
 ) -> str:
 	"""Return one signed Atlas API token."""
-	now = datetime.now(UTC)
+	now = datetime.now(UTC) + timedelta(seconds=issued_in)
 	claims = {
 		"iss": issuer,
 		"sub": subject,
@@ -136,7 +137,7 @@ class TestToken(UnitTestCase):
 		for audience, expires_in in (
 			("atlas-proxy:42", 300),
 			([AUDIENCE, "atlas-proxy:42"], 300),
-			(AUDIENCE, -1),
+			(AUDIENCE, -10),
 		):
 			token = build_token(
 				self.private_key,
@@ -148,6 +149,22 @@ class TestToken(UnitTestCase):
 				expires_in=expires_in,
 			)
 			self.assertIsNone(self.validate(token, key_id))
+
+	def test_a_token_from_a_central_clock_a_little_ahead_is_accepted(self) -> None:
+		key_id = "central:key-1"
+		token = build_token(
+			self.private_key, key_id=key_id, issuer="central", subject="central", tenant="*", issued_in=3
+		)
+
+		self.assertIsNotNone(self.validate(token, key_id))
+
+	def test_a_token_issued_far_in_the_future_is_refused(self) -> None:
+		key_id = "central:key-1"
+		token = build_token(
+			self.private_key, key_id=key_id, issuer="central", subject="central", tenant="*", issued_in=30
+		)
+
+		self.assertIsNone(self.validate(token, key_id))
 
 
 class TestTokenSession(UnitTestCase):
