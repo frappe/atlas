@@ -173,14 +173,16 @@ def is_build_input(relative_path: Path) -> bool:
 	return not (is_build_output or is_documentation)
 
 
-def get_next_version(previous: ReleasedBinary | None, digest: str) -> str:
-	"""Keep the version of unchanged source, and bump the minor version of changed source."""
+def get_next_version(previous: ReleasedBinary | None, digest: str, is_patch_release: bool) -> str:
+	"""Keep the version of unchanged source, and bump changed source as much as the Atlas release."""
 	if previous is None:
 		return FIRST_VERSION
 	if previous.source_hash == digest:
 		return previous.version
 
-	major, minor, _patch = previous.version.removeprefix("v").split(".")
+	major, minor, patch = previous.version.removeprefix("v").split(".")
+	if is_patch_release:
+		return f"v{major}.{minor}.{int(patch) + 1}"
 	return f"v{major}.{int(minor) + 1}.0"
 
 
@@ -209,12 +211,13 @@ def parse_manifest(text: str) -> dict[str, ReleasedBinary]:
 def build_release(tag: str, previous_manifest: Path | None, output: Path) -> None:
 	"""Build every host binary for a release and write them with their manifest to output."""
 	previous = parse_manifest(previous_manifest.read_text()) if previous_manifest else {}
+	is_patch_release = tag.rsplit(".", 1)[1] != "0"
 	output.mkdir(parents=True, exist_ok=True)
 
 	manifest = {}
 	for binary in HOST_BINARIES:
 		digest = source_digest(binary)
-		version = get_next_version(previous.get(binary.key), digest)
+		version = get_next_version(previous.get(binary.key), digest, is_patch_release)
 		subprocess.run(["make", "build", f"VERSION={version}"], cwd=binary.module_path, check=True)
 
 		destination = output / binary.file_name
