@@ -1,51 +1,131 @@
 name: Release
 
 on:
+  schedule:
+    # 03:30 UTC is 09:00 IST on Wednesday.
+    - cron: '30 3 * * 3'
   workflow_dispatch:
+  push:
+    branches:
+      - master
+      - hotfix
 
 permissions:
+  actions: write
   contents: write
+  pull-requests: write
 
 concurrency:
   group: release
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: 'Release'
-    if: github.ref == 'refs/heads/master'
+  prepare:
+    name: 'Open the release pull request'
+    if: github.event_name != 'push' && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
+
+    steps:
+      # GITHUB_TOKEN cannot push a commit that changes a workflow file, so branch pushes use the deploy key.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
+
+      - name: Check that each hotfix commit came from develop
+        run: .github/scripts/check-backported-from-develop.sh origin/master origin/hotfix
+
+      - name: Find the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "$(gh pr list --base master --state open --json number --jq '.[].number')" ]; then
+            echo "::error::A release pull request is already open"
+            exit 1
+          elif ! git merge-base --is-ancestor origin/master origin/hotfix; then
+            echo "::error::hotfix does not contain master. Fast-forward hotfix to master first."
+            exit 1
+          elif git diff --quiet origin/hotfix origin/develop; then
+            echo "::error::develop has no change after the last release"
+            exit 1
+          fi
+
+          previous=$(git tag --merged origin/hotfix --list 'v*.*.*' --sort=-v:refname | head -n 1)
+          IFS=. read -r major minor _patch <<< "${previous#v}"
+          echo "version=v$major.$((minor + 1)).0" >> "$GITHUB_OUTPUT"
+
+      # The cut has the files of develop. Its hotfix parent lets hotfix fast-forward to the release.
+      - name: Cut develop into the release branch
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          cut=$(git commit-tree 'origin/develop^{tree}' -p origin/hotfix -p origin/develop -m "chore(release): Cut $VERSION from develop")
+          git push origin "$cut:refs/heads/release/$VERSION"
+
+      # GitHub starts no workflow for a pull request that GITHUB_TOKEN opens, so this starts the required checks.
+      - name: Open the release pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          gh pr create --base master --head "release/$VERSION" --title "chore(release): $VERSION" --body "Merge this pull request with **Create a merge commit** to release $VERSION. A squash merge breaks the hotfix fast-forward. Patches that merge into \`hotfix\` before then also merge into this branch."
+          gh workflow run tests.yml --ref "release/$VERSION"
+          gh workflow run linter.yml --ref "release/$VERSION"
+
+  version:
+    name: 'Find the version'
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      previous: ${{ steps.version.outputs.previous }}
+      version: ${{ steps.version.outputs.version }}
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
 
+      # A release of master fast-forwards hotfix to the tagged commit, and that push must not release again.
+      # Patch tags are only on hotfix, so the highest version, not the nearest tag, gives the next version.
       - name: Find the version
         id: version
         run: |
-          previous=$(git describe --tags --abbrev=0 --match 'v1.*.*' 2>/dev/null || true)
+          if [ -n "$(git tag --points-at HEAD --list 'v*.*.*')" ]; then
+            echo "::notice::$GITHUB_SHA already has a release"
+            exit 0
+          fi
 
-          if [ -z "$previous" ]; then
-            version=v1.0.0
-          elif [ -z "$(git rev-list "$previous..HEAD")" ]; then
-            echo "::error::No commits since $previous"
-            exit 1
-          else
-            IFS=. read -r major minor _patch <<< "${previous#v}"
+          previous=$(git tag --merged HEAD --list 'v*.*.*' --sort=-v:refname | head -n 1)
+          IFS=. read -r major minor patch <<< "${previous#v}"
+          if [ "$GITHUB_REF_NAME" = master ]; then
             version="v$major.$((minor + 1)).0"
+          else
+            version="v$major.$minor.$((patch + 1))"
           fi
 
           echo "previous=$previous" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+  release:
+    name: 'Release'
+    needs: version
+    if: needs.version.outputs.version != ''
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
+
       # Each host binary keeps its version while its source is unchanged, so this reads the earlier versions.
-      # A release from before this workflow built the binaries has no manifest.
       - name: Download the previous host binary manifest
-        if: steps.version.outputs.previous != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          PREVIOUS: ${{ steps.version.outputs.previous }}
+          PREVIOUS: ${{ needs.version.outputs.previous }}
         run: |
           if gh release download "$PREVIOUS" --pattern host-binaries.json --dir previous; then
             echo "PREVIOUS_MANIFEST=--previous-manifest=previous/host-binaries.json" >> "$GITHUB_ENV"
@@ -56,7 +136,7 @@ jobs:
       # The builder image has the Go version, clang and libbpf headers that Atlas builds with.
       - name: Build the host binaries
         env:
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           docker run --rm --volume "$PWD:$PWD" --workdir "$PWD" ghcr.io/frappe/atlas-builder:latest \
             python3 -I atlas/atlas/core/host_binary_release.py \
@@ -66,11 +146,11 @@ jobs:
       - name: Write the release notes
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
-          PREVIOUS: ${{ steps.version.outputs.previous }}
+          VERSION: ${{ needs.version.outputs.version }}
+          PREVIOUS: ${{ needs.version.outputs.previous }}
         run: |
           notes=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
-            -f tag_name="$VERSION" -f target_commitish="$GITHUB_SHA" ${PREVIOUS:+-f previous_tag_name="$PREVIOUS"} --jq .body)
+            -f tag_name="$VERSION" -f target_commitish="$GITHUB_SHA" -f previous_tag_name="$PREVIOUS" --jq .body)
 
           for number in $(grep -oE '\(backport #[0-9]+\) by @mergify\[bot\]' <<< "$notes" | grep -oE '[0-9]+' | sort -u); do
             author=$(gh pr view "$number" --json author --jq 'if .author.is_bot then "\(.author.login | ltrimstr("app/"))[bot]" else .author.login end')
@@ -82,5 +162,31 @@ jobs:
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: gh release create "$VERSION" release/* --target "$GITHUB_SHA" --title "$VERSION" --notes-file release-notes.md
+
+      - name: Fast-forward hotfix to the release
+        if: github.ref_name == 'master'
+        run: git push origin "$GITHUB_SHA:refs/heads/hotfix"
+
+      # Without this merge, the next minor release would not have the patch.
+      - name: Add the patch to the open release pull request
+        if: github.ref_name == 'hotfix'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          branch=$(gh pr list --base master --state open --json headRefName --jq '.[0].headRefName // empty')
+          if [ -z "$branch" ]; then
+            exit 0
+          fi
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch --detach "origin/$branch"
+          if ! git merge --no-edit -m "chore(release): Add $VERSION to $branch" "$GITHUB_SHA"; then
+            git merge --abort
+            gh pr comment "$branch" --body "$VERSION does not merge into \`$branch\` without conflicts. Merge \`hotfix\` into this branch and resolve them."
+            exit 1
+          fi
+          git push origin "HEAD:refs/heads/$branch"
