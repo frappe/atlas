@@ -226,67 +226,54 @@ class PlacementStrategy(ABC):
 		"""
 		trace = trace or PlacementTrace(requirements)
 		with trace.record():
-			return cls._select_server(
-				requirements, trace, exclude_servers, allowed_servers, current_placement
-			)
+			# A full pool can still hold the increase on the current host.
+			if not current_placement and is_pool_known_full(requirements):
+				trace.is_pool_known_full = True
+				cls._report_out_of_capacity(requirements)
 
-	@classmethod
-	def _select_server(
-		cls,
-		requirements: PlacementRequirements,
-		trace: PlacementTrace,
-		exclude_servers: set[str] | None,
-		allowed_servers: set[str] | None,
-		current_placement: CurrentPlacement | None,
-	) -> str:
-		# A full pool can still hold the increase on the current host.
-		if not current_placement and is_pool_known_full(requirements):
-			trace.is_pool_known_full = True
+			strategy_name, overcommit_factor, dedicated_sleepy_hosts = cls._load_settings()
+			trace.strategy = strategy_name
+			deadline = time.monotonic() + PLACEMENT_DEADLINE_SECONDS
+			is_pool_full = False
+			is_contended = False
+			for attempt in range(PLACEMENT_ATTEMPTS):
+				placement = PlacementContext(
+					requirements,
+					overcommit_factor,
+					exclude_servers,
+					allowed_servers=allowed_servers,
+					cache_snapshot=attempt == 0,
+					deadline=deadline,
+					use_dedicated_sleepy_vm_hosts=dedicated_sleepy_hosts,
+					current_placement=current_placement,
+					trace=trace,
+				)
+				cls.bind_strategy(strategy_name, placement).select_host()
+				if placement.selected_host is not None:
+					return placement.selected_host
+
+				if not placement.has_contended_hosts:
+					# Only an unprobed snapshot with time remaining can prove the pool is full.
+					is_pool_full = placement.probe_count == 0 and placement.remaining_seconds > 0
+					break
+
+				is_contended = True
+				remaining = deadline - time.monotonic()
+				if remaining <= 0 or attempt == PLACEMENT_ATTEMPTS - 1:
+					break
+
+				cls._wait_before_retry(attempt, remaining)
+
+			if is_pool_full and allowed_servers is None:
+				remember_pool_is_full(requirements)
+
+			# Contention must not trigger capacity expansion.
+			if is_contended:
+				cls._report_placement_busy()
+
+			if allowed_servers is not None:
+				frappe.throw(_("No allowed Metal Server has capacity. Retry later."), exc=OutOfCapacity)
 			cls._report_out_of_capacity(requirements)
-
-		strategy_name, overcommit_factor, dedicated_sleepy_hosts = cls._load_settings()
-		trace.strategy = strategy_name
-		deadline = time.monotonic() + PLACEMENT_DEADLINE_SECONDS
-		is_pool_full = False
-		is_contended = False
-		for attempt in range(PLACEMENT_ATTEMPTS):
-			placement = PlacementContext(
-				requirements,
-				overcommit_factor,
-				exclude_servers,
-				allowed_servers=allowed_servers,
-				cache_snapshot=attempt == 0,
-				deadline=deadline,
-				use_dedicated_sleepy_vm_hosts=dedicated_sleepy_hosts,
-				current_placement=current_placement,
-				trace=trace,
-			)
-			cls.bind_strategy(strategy_name, placement).select_host()
-			if placement.selected_host is not None:
-				return placement.selected_host
-
-			if not placement.has_contended_hosts:
-				# Only an unprobed snapshot with time remaining can prove the pool is full.
-				is_pool_full = placement.probe_count == 0 and placement.remaining_seconds > 0
-				break
-
-			is_contended = True
-			remaining = deadline - time.monotonic()
-			if remaining <= 0 or attempt == PLACEMENT_ATTEMPTS - 1:
-				break
-
-			cls._wait_before_retry(attempt, remaining)
-
-		if is_pool_full and allowed_servers is None:
-			remember_pool_is_full(requirements)
-
-		# Contention must not trigger capacity expansion.
-		if is_contended:
-			cls._report_placement_busy()
-
-		if allowed_servers is not None:
-			frappe.throw(_("No allowed Metal Server has capacity. Retry later."), exc=OutOfCapacity)
-		cls._report_out_of_capacity(requirements)
 
 	@classmethod
 	def reserve_server(
@@ -300,47 +287,37 @@ class PlacementStrategy(ABC):
 		trace = PlacementTrace(requirements)
 		trace.requested_metal_server = server_name
 		with trace.record():
-			return cls._reserve_named_server(requirements, server_name, exclude_servers, trace)
+			_strategy_name, overcommit_factor, dedicated_sleepy_hosts = cls._load_settings()
+			deadline = time.monotonic() + PLACEMENT_DEADLINE_SECONDS
+			for attempt in range(PLACEMENT_ATTEMPTS):
+				placement = PlacementContext(
+					requirements,
+					overcommit_factor,
+					exclude_servers,
+					deadline=deadline,
+					use_dedicated_sleepy_vm_hosts=dedicated_sleepy_hosts,
+					trace=trace,
+				)
+				if placement.try_select(server_name, wait=True):
+					return server_name
+				if not placement.has_contended_hosts:
+					break
 
-	@classmethod
-	def _reserve_named_server(
-		cls,
-		requirements: PlacementRequirements,
-		server_name: str,
-		exclude_servers: set[str] | None,
-		trace: PlacementTrace,
-	) -> str:
-		_strategy_name, overcommit_factor, dedicated_sleepy_hosts = cls._load_settings()
-		deadline = time.monotonic() + PLACEMENT_DEADLINE_SECONDS
-		for attempt in range(PLACEMENT_ATTEMPTS):
-			placement = PlacementContext(
-				requirements,
-				overcommit_factor,
-				exclude_servers,
-				deadline=deadline,
-				use_dedicated_sleepy_vm_hosts=dedicated_sleepy_hosts,
-				trace=trace,
+				remaining = deadline - time.monotonic()
+				if remaining <= 0 or attempt == PLACEMENT_ATTEMPTS - 1:
+					break
+
+				cls._wait_before_retry(attempt, remaining)
+
+			if placement.has_contended_hosts:
+				cls._report_placement_busy()
+
+			frappe.throw(
+				_(
+					"Metal Server {0} is not ready or has no current capacity for this Virtual Machine."
+				).format(server_name),
+				exc=OutOfCapacity,
 			)
-			if placement.try_select(server_name, wait=True):
-				return server_name
-			if not placement.has_contended_hosts:
-				break
-
-			remaining = deadline - time.monotonic()
-			if remaining <= 0 or attempt == PLACEMENT_ATTEMPTS - 1:
-				break
-
-			cls._wait_before_retry(attempt, remaining)
-
-		if placement.has_contended_hosts:
-			cls._report_placement_busy()
-
-		frappe.throw(
-			_("Metal Server {0} is not ready or has no current capacity for this Virtual Machine.").format(
-				server_name
-			),
-			exc=OutOfCapacity,
-		)
 
 	@classmethod
 	def bind_strategy(cls, name: str, placement: PlacementContext) -> PlacementStrategy:
