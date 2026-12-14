@@ -34,6 +34,19 @@ frappe.ui.form.on("Metal Server", {
 		]
 			.filter(Boolean)
 			.join("<br><br>");
+		const cpu_pinning_confirm_message = [
+			frm.doc.is_cpu_pinning_enabled
+				? __("Disable CPU pinning on {0}?", [server_label])
+				: __("Enable CPU pinning on {0}?", [server_label]),
+			[
+				__("This runs Upgrade Metald, which restarts metald."),
+				frm.doc.is_cpu_pinning_enabled
+					? __("Running VMs keep their CPUs until they restart or the host reboots.")
+					: __(
+							"Running VMs move to their CPUs within a minute. Their memory moves to the node of their CPUs only as they use it."
+					  ),
+			].join("<br>"),
+		].join("<br><br>");
 
 		if (is_running && frm.doc.is_provisioning_completed) {
 			[
@@ -102,6 +115,16 @@ frappe.ui.form.on("Metal Server", {
 				is_running,
 				__("Upgrading Metald..."),
 				cpu_template_confirm_message,
+				true,
+			],
+			[
+				frm.doc.is_cpu_pinning_enabled
+					? __("Disable CPU Pinning")
+					: __("Enable CPU Pinning"),
+				"toggle_cpu_pinning",
+				is_running,
+				__("Upgrading Metald..."),
+				cpu_pinning_confirm_message,
 				true,
 			],
 			[
