@@ -11,6 +11,10 @@ from atlas.auth.jwks import issuer_for_key_id, trusted_keys
 class TokenValidator:
 	"""Validate issuer-bound tokens for the Atlas API."""
 
+	# Central sets iat to its current second, so a host clock a few milliseconds behind
+	# Central would refuse a fresh token.
+	CLOCK_LEEWAY_SECONDS = 5
+
 	def claims(self, token: str) -> dict[str, Any] | None:
 		"""Return valid Atlas API claims, or None when the token is not usable."""
 		settings = frappe.get_cached_doc("Atlas Settings")
@@ -34,6 +38,7 @@ class TokenValidator:
 				algorithms=["EdDSA"],
 				audience=settings.admin_audience_id,
 				issuer=issuer,
+				leeway=self.CLOCK_LEEWAY_SECONDS,
 				options={
 					"require": ["iss", "sub", "aud", "scope", "tenant", "iat", "exp"],
 					"verify_aud": True,
