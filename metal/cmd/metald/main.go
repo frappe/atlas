@@ -37,6 +37,7 @@ import (
 	"github.com/frappe/atlas/metal/internal/telemetry"
 	"github.com/frappe/atlas/metal/internal/vm"
 	"github.com/frappe/atlas/metal/internal/vm/migration"
+	"github.com/frappe/atlas/metal/internal/vm/pinning"
 )
 
 const (
@@ -209,7 +210,7 @@ func cpuPinningConfig(options options, hostTopology topology.Topology, topologyE
 	}
 
 	return &vm.CPUPinningConfig{
-		Strategy:              options.pinning.strategy,
+		Strategy:              pinning.Greedy{},
 		Topology:              hostTopology,
 		ReservedCPUMillicores: options.capacity.CPUMillicores,
 		ReservedMemoryMiB:     options.capacity.MemoryMiB,
