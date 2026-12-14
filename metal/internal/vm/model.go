@@ -286,6 +286,30 @@ type Information struct {
 	UpdatedAt                       time.Time
 }
 
+// IsUsingCompute reports whether a VM holds, or is about to hold, its CPU and memory.
+// A guest touches its memory lazily, so the host reports less than it holds.
+func (information Information) IsUsingCompute() bool {
+	switch {
+	case information.State == StateRunning || information.State == StatePaused:
+		return true
+	case information.SleepState != SleepStateAwake:
+		// A sleeping VM is stopped and frees its CPU and memory.
+		return false
+	default:
+		return information.DesiredState == StateRunning || information.DesiredState == StatePaused
+	}
+}
+
+// CommittedCPUMillicores is the CPU that the host promises the VM.
+func (information Information) CommittedCPUMillicores() int {
+	if information.CPUBurst.IsBurstable {
+		// The limiter holds a busy burstable VM to its baseline.
+		return information.CPUBurst.BaselineCPUMillicores
+	}
+
+	return information.CPUMillicores
+}
+
 // PublicOperationError contains safe reconciliation error data.
 type PublicOperationError struct {
 	Code      string
