@@ -11,6 +11,8 @@ from datetime import UTC, datetime, timedelta
 from itertools import count
 from math import log
 
+import frappe
+
 from atlas.simulator.vm_placement.workload import (
 	TICKS_PER_DAY,
 	TICKS_PER_SECOND,
@@ -22,7 +24,7 @@ from atlas.simulator.vm_placement.workload import (
 	Workload,
 	event_random,
 )
-from atlas.vm.core.placement import PlacementRequirements, PlacementStrategy
+from atlas.vm.core.placement import PlacementRequirements, PlacementStrategy, PlacementTrace
 from atlas.vm.core.placement.models import FleetUsage, HostUsage, Resources
 
 SAMPLE_EPOCH = datetime(2026, 1, 1, tzinfo=UTC)
@@ -143,6 +145,9 @@ class SimulatedPlacementContext:
 		self.sleepy_vm_overcommit_factor = simulation.scenario.sleepy_vm_overcommit_factor
 		self.use_dedicated_sleepy_vm_hosts = True
 		self.last_probe_was_contended = False
+		# Strategies record their decisions on a trace. The simulation never writes it.
+		self.trace = PlacementTrace(requirements)
+		self.trace.start_attempt([frappe._dict(name=host.name) for host in self.usage.hosts])
 
 	@property
 	def remaining_seconds(self) -> float:

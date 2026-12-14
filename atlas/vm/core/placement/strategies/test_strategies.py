@@ -78,6 +78,7 @@ class TestComparisonStrategies(TestCase):
 			last_probe_was_contended=False,
 			remaining_seconds=PLACEMENT_DEADLINE_SECONDS,
 			use_dedicated_sleepy_vm_hosts=True,
+			trace=Mock(),
 		)
 
 	def test_spread_selects_the_least_provisioned_host(self) -> None:
