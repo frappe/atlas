@@ -14,6 +14,7 @@ import (
 
 	"github.com/frappe/atlas/metal/internal/firecracker"
 	"github.com/frappe/atlas/metal/internal/host"
+	"github.com/frappe/atlas/metal/internal/vm/pinning"
 )
 
 type options struct {
@@ -27,6 +28,7 @@ type options struct {
 	trafficMonitor        trafficMonitorOptions
 	migration             migrationOptions
 	capacity              host.Reserve
+	pinning               pinningOptions
 	tls                   tlsOptions
 	telemetry             telemetryOptions
 	coordinationListen    string
@@ -67,6 +69,12 @@ type trafficMonitorOptions struct {
 	enabled bool
 }
 
+// pinningOptions configures CPU pinning.
+type pinningOptions struct {
+	enabled  bool
+	strategy pinning.Strategy
+}
+
 const defaultConfigPath = "/var/lib/metal/metald.toml"
 
 const defaultBaseDir = "/var/lib/metal"
@@ -79,6 +87,7 @@ func defaultOptions() options {
 		wireGuardName:      "wg0",
 		mesh:               meshOptions{enabled: true, binaryPath: "/usr/local/bin/atlas-wg-mesh"},
 		trafficMonitor:     trafficMonitorOptions{enabled: true},
+		pinning:            pinningOptions{strategy: pinning.Greedy{}},
 		migration:          migrationOptions{finalDeltaMiB: 512, transferPort: 9002},
 		coordinationListen: "127.0.0.1:9001",
 		configFile:         defaultConfigPath,
@@ -112,6 +121,7 @@ type fileConfig struct {
 	Traffic     trafficFile     `toml:"traffic_monitor"`
 	Migration   migrationFile   `toml:"migration"`
 	Capacity    capacityFile    `toml:"capacity"`
+	Pinning     pinningFile     `toml:"pinning"`
 	TLS         tlsFile         `toml:"tls"`
 	Telemetry   telemetryFile   `toml:"telemetry"`
 }
@@ -184,6 +194,11 @@ type migrationFile struct {
 	FinalDeltaMiB   *int  `toml:"final_delta_mib"`
 	TransferPort    *int  `toml:"transfer_port"`
 	RequireGuestSSH *bool `toml:"require_guest_ssh"`
+}
+
+type pinningFile struct {
+	Enabled  *bool  `toml:"enabled"`
+	Strategy string `toml:"strategy"`
 }
 
 type capacityFile struct {
@@ -265,6 +280,14 @@ func applyFile(resolvedOptions *options, path string) error {
 	overlayInt(&resolvedOptions.capacity.StoragePercent, fc.Capacity.ReservedStoragePercent)
 	if capacity := resolvedOptions.capacity; capacity.CPUMillicores < 0 || capacity.MemoryMiB < 0 || capacity.StoragePercent < 0 || capacity.StoragePercent > 100 {
 		return fmt.Errorf("config %s: capacity reserves must not be negative, and reserved_storage_percent must be at most 100", path)
+	}
+	overlayBool(&resolvedOptions.pinning.enabled, fc.Pinning.Enabled)
+	if fc.Pinning.Strategy != "" {
+		strategy, err := pinning.NewStrategy(fc.Pinning.Strategy)
+		if err != nil {
+			return fmt.Errorf("config %s: pinning.strategy: %w", path, err)
+		}
+		resolvedOptions.pinning.strategy = strategy
 	}
 	overlay(&resolvedOptions.tls.caFile, fc.TLS.CAFile)
 	overlay(&resolvedOptions.tls.certificateFile, fc.TLS.CertificateFile)
