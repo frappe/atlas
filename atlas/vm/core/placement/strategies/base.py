@@ -26,6 +26,7 @@ from atlas.vm.core.placement.models import (
 	HostUsage,
 	PlacementRequirements,
 )
+from atlas.vm.core.placement.trace import HostOutcome, PlacementTrace
 
 Strategy = TypeVar("Strategy", bound="PlacementStrategy")
 _REGISTERED_STRATEGIES: dict[str, type[PlacementStrategy]] = {}
@@ -125,6 +126,10 @@ class PlacementStrategy(ABC):
 		4. Rank the eligible hosts.
 		5. Pass the ranked hosts to `select_from_ranked`.
 
+		Steps 3 and 5 also record the hosts without room and the rank order in the
+		placement decision trace. Do not skip them: a test runs every registered
+		strategy and checks its trace.
+
 		Example:
 
 		    @register("example")
@@ -149,12 +154,16 @@ class PlacementStrategy(ABC):
 
 	def get_eligible_hosts(self, pool: Sequence[HostUsage]) -> list[HostUsage]:
 		"""Return hosts with enough reported memory and storage."""
-		return [
-			host
-			for host in pool
-			if host.free.memory_mib >= self.requirements.memory_mib
-			and host.free.storage_mib >= self.requirements.disk_mib
-		]
+		eligible_hosts = []
+		for host in pool:
+			if (
+				host.free.memory_mib >= self.requirements.memory_mib
+				and host.free.storage_mib >= self.requirements.disk_mib
+			):
+				eligible_hosts.append(host)
+			else:
+				self._placement.trace.set_outcome(host.name, HostOutcome.NO_ROOM)
+		return eligible_hosts
 
 	def try_select(self, host_name: str, *, wait: bool = False) -> bool:
 		"""Lock and recheck one host, and report whether this placement selected it."""
@@ -167,6 +176,7 @@ class PlacementStrategy(ABC):
 		same way, so after one host turns out to be busy the rest are tried in
 		random order. Select nothing when no candidate is free before the deadline.
 		"""
+		self._placement.trace.set_ranks([host.name for host in hosts])
 		remaining = list(hosts)
 		contended = []
 		probe_count = 0
@@ -204,18 +214,38 @@ class PlacementStrategy(ABC):
 		exclude_servers: set[str] | None = None,
 		allowed_servers: set[str] | None = None,
 		current_placement: CurrentPlacement | None = None,
+		trace: PlacementTrace | None = None,
 	) -> str:
 		"""Return a locked host name or report that the pool has no capacity.
 
 		A resize passes its current placement, so the strategy keeps the VM on its
 		host when the host has room for the increase. A full set of allowed servers
 		says nothing about the pool, so it neither marks the pool full nor expands it.
+		A caller passes a trace to add what it learns after placement, such as the
+		name of a new VM.
 		"""
+		trace = trace or PlacementTrace(requirements)
+		with trace.record():
+			return cls._select_server(
+				requirements, trace, exclude_servers, allowed_servers, current_placement
+			)
+
+	@classmethod
+	def _select_server(
+		cls,
+		requirements: PlacementRequirements,
+		trace: PlacementTrace,
+		exclude_servers: set[str] | None,
+		allowed_servers: set[str] | None,
+		current_placement: CurrentPlacement | None,
+	) -> str:
 		# A full pool can still hold the increase on the current host.
 		if not current_placement and is_pool_known_full(requirements):
+			trace.is_pool_known_full = True
 			cls._report_out_of_capacity(requirements)
 
 		strategy_name, overcommit_factor, dedicated_sleepy_hosts = cls._load_settings()
+		trace.strategy = strategy_name
 		deadline = time.monotonic() + PLACEMENT_DEADLINE_SECONDS
 		is_pool_full = False
 		is_contended = False
@@ -229,6 +259,7 @@ class PlacementStrategy(ABC):
 				deadline=deadline,
 				use_dedicated_sleepy_vm_hosts=dedicated_sleepy_hosts,
 				current_placement=current_placement,
+				trace=trace,
 			)
 			cls.bind_strategy(strategy_name, placement).select_host()
 			if placement.selected_host is not None:
@@ -266,6 +297,19 @@ class PlacementStrategy(ABC):
 		exclude_servers: set[str] | None = None,
 	) -> str:
 		"""Reserve one named host when it still satisfies the requirements."""
+		trace = PlacementTrace(requirements)
+		trace.requested_metal_server = server_name
+		with trace.record():
+			return cls._reserve_named_server(requirements, server_name, exclude_servers, trace)
+
+	@classmethod
+	def _reserve_named_server(
+		cls,
+		requirements: PlacementRequirements,
+		server_name: str,
+		exclude_servers: set[str] | None,
+		trace: PlacementTrace,
+	) -> str:
 		_strategy_name, overcommit_factor, dedicated_sleepy_hosts = cls._load_settings()
 		deadline = time.monotonic() + PLACEMENT_DEADLINE_SECONDS
 		for attempt in range(PLACEMENT_ATTEMPTS):
@@ -275,6 +319,7 @@ class PlacementStrategy(ABC):
 				exclude_servers,
 				deadline=deadline,
 				use_dedicated_sleepy_vm_hosts=dedicated_sleepy_hosts,
+				trace=trace,
 			)
 			if placement.try_select(server_name, wait=True):
 				return server_name

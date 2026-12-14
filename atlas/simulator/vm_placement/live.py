@@ -224,7 +224,12 @@ class LiveTrial:
 		import frappe
 
 		from atlas.metal_server.doctype.metal_server.metal_server import MetalServer
-		from atlas.vm.core.placement import OutOfCapacity, PlacementRequirements, PlacementStrategy
+		from atlas.vm.core.placement import (
+			OutOfCapacity,
+			PlacementRequirements,
+			PlacementStrategy,
+			PlacementTrace,
+		)
 		from atlas.vm.core.placement.context import PlacementContext
 		from atlas.vm.core.vm_service import VirtualMachineCreateError, VirtualMachineService
 
@@ -232,11 +237,12 @@ class LiveTrial:
 			requirements: PlacementRequirements,
 			*,
 			exclude_servers: set[str] | None = None,
+			trace: PlacementTrace | None = None,
 		) -> str:
 			if exclude_servers:
 				raise RuntimeError("The live trial supports VM creation only.")
 			settings = frappe.get_single("Atlas Settings")
-			placement = PlacementContext(requirements, settings.sleepy_vm_overcommit_factor)
+			placement = PlacementContext(requirements, settings.sleepy_vm_overcommit_factor, trace=trace)
 			PlacementStrategy.bind_strategy(self.arguments.strategy, placement).select_host()
 			if placement.selected_host is not None:
 				return placement.selected_host

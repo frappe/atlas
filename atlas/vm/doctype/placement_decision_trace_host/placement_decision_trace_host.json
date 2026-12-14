@@ -1,0 +1,204 @@
+{
+ "actions": [],
+ "creation": "2026-12-14 12:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "host_section",
+  "metal_server",
+  "attempt",
+  "column_break_outcome",
+  "outcome",
+  "rank",
+  "column_break_sample",
+  "is_sleepy_vm_host",
+  "sample_created_at",
+  "capacity_section",
+  "total_cpu_millicores",
+  "reserved_cpu_millicores",
+  "free_cpu_millicores",
+  "column_break_memory",
+  "total_memory_mib",
+  "reserved_memory_mib",
+  "free_memory_mib",
+  "locked_free_memory_mib",
+  "sleepy_reserved_memory_mib",
+  "column_break_storage",
+  "total_storage_mib",
+  "reserved_storage_mib",
+  "free_storage_mib",
+  "locked_free_storage_mib",
+  "used_storage_mib"
+ ],
+ "fields": [
+  {
+   "fieldname": "host_section",
+   "fieldtype": "Section Break",
+   "label": "Host"
+  },
+  {
+   "fieldname": "metal_server",
+   "fieldtype": "Data",
+   "label": "Metal Server",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "attempt",
+   "fieldtype": "Int",
+   "label": "Attempt",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "column_break_outcome",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "outcome",
+   "fieldtype": "Select",
+   "label": "Outcome",
+   "read_only": 1,
+   "options": "Not Probed\nExcluded\nNot Allowed\nAffinity Failed\nNo Room\nBusy\nNo Room Under Lock\nAffinity Failed Under Lock\nSelected",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "rank",
+   "fieldtype": "Int",
+   "label": "Rank",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "column_break_sample",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "is_sleepy_vm_host",
+   "fieldtype": "Check",
+   "label": "Is Sleepy VM Host",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sample_created_at",
+   "fieldtype": "Datetime",
+   "label": "Sample Created At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "capacity_section",
+   "fieldtype": "Section Break",
+   "label": "Capacity",
+   "description": "Free is the sample's available capacity minus what is reserved. Locked free is the committed value read under the host lock."
+  },
+  {
+   "fieldname": "total_cpu_millicores",
+   "fieldtype": "Int",
+   "label": "Total CPU (Millicores)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reserved_cpu_millicores",
+   "fieldtype": "Int",
+   "label": "Reserved CPU (Millicores)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "free_cpu_millicores",
+   "fieldtype": "Int",
+   "label": "Free CPU (Millicores)",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "column_break_memory",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "total_memory_mib",
+   "fieldtype": "Int",
+   "label": "Total Memory (MiB)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reserved_memory_mib",
+   "fieldtype": "Int",
+   "label": "Reserved Memory (MiB)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "free_memory_mib",
+   "fieldtype": "Int",
+   "label": "Free Memory (MiB)",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "locked_free_memory_mib",
+   "fieldtype": "Int",
+   "label": "Locked Free Memory (MiB)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sleepy_reserved_memory_mib",
+   "fieldtype": "Int",
+   "label": "Sleepy Reserved Memory (MiB)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_storage",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "total_storage_mib",
+   "fieldtype": "Int",
+   "label": "Total Storage (MiB)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reserved_storage_mib",
+   "fieldtype": "Int",
+   "label": "Reserved Storage (MiB)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "free_storage_mib",
+   "fieldtype": "Int",
+   "label": "Free Storage (MiB)",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "locked_free_storage_mib",
+   "fieldtype": "Int",
+   "label": "Locked Free Storage (MiB)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "used_storage_mib",
+   "fieldtype": "Int",
+   "label": "Used Storage (MiB)",
+   "read_only": 1
+  }
+ ],
+ "is_virtual": 1,
+ "links": [],
+ "modified": "2026-12-14 13:00:00",
+ "modified_by": "Administrator",
+ "module": "VM",
+ "name": "Placement Decision Trace Host",
+ "owner": "Administrator",
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "istable": 1,
+ "permissions": []
+}
