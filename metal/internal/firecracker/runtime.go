@@ -75,9 +75,23 @@ type Runtime struct {
 	silentGuests          silentGuests
 	logger                *slog.Logger
 	telemetry             *telemetry.Registry
+
+	// cpuPinner is nil when CPU pinning is off.
+	cpuPinner CPUPinner
 }
 
 var _ vm.Runtime = (*Runtime)(nil)
+
+// CPUPinner chooses the CPUs of a VM right before its unit starts.
+type CPUPinner interface {
+	PinForStart(ctx context.Context, machine vm.RuntimeMachine) error
+}
+
+// SetCPUPinner turns on CPU pinning at every start. The VM manager is built after the runtime, so
+// metald sets it afterwards, before any VM starts.
+func (runtime *Runtime) SetCPUPinner(pinner CPUPinner) {
+	runtime.cpuPinner = pinner
+}
 
 // NewRuntime returns a Firecracker runtime.
 func NewRuntime(

@@ -74,6 +74,16 @@ func (runtime *Runtime) prepareLaunch(ctx context.Context, configuration vm.Runt
 	if err := runtime.serialBroker.Open(configuration.ID); err != nil {
 		return err
 	}
+	// Pin the stopped unit, so guest memory lands on the node of its CPUs from the first write. A failed
+	// pin clears the last one, whose CPUs may now be another VM's, and the next pass pins the VM.
+	if runtime.cpuPinner != nil {
+		if err := runtime.cpuPinner.PinForStart(ctx, configuration); err != nil {
+			runtime.logger.WarnContext(ctx, "VM starts unpinned", "virtual_machine_id", configuration.ID, "error", err)
+			if err := runtime.units.SetAllowedCPUs(ctx, configuration.ID, nil); err != nil {
+				runtime.logger.WarnContext(ctx, "could not clear the last CPU pin", "virtual_machine_id", configuration.ID, "error", err)
+			}
+		}
+	}
 	if err := runtime.units.Start(ctx, configuration.ID); err != nil {
 		return err
 	}
