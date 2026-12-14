@@ -200,6 +200,10 @@ class TestGuestPaths(UnitTestCase):
 			with api_request(path=path):
 				validate_auth()
 
+	def test_the_uptime_monitor_may_ping(self) -> None:
+		with api_request(path="/api/method/ping"):
+			validate_auth()
+
 	def test_the_flow_server_may_call_back(self) -> None:
 		with api_request(path="/api/method/frappe.flow.daemon.callback.callback"):
 			validate_auth()
