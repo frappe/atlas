@@ -76,7 +76,11 @@ func Read(sysRoot string) (Topology, error) {
 		topology.Nodes = append(topology.Nodes, node)
 	}
 
-	return topology, topology.checkEachCPUOnce(onlineCPUs)
+	if err := topology.checkEachCPUOnce(onlineCPUs); err != nil {
+		return Topology{}, err
+	}
+
+	return topology, nil
 }
 
 // checkEachCPUOnce fails when an online CPU is missing from the map or appears in it twice.
