@@ -108,3 +108,20 @@ func TestPinCPUsKeepsPinsWhenAllocationFails(t *testing.T) {
 		t.Fatalf("PinCPUs() = %v with writes %v, want an error and no writes", err, runtime.cpuPinWrites)
 	}
 }
+
+// TestPinForStartPutsAVMWithoutRecordsInThePool checks that a starting VM without records, such as a warm
+// image build, gets the pool even when its size would give it dedicated CPUs, so it moves no other VM.
+func TestPinForStartPutsAVMWithoutRecordsInThePool(t *testing.T) {
+	manager, runtime := newPinningManager(t)
+	createVM(t, manager, "machine-1", testSpecification())
+	if err := manager.PinCPUs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	err := manager.PinForStart(context.Background(), RuntimeMachine{ID: "warm-1", Specification: testSpecification()})
+
+	if err != nil || !slices.Equal(runtime.cpuPins["warm-1"], []int{2, 3, 4, 5, 6, 7}) || !slices.Equal(runtime.cpuPins["machine-1"], []int{0, 1}) {
+		t.Fatalf("PinForStart() = %v; warm-1 pin %v, machine-1 pin %v; want the pool 2-7 and machine-1 kept on 0 and 1",
+			err, runtime.cpuPins["warm-1"], runtime.cpuPins["machine-1"])
+	}
+}
