@@ -13,6 +13,7 @@ from atlas.vm.core.placement.strategies.base import (
 	PlacementStrategy,
 	register,
 )
+from atlas.vm.core.placement.trace import PlacementTrace
 
 __all__ = [
 	"AffinityGroup",
@@ -24,5 +25,6 @@ __all__ = [
 	"PlacementBusy",
 	"PlacementRequirements",
 	"PlacementStrategy",
+	"PlacementTrace",
 	"register",
 ]

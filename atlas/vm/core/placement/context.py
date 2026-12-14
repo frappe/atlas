@@ -23,6 +23,7 @@ from atlas.vm.core.placement.models import (
 	PlacementRequirements,
 	Resources,
 )
+from atlas.vm.core.placement.trace import HostOutcome, PlacementTrace
 from atlas.vm.core.placement.transaction import is_read_committed
 
 CAPACITY_MAXIMUM_AGE = timedelta(minutes=2)
@@ -103,6 +104,7 @@ class PlacementContext:
 		deadline: float | None = None,
 		use_dedicated_sleepy_vm_hosts: bool = True,
 		current_placement: CurrentPlacement | None = None,
+		trace: PlacementTrace | None = None,
 	) -> None:
 		if not is_read_committed():
 			raise RuntimeError("Placement needs a READ COMMITTED transaction to recheck committed capacity.")
@@ -126,6 +128,12 @@ class PlacementContext:
 		self._allowed_servers = frozenset(allowed_servers) if allowed_servers is not None else None
 		self._created_at = now_datetime()
 		self._selected_host: str | None = None
+		# A context without a trace, as in tests, records into one that is never written.
+		self.trace = trace or PlacementTrace(requirements)
+		self.trace.action = self.action
+		self.trace.current_placement = current_placement
+		self.trace.sleepy_vm_overcommit_factor = sleepy_vm_overcommit_factor
+		self.trace.use_dedicated_sleepy_vm_hosts = use_dedicated_sleepy_vm_hosts
 		self.usage = self._load_fleet_usage(cache_snapshot)
 
 	@property
@@ -159,10 +167,12 @@ class PlacementContext:
 			return False
 
 		self.probe_count += 1
+		self.trace.probe_count += 1
 		lock_name = self._host_lock_name(host_name)
 		if not self._acquire_host_lock(lock_name, wait=wait):
 			self.has_contended_hosts = True
 			self.last_probe_was_contended = True
+			self.trace.set_outcome(host_name, HostOutcome.BUSY)
 			return False
 
 		held_locks = [lock_name]
@@ -179,6 +189,7 @@ class PlacementContext:
 		for held_lock in held_locks:
 			self._keep_host_lock_for_transaction(held_lock)
 		self._selected_host = host_name
+		self.trace.set_outcome(host_name, HostOutcome.SELECTED)
 		return True
 
 	def _check_locked_host(self, host_name: str, held_locks: list[str]) -> bool:
@@ -189,6 +200,7 @@ class PlacementContext:
 		lock is added to `held_locks`.
 		"""
 		if not self._host_has_capacity(host_name):
+			self.trace.set_outcome(host_name, HostOutcome.NO_ROOM_UNDER_LOCK)
 			return False
 
 		for member in self._find_affinity_group(host_name):
@@ -196,6 +208,7 @@ class PlacementContext:
 			# Do not wait, so two placements that lock the same group cannot deadlock.
 			if not self._acquire_host_lock(member_lock, wait=False):
 				self.has_contended_hosts = True
+				self.trace.set_outcome(host_name, HostOutcome.BUSY)
 				return False
 			held_locks.append(member_lock)
 
@@ -203,6 +216,7 @@ class PlacementContext:
 			# The snapshot missed a VM that a concurrent placement committed. Treat the
 			# host as contended, so the next attempt reads a fresh snapshot.
 			self.has_contended_hosts = True
+			self.trace.set_outcome(host_name, HostOutcome.AFFINITY_FAILED_UNDER_LOCK)
 			return False
 
 		return True
@@ -281,7 +295,11 @@ class PlacementContext:
 
 		# CPU can be oversubscribed, so only memory and disk decide.
 		rows = self._load_capacity_rows(host_name)
-		return bool(rows) and rows[0].free_memory_mib >= memory_mib and rows[0].free_storage_mib >= disk_mib
+		if not rows:
+			return False
+
+		self.trace.set_locked_capacity(host_name, rows[0].free_memory_mib, rows[0].free_storage_mib)
+		return rows[0].free_memory_mib >= memory_mib and rows[0].free_storage_mib >= disk_mib
 
 	def _find_snapshot_host(self, host_name: str) -> HostUsage | None:
 		return next((host for host in self.usage.hosts if host.name == host_name), None)
@@ -289,6 +307,7 @@ class PlacementContext:
 	def _load_fleet_usage(self, cache_snapshot: bool) -> FleetUsage:
 		"""Build a fleet view from cached or current rows, without hosts that fail the affinity rules."""
 		rows = self._load_cached_snapshot_rows() if cache_snapshot else self._load_snapshot_rows()
+		self.trace.start_attempt(rows)
 		return self._build_fleet_usage(self._filter_by_affinity(rows))
 
 	def _load_cached_snapshot_rows(self) -> list[frappe._dict]:
@@ -316,13 +335,14 @@ class PlacementContext:
 		allowed = set(self._find_affinity_hosts([row.name for row in rows]))
 		matching = [row for row in rows if row.name in allowed or row.name == self.current_host_name]
 		if any(self._has_room(row) for row in matching):
-			self.apply_affinity = True
-			return matching
+			return self._apply_affinity(rows, matching)
 
 		affinity_matching = load_affinity_matching()
+		self.trace.affinity_matching = affinity_matching
 		if affinity_matching == "Enforced":
+			# Apply before the failure too, so the trace shows the hosts that failed the rules.
+			matching = self._apply_affinity(rows, matching)
 			if self.current_host_name:
-				self.apply_affinity = True
 				return matching
 			frappe.throw(
 				_("No Metal Server that meets the affinity rules has capacity."), exc=AffinityUnsatisfied
@@ -331,6 +351,16 @@ class PlacementContext:
 			return rows
 		else:
 			assert_never(affinity_matching)
+
+	def _apply_affinity(self, rows: list[frappe._dict], matching: list[frappe._dict]) -> list[frappe._dict]:
+		"""Keep only the matching hosts, and record the others as failing the rules."""
+		self.apply_affinity = True
+		self.trace.is_affinity_applied = True
+		matching_names = {row.name for row in matching}
+		for row in rows:
+			if row.name not in matching_names:
+				self.trace.set_outcome(row.name, HostOutcome.AFFINITY_FAILED)
+		return matching
 
 	def _has_room(self, row: frappe._dict) -> bool:
 		"""Return whether a snapshot row reports room for the request, as a strategy checks it."""
@@ -405,6 +435,10 @@ class PlacementContext:
 					free_memory_mib=free.memory_mib,
 					free_storage_mib=free_storage_mib,
 					used_storage_mib=sample.used_storage_mib,
+					# Only the trace reads these.
+					reserved_cpu_millicores=reserved.cpu_millicores,
+					reserved_memory_mib=reserved.memory_mib,
+					reserved_storage_mib=reserved.storage_mib,
 				)
 			)
 		return rows
@@ -536,6 +570,12 @@ class PlacementContext:
 
 	def _build_fleet_usage(self, rows: list[frappe._dict]) -> FleetUsage:
 		"""Build the immutable view a strategy reads, dropping excluded hosts."""
+		for row in rows:
+			if row.name in self._excluded_servers:
+				self.trace.set_outcome(row.name, HostOutcome.EXCLUDED)
+			elif not self._is_candidate(row.name):
+				self.trace.set_outcome(row.name, HostOutcome.NOT_ALLOWED)
+
 		hosts = tuple(
 			HostUsage(
 				name=row.name,
