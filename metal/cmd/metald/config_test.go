@@ -5,9 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/frappe/atlas/metal/internal/firecracker"
+	"github.com/frappe/atlas/metal/internal/vm/pinning"
 )
 
 func writeConfig(t *testing.T, body string) string {
@@ -224,5 +226,35 @@ func TestLoadRejectsAnInvalidCapacityReserve(t *testing.T) {
 	path := writeConfig(t, "[capacity]\nreserved_storage_percent = 101\n")
 	if _, err := load(path); err == nil {
 		t.Fatal("load accepted a storage reserve above 100 percent")
+	}
+}
+
+// TestPinningConfigDefaultsOffWithTheGreedyStrategy checks that a host without a [pinning] section
+// runs unpinned, and that enabled = true turns pinning on with the greedy strategy.
+func TestPinningConfigDefaultsOffWithTheGreedyStrategy(t *testing.T) {
+	options, err := load(writeConfig(t, "[metald]\nlisten = \"127.0.0.1:8080\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if options.pinning.enabled || options.pinning.strategy != (pinning.Greedy{}) {
+		t.Fatalf("pinning = %+v, want off with the greedy strategy", options.pinning)
+	}
+
+	options, err = load(writeConfig(t, "[pinning]\nenabled = true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !options.pinning.enabled || options.pinning.strategy != (pinning.Greedy{}) {
+		t.Fatalf("pinning = %+v, want on with the greedy strategy", options.pinning)
+	}
+}
+
+// TestPinningConfigRejectsAnUnknownStrategy checks that a misspelled strategy stops metald with a
+// config error instead of running a strategy nobody chose.
+func TestPinningConfigRejectsAnUnknownStrategy(t *testing.T) {
+	_, err := load(writeConfig(t, "[pinning]\nenabled = true\nstrategy = \"optimal\"\n"))
+
+	if err == nil || !strings.Contains(err.Error(), `unknown CPU allocation strategy "optimal"`) {
+		t.Fatalf("load() error = %v, want an unknown strategy error", err)
 	}
 }
