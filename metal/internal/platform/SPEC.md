@@ -39,6 +39,8 @@ Each error keeps the command diagnostics. A context can stop a running command.
 - Reset failed ignores an absent unit.
 - The context cancels systemd waits and polling.
 - The `firecracker` package maps unit state to VM state.
+- `SetAllowedCPUs` writes the unit's `AllowedCPUs` as a runtime property: a stopped unit gets it at its next start, a running unit moves at once, and a reboot clears it. An empty list removes the pin. The D-Bus value is a little-endian bitmask: bit N%8 of byte N/8 is CPU N.
+- `AllowedCPUs` reads the unit's `AllowedCPUs`, not `EffectiveCPUs`, because systemd reports `EffectiveCPUs` only while the unit runs.
 - `GetUsage` reads CPU, memory, and root disk I/O counters from the VM cgroup. The VM unit must have `IOAccounting=yes`; the reader selects the root disk device in `io.stat`.
 
 ## File descriptor store

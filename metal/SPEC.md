@@ -45,9 +45,9 @@ The module path is `github.com/frappe/atlas/metal`. Run Go commands from `metal/
 
 | Package | Imports |
 | --- | --- |
-| `cmd/metald` | api, host, host/topology, reconciler, firecracker, storage, network, vm/migration, network/traffic, metrics, telemetry |
+| `cmd/metald` | api, host, host/topology, vm/pinning, reconciler, firecracker, storage, network, vm/migration, network/traffic, metrics, telemetry |
 | `cmd/atlas-guest-agent` | guestagent |
-| `vm` | console, guestagent, metrics, network/traffic, platform |
+| `vm` | console, guestagent, metrics, network/traffic, platform, vm/pinning, host/topology |
 | `api` | vm, host, console, vm/migration |
 | `host` | vm, network, storage, vm/migration |
 | `reconciler` | vm, storage, vm/migration |
