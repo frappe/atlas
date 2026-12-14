@@ -213,11 +213,13 @@ The **Outcome** of a host row tells why placement chose the host or did not choo
 
 A trace has rows only for the hosts in the host pool. A host that is stopped or in maintenance, or that has another architecture, another pool, or no recent sample, is not in the host pool. When a recent request found the pool full, and this request needs the same or more memory and disk, placement does not read the pool. Then the trace has no host rows, and **Is Pool Known Full** is set.
 
-Atlas writes a trace after the transaction commits or rolls back, so the write never holds a host lock. In a request, Atlas writes the trace after it sends the response. A failure to write a trace goes to the Error Log, and the placement result does not change.
+When the transaction commits or rolls back, Atlas puts the trace in a Redis queue with the Frappe deferred insert. In a request, Atlas does this after it sends the response. Placement never waits for the log database, and it never holds a host lock while a trace is written.
+
+A scheduled Frappe job inserts the queued traces every 15 minutes. Thus, a new trace can take up to 15 minutes to show in Desk. The trace keeps the time of the placement as its creation time. If Redis restarts before the job runs, the queued traces are lost. If the job cannot insert a trace, it writes the error to the Frappe log and drops the trace. A database lock timeout is different: the job puts the trace back in the queue and tries again on the next run.
 
 Traces are in the SQLite log database of the site, not in MariaDB. Log Settings deletes traces after 30 days. You can change the period in Log Settings.
 
-A trace with 100 host rows uses about 46 KB and takes about 5 ms to write. For example, 1,000 placements a day on 100-host pools use about 1.4 GB for 30 days of traces.
+A trace with 100 host rows uses about 46 KB. It takes about 1 ms to queue and about 55 ms to insert in the scheduled job. For example, 1,000 placements a day on 100-host pools use about 1.4 GB for 30 days of traces.
 
 ## Experimental
 
@@ -234,6 +236,6 @@ Offline and live simulators compare strategies outside the request path. Their r
 - [VM creation](../../atlas/vm/core/vm_service.py) commits the draft after placement.
 - [Placement tests](../../atlas/vm/core/placement/test_context.py) check capacity and lock behavior.
 - [Affinity tests](../../atlas/vm/core/placement/test_affinity.py) check the rule shape and each rejected input.
-- [Trace tests](../../atlas/vm/core/placement/test_trace.py) check the host outcomes, every registered strategy, and when Atlas writes a trace.
+- [Trace tests](../../atlas/vm/core/placement/test_trace.py) check the host outcomes, every registered strategy, and when Atlas queues and inserts a trace.
 
 :::
