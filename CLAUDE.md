@@ -133,6 +133,7 @@ Act freely in development. Ask the user before each write in staging. Never act 
 - Use a short Conventional Commit subject: `type(scope): Sentence case`.
 - Use one of `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, or `chore`. Use a component as the scope: `atlas`, `metal`, `http-proxy`, `ipv6-router`, `wg-mesh` or `wireguard-gateway`.
 - Do not add an AI co-author, session data, or agent data.
+- Update a branch with `git rebase origin/develop` and push with `--force-with-lease`. Pull with `git pull --rebase`. Do not merge `develop` into a branch.
 - When an external document explains the change (official docs, an RFC, an upstream issue or a good technical blog post), add its link on a `Refs:` line at the end of the body. Do not link private documents.
 
 ### Commit sequence
@@ -150,6 +151,7 @@ Use this flow when a change needs more than one commit.
 ### Pull requests
 
 - For now, use the same Conventional Commit format for the pull request title.
+- Merge a pull request into `develop` with squash, such as `gh pr merge --squash`. `develop` requires a linear history, and the squashed commit takes the pull request title.
 - Keep the description short and use ASD-STE100 Simplified Technical English.
 - Follow the validation and handover rules before you write the description.
 - State what changed and why it matters. Do not narrate the implementation.
