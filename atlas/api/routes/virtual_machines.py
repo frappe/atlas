@@ -89,15 +89,16 @@ def request_virtual_machine_power_state(
 		503: {
 			"description": (
 				"The virtual machine was not placed. `error.code` is `out_of_capacity` when no host "
-				"can hold it, which needs more capacity in the region, or `placement_busy` when "
-				"every candidate host was held by another placement, which only needs a retry. A "
-				"busy response carries `Retry-After` in seconds. `affinity_unsatisfied` means that no "
+				"can hold it, which needs more capacity in the region, `capacity_unknown` when a host "
+				"sent no recent capacity sample, for example while Atlas updates, or `placement_busy` "
+				"when every candidate host was held by another placement. The last 2 only need a "
+				"retry and carry `Retry-After` in seconds. `affinity_unsatisfied` means that no "
 				"host with room meets the affinity rules of the VM."
 			),
 			"model": CapacityUnavailableResponse,
 			"headers": {
 				"Retry-After": {
-					"description": "Seconds to wait before retrying a `placement_busy` response.",
+					"description": "Seconds to wait before retrying a `capacity_unknown` or `placement_busy` response.",
 					"schema": {"type": "integer"},
 				}
 			},
@@ -339,7 +340,8 @@ def disable_virtual_machine_rescue_mode(virtual_machine_id: str) -> ApiResult[Vi
 		**ACCEPTED_RESPONSE,
 		503: {
 			"description": (
-				"No host can hold the new shape. `error.code` is `out_of_capacity` or `placement_busy`."
+				"No host can hold the new shape. `error.code` is `out_of_capacity`, `capacity_unknown` or "
+				"`placement_busy`."
 			),
 			"model": CapacityUnavailableResponse,
 		},

@@ -46,6 +46,14 @@ class OutOfCapacity(AtlasUserError):
 	http_status_code = 503
 
 
+class CapacityUnknown(OutOfCapacity):
+	"""A ready host sent no recent capacity sample, so placement cannot tell if the fleet has room.
+	Host syncs stop while Atlas updates, so this clears without a new host."""
+
+	code = "capacity_unknown"
+	headers: ClassVar[dict[str, str]] = {"Retry-After": "30"}
+
+
 class PlacementBusy(AtlasUserError):
 	"""Every candidate host was locked by another placement."""
 
@@ -351,12 +359,12 @@ class PlacementStrategy(ABC):
 		"""Queue capacity expansion, then tell the caller to retry later.
 
 		A host without a recent capacity sample can still have room, so a sync outage
-		does not order a new host.
+		does not order a new host and does not report a full fleet.
 		"""
 		if has_hosts_without_fresh_capacity(requirements.architecture):
 			frappe.throw(
 				_("Some Metal Servers have not reported their capacity in the last 2 minutes. Retry later."),
-				exc=OutOfCapacity,
+				exc=CapacityUnknown,
 			)
 		enqueue_capacity_expansion(requirements)
 		frappe.throw(_("No Metal Server has capacity. Retry later."), exc=OutOfCapacity)
