@@ -16,6 +16,7 @@ from atlas.vm.core.placement.strategies.base import (
 	PLACEMENT_ATTEMPTS,
 	PLACEMENT_DEADLINE_SECONDS,
 	PLACEMENT_PROBE_LIMIT,
+	CapacityUnknown,
 	OutOfCapacity,
 	PlacementBusy,
 	PlacementStrategy,
@@ -364,17 +365,18 @@ class TestPlacementRetry(TestCase):
 		settings.assert_not_called()
 		expansion.assert_called_once()
 
-	def test_a_host_without_a_recent_sample_does_not_expand_the_pool(self) -> None:
+	def test_a_host_without_a_recent_sample_reports_unknown_capacity_and_does_not_expand(self) -> None:
 		placements = [self._placement_result(probe_count=0)]
 		with (
 			self._patched(placements) as (_context, _wait, expansion, _full),
 			patch(
 				"atlas.vm.core.placement.strategies.base.has_hosts_without_fresh_capacity", return_value=True
 			),
-			self.assertRaisesRegex(OutOfCapacity, "not reported their capacity"),
+			self.assertRaisesRegex(CapacityUnknown, "not reported their capacity") as raised,
 		):
 			PlacementStrategy.find_server(self._requirements())
 
+		self.assertEqual(raised.exception.code, "capacity_unknown")
 		expansion.assert_not_called()
 
 	def test_a_resize_checks_its_current_host_when_the_pool_is_known_full(self) -> None:

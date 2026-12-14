@@ -49,6 +49,7 @@ A create or resize that cannot place the VM returns `503`:
 | Code | Action |
 | --- | --- |
 | `out_of_capacity` | Retry later when capacity is available. |
+| `capacity_unknown` | Retry after the response's `Retry-After` interval. A host sent no recent capacity sample, for example while Atlas updates. |
 | `placement_busy` | Retry after the response's `Retry-After` interval. |
 | `affinity_unsatisfied` | No host with room meets the affinity rules of the VM. Change the rules, or add a host that meets them. |
 
