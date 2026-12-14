@@ -7,9 +7,12 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
+from uuid import uuid7
 
 import frappe
 from frappe.database.utils import commit_after_response
+from frappe.deferred_insert import deferred_insert
+from frappe.utils import now
 
 from atlas.vm.core.placement.models import CurrentPlacement, PlacementRequirements
 
@@ -64,8 +67,8 @@ class HostTrace:
 class PlacementTrace:
 	"""Record what one placement saw and decided, and write it as a Placement Decision Trace.
 
-	The trace copies values that placement already holds and runs no query. It is written after
-	the transaction ends and after the response is sent, so it adds no work under a host lock.
+	The trace copies values that placement already holds and runs no query. When the transaction
+	ends, it is queued in Redis. Frappe inserts it later, so placement never waits for the write.
 	"""
 
 	def __init__(self, requirements: PlacementRequirements) -> None:
@@ -93,6 +96,7 @@ class PlacementTrace:
 		self.duration_ms = 0
 		self.hosts: list[HostTrace] = []
 		self._attempt_hosts: dict[str, HostTrace] = {}
+		self.created_at = now()
 		self._started_at = time.monotonic()
 
 	def start_attempt(self, rows: list[frappe._dict]) -> None:
@@ -139,7 +143,7 @@ class PlacementTrace:
 
 	@contextmanager
 	def record(self) -> Iterator[None]:
-		"""Record the result of the placement in the block, and write the trace after the transaction ends."""
+		"""Record the result of the placement in the block, and queue the trace when the transaction ends."""
 		try:
 			yield
 		except Exception as error:
@@ -152,24 +156,27 @@ class PlacementTrace:
 			self.duration_ms = round((time.monotonic() - self._started_at) * 1000)
 			# Exactly one of these runs. Both run after the host lock release callbacks, and after
 			# create sets the VM name.
-			frappe.db.after_commit.add(self._write_after_response)
-			frappe.db.after_rollback.add(self._write_after_response)
+			frappe.db.after_commit.add(self._queue_after_response)
+			frappe.db.after_rollback.add(self._queue_after_response)
 
-	def _write_after_response(self) -> None:
-		# A request writes after its response is sent. A job writes now.
-		commit_after_response(self._write)
+	def _queue_after_response(self) -> None:
+		# A request queues after its response is sent. A job queues now.
+		commit_after_response(self._queue)
 
-	def _write(self) -> None:
-		# db_insert skips validation and link checks, so the write runs no MariaDB query.
-		frappe.get_doc(self.as_record()).db_insert()
+	def _queue(self) -> None:
+		# Document.deferred_insert drops child rows, so queue the record with its host rows.
+		deferred_insert("Placement Decision Trace", [self.as_record()])
 
 	def as_record(self) -> dict[str, Any]:
-		"""Return the Placement Decision Trace document with the hosts as child rows."""
+		"""Return the Placement Decision Trace document with the hosts as child rows, as JSON values."""
 		requirements = self.requirements
 		current = self.current_placement
 		rules = requirements.placement_rules
 		return {
 			"doctype": "Placement Decision Trace",
+			# A fixed name makes a replayed queue record a duplicate, so it is not inserted twice.
+			"name": str(uuid7()),
+			"creation": self.created_at,
 			"result": self.result,
 			"action": self.action,
 			"selected_metal_server": self.selected_metal_server,
@@ -195,5 +202,7 @@ class PlacementTrace:
 			"is_pool_known_full": self.is_pool_known_full,
 			"is_affinity_applied": self.is_affinity_applied,
 			"placement_rules": frappe.as_json(rules.as_list()) if rules.nodes else None,
-			"hosts": [asdict(host) for host in self.hosts],
+			"hosts": [
+				asdict(host) | {"sample_created_at": str(host.sample_created_at)} for host in self.hosts
+			],
 		}

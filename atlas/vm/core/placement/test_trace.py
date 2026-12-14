@@ -2,7 +2,9 @@ from unittest.mock import patch
 from uuid import uuid7
 
 import frappe
+from frappe.deferred_insert import deferred_insert, save_to_db
 from frappe.tests import IntegrationTestCase, UnitTestCase
+from frappe.utils import get_datetime
 
 from atlas.vm.core.placement.affinity import AffinityRules, AffinityUnsatisfied
 from atlas.vm.core.placement.context import PlacementContext
@@ -192,7 +194,7 @@ class TestPlacementTraceOutcomes(UnitTestCase):
 
 
 class TestPlacementTraceWrite(IntegrationTestCase):
-	"""Use the real write path: transaction-end callbacks, then the SQLite log database."""
+	"""Use the real write path: transaction-end callbacks, the Redis queue, then the log database."""
 
 	@staticmethod
 	def find_traces(virtual_machine: str) -> list[str]:
@@ -201,18 +203,20 @@ class TestPlacementTraceWrite(IntegrationTestCase):
 		)
 
 	def test_a_failed_placement_is_written_once_after_the_transaction_ends(self) -> None:
-		"""A placement that raises OutOfCapacity writes no trace while its transaction is open. After
-		the rollback, exactly one trace exists with the error code and message. A later transaction
-		end does not write it again."""
+		"""A placement that raises OutOfCapacity queues no trace while its transaction is open. After
+		the rollback and the deferred insert, exactly one trace exists with the error code and
+		message. A later transaction end does not queue it again."""
 		virtual_machine = str(uuid7())
 		trace = PlacementTrace(requirements(virtual_machine=virtual_machine))
 		with self.assertRaises(OutOfCapacity), trace.record():
 			raise OutOfCapacity("No Metal Server has capacity. Retry later.")
 
+		save_to_db("Placement Decision Trace")
 		self.assertEqual(self.find_traces(virtual_machine), [])
 
 		frappe.db.rollback()
 		frappe.db.rollback()
+		save_to_db("Placement Decision Trace")
 
 		names = self.find_traces(virtual_machine)
 		self.assertEqual(len(names), 1)
@@ -220,9 +224,27 @@ class TestPlacementTraceWrite(IntegrationTestCase):
 		self.assertEqual(stored.result, "out_of_capacity")
 		self.assertEqual(stored.error_message, "No Metal Server has capacity. Retry later.")
 
+	def test_a_replayed_queue_record_stores_the_trace_once(self) -> None:
+		"""The deferred insert puts records back in the queue after a lock timeout, although the log
+		database already stored some of them. The queued name makes the second insert a duplicate,
+		so the trace and its host rows are stored once."""
+		virtual_machine = str(uuid7())
+		trace = PlacementTrace(requirements(virtual_machine=virtual_machine))
+		trace.start_attempt([host_row("a"), host_row("b")])
+		record = trace.as_record()
+
+		deferred_insert("Placement Decision Trace", [record])
+		deferred_insert("Placement Decision Trace", [record])
+		save_to_db("Placement Decision Trace")
+
+		names = self.find_traces(virtual_machine)
+		self.assertEqual(len(names), 1)
+		self.assertEqual(len(frappe.get_doc("Placement Decision Trace", names[0]).hosts), 2)
+
 	def test_a_vm_name_set_after_placement_is_stored_on_the_trace(self) -> None:
 		"""Create learns the VM name only after placement. A name set on the trace before the
-		transaction ends is stored, because the trace is written after the transaction ends."""
+		transaction ends is stored, because the trace is queued when the transaction ends. The
+		stored trace keeps the placement time, not the time of the deferred insert."""
 		virtual_machine = str(uuid7())
 		trace = PlacementTrace(requirements())
 		with trace.record():
@@ -230,7 +252,10 @@ class TestPlacementTraceWrite(IntegrationTestCase):
 		trace.virtual_machine = virtual_machine
 
 		frappe.db.rollback()
+		save_to_db("Placement Decision Trace")
 
 		names = self.find_traces(virtual_machine)
 		self.assertEqual(len(names), 1)
-		self.assertEqual(frappe.get_doc("Placement Decision Trace", names[0]).result, "selected")
+		stored = frappe.get_doc("Placement Decision Trace", names[0])
+		self.assertEqual(stored.result, "selected")
+		self.assertEqual(get_datetime(stored.creation), get_datetime(trace.created_at))
