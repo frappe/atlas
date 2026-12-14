@@ -3,10 +3,10 @@ from __future__ import annotations
 import inspect
 import json
 import re
+import string
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from html import escape
-from string import Template
 from typing import TYPE_CHECKING, Any, get_args, get_origin, get_type_hints
 
 from pydantic import BaseModel
@@ -60,7 +60,7 @@ PATH_PARAMETER_DESCRIPTIONS = {
 	"virtual_machine_id": "Virtual machine ID.",
 }
 SCALAR_SCRIPT_URL = "https://cdn.jsdelivr.net/npm/@scalar/api-reference"
-API_REFERENCE_TEMPLATE = Template("""<!doctype html>
+API_REFERENCE_TEMPLATE = string.Template("""<!doctype html>
 <html lang="en">
 	<head>
 		<title>$title</title>

@@ -190,3 +190,18 @@ jobs:
             exit 1
           fi
           git push origin "HEAD:refs/heads/$branch"
+
+  # Pilot installs Atlas from the commit that frappe/marketplace advertises. This job is here, not in a
+  # workflow on the release event, because GitHub starts no workflow for a release that GITHUB_TOKEN makes.
+  marketplace:
+    name: 'Advertise the release in the marketplace'
+    needs: release
+    uses: frappe/marketplace/.github/workflows/publish-release.yml@main
+    with:
+      app: atlas
+      # hotfix has every release: a patch release is made on it, and a minor release fast-forwards it.
+      branch: hotfix
+      commit: ${{ github.sha }}
+      channel: stable
+    secrets:
+      registry_token: ${{ secrets.MARKETPLACE_PR_TOKEN }}

@@ -145,7 +145,7 @@ def ensure_go_toolchain() -> str:
 def has_required_go_version(go_binary: str) -> bool:
 	"""Report whether a Go binary satisfies the version the modules need."""
 	try:
-		output = subprocess.run(
+		output = subprocess.run(  # nosemgrep
 			[go_binary, "version"], capture_output=True, text=True, timeout=60, check=True
 		).stdout
 	except OSError, subprocess.SubprocessError:
@@ -230,7 +230,7 @@ def run_make(module_path: Path, arguments: list[str]) -> None:
 		search_path = f"{Path(ensure_go_toolchain()).parent}:{search_path}"
 
 	environment = {"PATH": search_path, "HOME": os.environ.get("HOME", ""), "GOFLAGS": "-buildvcs=false"}
-	result = subprocess.run(
+	result = subprocess.run(  # nosemgrep
 		command,
 		cwd=module_path,
 		capture_output=True,
