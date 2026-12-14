@@ -60,6 +60,10 @@ type Runtime interface {
 	// SetCPULimit changes the CPU quota of the running VM. The next start applies
 	// cpu_millicores again.
 	SetCPULimit(ctx context.Context, machine RuntimeMachine, millicores int) error
+	// CPUPin returns the CPUs the VM's unit is pinned to, empty when it has no pin.
+	CPUPin(ctx context.Context, identifier string) ([]int, error)
+	// SetCPUPin pins the VM's unit to cpus, running or stopped, until the host reboots.
+	SetCPUPin(ctx context.Context, identifier string, cpus []int) error
 	// Ping returns nil when the guest answers one ICMP echo.
 	Ping(context.Context, RuntimeMachine) error
 }

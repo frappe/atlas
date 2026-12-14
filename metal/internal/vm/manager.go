@@ -33,6 +33,9 @@ type ManagerConfig struct {
 	MachinesDirectory string
 	UserIDRange       UserIDRange
 	FastApplyTimeout  time.Duration
+
+	// CPUPinning is nil when CPU pinning is off.
+	CPUPinning *CPUPinningConfig
 }
 
 // ManagerDependencies contains the host services used by Manager.
@@ -86,6 +89,9 @@ type Manager struct {
 
 	availableMemory func(context.Context) (int, error)
 	wakeAdmission   wakeAdmission
+
+	// cpuPinningMutex is held by every CPU allocation and pin write.
+	cpuPinningMutex sync.Mutex
 }
 
 // notedRequest is one API request and the desired generations it wrote.

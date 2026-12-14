@@ -276,6 +276,16 @@ func (runtime *Runtime) SetCPULimit(ctx context.Context, machine vm.RuntimeMachi
 	return runtime.units.SetLimits(ctx, machine.ID, platform.Limits{CPUMillicores: millicores})
 }
 
+// CPUPin returns the CPUs that the VM's unit is pinned to, empty when it has no pin.
+func (runtime *Runtime) CPUPin(ctx context.Context, identifier string) ([]int, error) {
+	return runtime.units.AllowedCPUs(ctx, identifier)
+}
+
+// SetCPUPin pins the VM's unit to cpus. A running VM moves at once. A stopped unit keeps its pin.
+func (runtime *Runtime) SetCPUPin(ctx context.Context, identifier string, cpus []int) error {
+	return runtime.units.SetAllowedCPUs(ctx, identifier, cpus)
+}
+
 // GetUsage reads CPU and disk use from the unit cgroup and memory from the
 // guest balloon report. Without a valid report, memory is from the cgroup.
 func (runtime *Runtime) GetUsage(ctx context.Context, input vm.RuntimeMachine) (vm.RuntimeUsage, error) {
