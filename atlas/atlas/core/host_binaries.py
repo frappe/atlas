@@ -1,4 +1,4 @@
-"""Build the Atlas host binaries and publish them as public site files."""
+"""Download or build the Atlas host binaries and publish them as public site files."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ import shutil
 import subprocess
 import tarfile
 import urllib.request
-from dataclasses import dataclass
 from pathlib import Path
 
 import frappe
@@ -18,9 +17,16 @@ from frappe import _
 from frappe.utils import get_bench_path
 
 from atlas.atlas.core.artifacts import publish_public_file
+from atlas.atlas.core.host_binary_release import (
+	GO_VERSION,
+	HOST_BINARIES,
+	IS_MACOS,
+	REPOSITORY_PATH,
+	GitHubReleases,
+	HostBinary,
+	source_digest,
+)
 
-# metal/go.mod and services/wg-mesh/cli/go.mod need 1.26.12.
-GO_VERSION = "1.26.12"
 GO_DOWNLOAD_URL = "https://go.dev/dl/go{version}.linux-{architecture}.tar.gz"
 BUILD_TIMEOUT_SECONDS = 900
 
@@ -32,98 +38,45 @@ INCLUDE_DIRECTORIES = (
 )
 BUILDER_IMAGE = "ghcr.io/frappe/atlas-builder:latest"
 
-# macOS has no Linux or libbpf headers, so it builds inside BUILDER_IMAGE.
-IS_MACOS = platform.system() == "Darwin"
-if IS_MACOS:
-	BUILD_COMMANDS: tuple[str, ...] = ("docker",)
-	BUILD_HEADERS: tuple[str, ...] = ()
-else:
-	BUILD_COMMANDS = ("make", "clang")
-	BUILD_HEADERS = ("bpf/bpf_helpers.h", "bpf/bpf_endian.h", "linux/bpf.h", "asm/types.h")
-
-
-@dataclass(frozen=True)
-class HostBinary:
-	"""One Go tool that Atlas builds from this repository and serves to hosts."""
-
-	key: str
-	label: str
-	module_directory: str
-	artifact: str
-	settings_field: str
-	source_hash_field: str
-	binary_hash_field: str
-	version_field: str
-	required_commands: tuple[str, ...] = ("make",)
-	required_headers: tuple[str, ...] = ()
-
-	@property
-	def file_name(self) -> str:
-		"""Return the published file name for this binary."""
-		return Path(self.artifact).name
-
-
-HOST_BINARIES = (
-	HostBinary(
-		key="metald",
-		label="metald",
-		module_directory="metal",
-		artifact="dist/metald-linux-amd64",
-		settings_field="metald_binary_x86_64_file",
-		source_hash_field="metald_source_hash",
-		binary_hash_field="metald_binary_hash",
-		version_field="metald_version",
-		required_commands=BUILD_COMMANDS,
-		required_headers=BUILD_HEADERS,
-	),
-	HostBinary(
-		key="wg-mesh",
-		label="Atlas WG Mesh",
-		module_directory="services/wg-mesh",
-		artifact="dist/atlas-wg-mesh-linux-amd64",
-		settings_field="wg_mesh_binary_x86_64_file",
-		source_hash_field="wg_mesh_source_hash",
-		binary_hash_field="wg_mesh_binary_hash",
-		version_field="wg_mesh_version",
-		required_commands=BUILD_COMMANDS,
-		required_headers=BUILD_HEADERS,
-	),
-)
-
 
 def publish_host_binaries() -> None:
-	"""Build every host binary and link it in Atlas Settings.
+	"""Download or build every host binary and link it in Atlas Settings.
 
-	This runs from `after_install` and `after_migrate`. A host that cannot build
-	the binaries cannot provision a server, so a missing requirement fails here
-	instead of at the first provision. `ATLAS_SKIP_HOST_BINARY_BUILD` skips it on
-	a site that provisions no server, such as a CI test site.
+	This runs from `after_install` and `after_migrate`. A host that cannot
+	download or build the binaries cannot provision a server, so a missing
+	build requirement fails here instead of at the first provision.
+	`ATLAS_SKIP_HOST_BINARY_BUILD` skips it on a site that provisions no
+	server, such as a CI test site.
 	"""
 	if os.environ.get("ATLAS_SKIP_HOST_BINARY_BUILD"):
 		print("atlas: ATLAS_SKIP_HOST_BINARY_BUILD is set, skipped the host binary build")
 		return
 
-	pending_builds = []
+	pending_binaries = []
 	for binary in HOST_BINARIES:
 		digest = source_digest(binary)
 		if is_published(binary, digest):
-			print(f"atlas: {binary.label} is current, skipped the build")
+			print(f"atlas: {binary.label} is current, skipped the download and build")
 		else:
-			pending_builds.append((binary, digest))
+			pending_binaries.append((binary, digest))
 
-	if not pending_builds:
-		return
-
-	ensure_build_environment(tuple(binary for binary, _digest in pending_builds))
-	for binary, digest in pending_builds:
-		file_name = publish_host_binary(binary, digest)
+	releases = GitHubReleases()
+	for binary, digest in pending_binaries:
+		file_name = publish_host_binary(binary, digest, releases)
 		print(f"atlas: published {binary.label} as File {file_name}")
 
 
-def publish_host_binary(binary: HostBinary, digest: str) -> str:
-	"""Build one binary, attach it as a File, and link it in Atlas Settings."""
-	version = get_build_version(binary, digest)
-	content = build_host_binary(binary, version).read_bytes()
+def publish_host_binary(binary: HostBinary, digest: str, releases: GitHubReleases) -> str:
+	"""Download the released build of this source, or build it here, then link it in Atlas Settings."""
+	released = releases.find(binary, digest)
+	if released and (content := releases.download(released)):
+		version = released.version
+	else:
+		# A local build carries the newest released version with its source digest, such as v1.4.0+3f9a1c2e.
+		version = f"{releases.get_latest_version(binary) or 'dev'}+{digest[:8]}"
+		ensure_build_environment((binary,))
+		content = build_host_binary(binary, version).read_bytes()
+
 	file_name = publish_public_file(binary.file_name, binary.label, content)
 	frappe.db.set_single_value("Atlas Settings", binary.settings_field, file_name)
 	frappe.db.set_single_value("Atlas Settings", binary.version_field, version)
@@ -166,36 +119,6 @@ def is_published(binary: HostBinary, digest: str) -> bool:
 	if not settings.get(binary.binary_hash_field) or not settings.get(binary.version_field):
 		return False
 	return bool(frappe.db.exists("File", file_name))
-
-
-def get_build_version(binary: HostBinary, digest: str) -> str:
-	"""Return the VERSION file release with the source digest as build metadata, such as 0.1.0+3f9a1c2e."""
-	release = (repository_path() / binary.module_directory / "VERSION").read_text().strip()
-	return f"{release}+{digest[:8]}"
-
-
-def source_digest(binary: HostBinary) -> str:
-	"""Return one digest of every source file that changes the build output."""
-	module_path = repository_path() / binary.module_directory
-	digest = hashlib.sha256()
-	digest.update(GO_VERSION.encode())
-
-	for path in sorted(module_path.rglob("*")):
-		if not path.is_file() or is_build_output(path.relative_to(module_path)):
-			continue
-		digest.update(str(path.relative_to(module_path)).encode())
-		digest.update(path.read_bytes())
-	return digest.hexdigest()
-
-
-def is_build_output(relative_path: Path) -> bool:
-	"""Report whether a path is produced by the build and not an input."""
-	return relative_path.parts[0] == "dist" or relative_path.suffix == ".o"
-
-
-def repository_path() -> Path:
-	"""Return the repository root that holds the Go modules."""
-	return Path(frappe.get_app_path("atlas")).parent
 
 
 def toolchain_path() -> Path:
@@ -282,9 +205,8 @@ def build_host_binary(binary: HostBinary, version: str) -> Path:
 	if missing:
 		raise FileNotFoundError(_("{0} cannot build without {1}.").format(binary.label, ", ".join(missing)))
 
-	module_path = repository_path() / binary.module_directory
-	run_make(module_path, ["build", f"VERSION={version}"])
-	artifact = module_path / binary.artifact
+	run_make(binary.module_path, ["build", f"VERSION={version}"])
+	artifact = binary.module_path / binary.artifact
 	if not artifact.exists():
 		raise FileNotFoundError(_("The build did not produce {0}.").format(artifact))
 	return artifact
@@ -292,7 +214,7 @@ def build_host_binary(binary: HostBinary, version: str) -> Path:
 
 def build_guest_agent(architecture: str) -> Path:
 	"""Build the atlas-guest-agent binaries that VM images install, and return the one for architecture."""
-	module_path = repository_path() / "metal"
+	module_path = REPOSITORY_PATH / "metal"
 	run_make(module_path, ["guest-agent"])
 	return module_path / "dist" / f"atlas-guest-agent-linux-{architecture}"
 
@@ -302,8 +224,7 @@ def run_make(module_path: Path, arguments: list[str]) -> None:
 	search_path = os.environ.get("PATH", "")
 	command = ["make", *arguments]
 	if IS_MACOS:
-		repository = repository_path()
-		volume = f"--volume={repository}:{repository}"
+		volume = f"--volume={REPOSITORY_PATH}:{REPOSITORY_PATH}"
 		command = ["docker", "run", "--rm", volume, f"--workdir={module_path}", BUILDER_IMAGE, *command]
 	else:
 		search_path = f"{Path(ensure_go_toolchain()).parent}:{search_path}"

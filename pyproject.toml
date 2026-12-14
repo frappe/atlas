@@ -35,6 +35,8 @@ extend-exclude = ["metal", "services/wg-mesh", "clients"]
 [tool.ruff.per-file-target-version]
 # Guest tools run with Ubuntu 24.04's Python, independently of the Atlas app.
 "atlas/vm/scripts/guest/*.py" = "py312"
+# The Release workflow runs it with the builder image's Python 3.13.
+"atlas/atlas/core/host_binary_release.py" = "py313"
 
 [tool.ruff.lint]
 select = [

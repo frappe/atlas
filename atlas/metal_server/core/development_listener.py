@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 import frappe
 
-from atlas.atlas.core.host_binaries import repository_path
+from atlas.atlas.core.host_binary_release import REPOSITORY_PATH
 from atlas.metal_server.core.atlas_peer import AtlasPeer
 
 # Each side of the forwarder owns its own connection, so these headers stay on their side.
@@ -78,7 +78,7 @@ class DevelopmentListener:
 	def _install_command(self) -> str:
 		return (
 			f'sudo ATLAS_WIREGUARD_TCP_PORTS="22, 80, 443, 2222, {self.url.port}" '
-			f"{repository_path() / 'scripts' / 'install-atlas-wireguard.sh'} {AtlasPeer().config_path}"
+			f"{REPOSITORY_PATH / 'scripts' / 'install-atlas-wireguard.sh'} {AtlasPeer().config_path}"
 		)
 
 	def serve(self) -> None:

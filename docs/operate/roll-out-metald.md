@@ -4,7 +4,7 @@ Use a Metald Update to install a new metald and Atlas WG Mesh build on the Metal
 
 ## Before you start
 
-- Deploy the Atlas release that contains the build. Atlas builds metald and Atlas WG Mesh during migration and shows their versions in **Atlas Settings**.
+- Deploy the Atlas release that contains the build. Atlas downloads metald and Atlas WG Mesh from the GitHub release during migration, and shows their versions in **Atlas Settings**.
 - To change Firecracker, set the version, release URL, and SHA-256 in the **Firecracker** section of **Atlas Settings**.
 - Check that no other Metald Update is **Running** or **Paused**. Only one update can run at a time.
 
