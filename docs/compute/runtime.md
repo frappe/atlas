@@ -27,13 +27,11 @@ Firecracker receives guest CPUs rounded up from the millicore entitlement. syste
 
 ### CPU pinning
 
-CPU pinning binds each VM to a set of host CPUs, so its vCPUs stay close to its memory and its caches. It is off by default. Turn it on per host in `metald.toml`:
+CPU pinning binds each VM to a set of host CPUs, so its vCPUs stay close to its memory and its caches. It is off by default.
 
-```toml
-[pinning]
-enabled = true
-strategy = "greedy"
-```
+Run **Dangerous Actions > Enable CPU Pinning** on a Metal Server to turn it on for that host. The action sets the **Enable CPU Pinning** check and queues **Upgrade Metald**. Atlas then writes `cpu_pinning_enabled = true` into the `[firecracker]` section of `metald.toml` and restarts metald. **Disable CPU Pinning** reverses it. Atlas owns this line: install and upgrade remove it when the check is clear.
+
+When CPU pinning is off, metald does not change a pin. Running VMs keep their pins until they restart or the host reboots.
 
 metald needs the [host topology](../region/metald.md#host-topology) to pin. Without it, metald logs `CPU pinning is off: the host topology is unavailable` and runs every VM unpinned.
 
