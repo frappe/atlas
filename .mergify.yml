@@ -135,6 +135,14 @@ pull_request_rules:
         toggle:
           - "area: placement"
 
+  - name: Label formal model
+    conditions:
+      - 'files~=^metal/formal/[^/]+\.(tla|cfg)$'
+    actions:
+      label:
+        toggle:
+          - formal-model
+
   - name: Label domain compute
     conditions:
       - 'files~=^metal/internal/(vm|firecracker|reconciler|console)/|^atlas/vm/'
