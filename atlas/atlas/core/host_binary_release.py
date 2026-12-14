@@ -218,7 +218,9 @@ def build_release(tag: str, previous_manifest: Path | None, output: Path) -> Non
 	for binary in HOST_BINARIES:
 		digest = source_digest(binary)
 		version = get_next_version(previous.get(binary.key), digest, is_patch_release)
-		subprocess.run(["make", "build", f"VERSION={version}"], cwd=binary.module_path, check=True)
+		subprocess.run(  # nosemgrep
+			["make", "build", f"VERSION={version}"], cwd=binary.module_path, check=True
+		)
 
 		destination = output / binary.file_name
 		shutil.copyfile(binary.module_path / binary.artifact, destination)
