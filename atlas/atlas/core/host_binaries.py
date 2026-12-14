@@ -72,7 +72,7 @@ def publish_host_binary(binary: HostBinary, digest: str, releases: GitHubRelease
 	if released and (content := releases.download(released)):
 		version = released.version
 	else:
-		# A local build carries the newest released version with its source digest, such as v0.4.0+3f9a1c2e.
+		# A local build carries the newest released version with its source digest, such as v1.4.0+3f9a1c2e.
 		version = f"{releases.get_latest_version(binary) or 'dev'}+{digest[:8]}"
 		ensure_build_environment((binary,))
 		content = build_host_binary(binary, version).read_bytes()

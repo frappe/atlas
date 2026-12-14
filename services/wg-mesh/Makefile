@@ -4,7 +4,7 @@ BPF_HEADERS := $(wildcard bpf/*.h)
 OUTPUT_DIRECTORY := dist
 CLI_NAME := atlas-wg-mesh
 
-# The Release workflow and Atlas set the version, for example: make build VERSION=v0.4.0
+# The Release workflow and Atlas set the version, for example: make build VERSION=v1.4.0
 VERSION ?= dev
 GO_BUILD_FLAGS := -trimpath -buildvcs=false -ldflags="-s -w -X main.version=$(VERSION)"
 

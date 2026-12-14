@@ -50,7 +50,7 @@ jobs:
           if gh release download "$PREVIOUS" --pattern host-binaries.json --dir previous; then
             echo "PREVIOUS_MANIFEST=--previous-manifest=previous/host-binaries.json" >> "$GITHUB_ENV"
           else
-            echo "::warning::$PREVIOUS has no host binary manifest, so each host binary starts at v0.2.0"
+            echo "::warning::$PREVIOUS has no host binary manifest, so each host binary starts at v1.0.0"
           fi
 
       # The builder image has the Go version, clang and libbpf headers that Atlas builds with.

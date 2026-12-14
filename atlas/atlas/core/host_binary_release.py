@@ -22,8 +22,7 @@ REPOSITORY_PATH = Path(__file__).parents[3]
 RELEASES_URL = "https://api.github.com/repos/frappe/atlas/releases?per_page=20"
 RELEASE_DOWNLOAD_URL = "https://github.com/frappe/atlas/releases/download/{tag}/{file_name}"
 MANIFEST_NAME = "host-binaries.json"
-# Hosts ran 0.1.0 builds before the Release workflow versioned the binaries.
-FIRST_VERSION = "v0.2.0"
+FIRST_VERSION = "v1.0.0"
 DOWNLOAD_TIMEOUT_SECONDS = 300
 
 # macOS has no Linux or libbpf headers, so it builds inside the builder image.
