@@ -202,6 +202,22 @@ func TestReadFailsWhenAnOnlineCPUHasNoNode(t *testing.T) {
 	}
 }
 
+// TestReadFailsWhenASiblingIsOnAnotherNode checks that a core whose siblings sit on 2 nodes makes
+// the map an error, because a pinned VM would then span nodes.
+func TestReadFailsWhenASiblingIsOnAnotherNode(t *testing.T) {
+	files := newHost("0-1", "0-1")
+	addNode(files, 0, "0", 1048576)
+	addNode(files, 1, "1", 1048576)
+	addCPU(files, 0, "0,1", 0)
+	addCPU(files, 1, "0,1", 1)
+
+	_, err := Read(writeSysfs(t, files))
+
+	if err == nil || !strings.Contains(err.Error(), "listed in more than one NUMA node or core") {
+		t.Fatalf("Read() error = %v, want a CPU listed twice error", err)
+	}
+}
+
 // TestParseCPUList checks that the kernel list format parses into sorted numbers and that a
 // malformed part fails instead of being skipped.
 func TestParseCPUList(t *testing.T) {
