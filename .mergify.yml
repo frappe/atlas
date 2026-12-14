@@ -1,39 +1,49 @@
 queue_rules:
   - name: backport
     queue_conditions:
-      - base=master
+      - base=hotfix
       - author=mergify[bot]
     merge_method: merge
-    # Queue backports when Mergify opens them, so master takes them in develop order.
+    # Queue backports when Mergify opens them, so hotfix takes them in develop order.
     branch_protection_injection_mode: merge
 
 pull_request_rules:
-  - name: Close direct pull requests to master
+  - name: Close pull requests to master that are not releases
     conditions:
       - base=master
+      - author!=github-actions[bot]
+    actions:
+      close:
+      comment:
+        message: |
+          @{{author}}, `master` takes only the weekly release pull request. Raise this pull request on `develop`. To release it before the next weekly release, add the `backport hotfix` label.
+
+  - name: Close direct pull requests to hotfix
+    conditions:
+      - base=hotfix
       - author!=mergify[bot]
       - label!=manual-backport-pr
     actions:
       close:
       comment:
         message: |
-          @{{author}}, `master` is the stable branch and accepts only backports. Raise this pull request on `develop` and add the `backport master` label.
-          For a manual backport, add the `manual-backport-pr` label and reopen this pull request.
+          @{{author}}, `hotfix` accepts only backports of commits that are on `develop`. Raise this pull request on `develop` and add the `backport hotfix` label.
+          For a manual backport, use `git cherry-pick -x`, add the `manual-backport-pr` label and reopen this pull request.
 
-  - name: Backport to master
+  - name: Backport to hotfix
     conditions:
       - base=develop
-      - label="backport master"
+      - label="backport hotfix"
     actions:
       backport:
         branches:
-          - master
+          - hotfix
         assignees:
           - "{{ author }}"
 
-  - name: Queue backports to master
+  - name: Queue backports to hotfix
     conditions:
-      - base=master
+      - base=hotfix
       - author=mergify[bot]
     actions:
       queue:
