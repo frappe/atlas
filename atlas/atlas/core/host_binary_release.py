@@ -10,7 +10,6 @@ import argparse
 import hashlib
 import json
 import platform
-import re
 import shutil
 import subprocess
 import urllib.request
@@ -24,9 +23,8 @@ RELEASES_URL = "https://api.github.com/repos/frappe/atlas/releases?per_page=20"
 RELEASE_DOWNLOAD_URL = "https://github.com/frappe/atlas/releases/download/{tag}/{file_name}"
 MANIFEST_NAME = "host-binaries.json"
 # Hosts ran 0.1.0 builds before the Release workflow versioned the binaries.
-FIRST_VERSION = "v0.1.1"
+FIRST_VERSION = "v0.2.0"
 DOWNLOAD_TIMEOUT_SECONDS = 300
-BREAKING_CHANGE = re.compile(r"^[a-z]+(\([^)]*\))?!:", re.MULTILINE)
 
 # macOS has no Linux or libbpf headers, so it builds inside the builder image.
 IS_MACOS = platform.system() == "Darwin"
@@ -172,31 +170,15 @@ def is_build_output(relative_path: Path) -> bool:
 	)
 
 
-def get_next_version(previous: ReleasedBinary | None, digest: str, is_breaking: bool) -> str:
-	"""Keep the version of unchanged source. A breaking change bumps the minor version, others the patch."""
+def get_next_version(previous: ReleasedBinary | None, digest: str) -> str:
+	"""Keep the version of unchanged source, and bump the minor version of changed source."""
 	if previous is None:
 		return FIRST_VERSION
 	if previous.source_hash == digest:
 		return previous.version
 
-	major, minor, patch = (int(number) for number in previous.version.removeprefix("v").split("."))
-	if is_breaking:
-		return f"v{major}.{minor + 1}.0"
-	return f"v{major}.{minor}.{patch + 1}"
-
-
-def has_breaking_change(binary: HostBinary, since_tag: str) -> bool:
-	"""Report whether a commit after since_tag marks a breaking change in this binary's module."""
-	if not since_tag:
-		return False
-	log = subprocess.run(
-		["git", "log", "--format=%s%n%b", f"{since_tag}..HEAD", "--", binary.module_directory],
-		cwd=REPOSITORY_PATH,
-		capture_output=True,
-		text=True,
-		check=True,
-	).stdout
-	return bool(BREAKING_CHANGE.search(log))
+	major, minor, _patch = previous.version.removeprefix("v").split(".")
+	return f"v{major}.{int(minor) + 1}.0"
 
 
 def read_release_manifests() -> list[dict[str, ReleasedBinary]]:
@@ -221,7 +203,7 @@ def parse_manifest(text: str) -> dict[str, ReleasedBinary]:
 	return {key: ReleasedBinary(**entry) for key, entry in json.loads(text).items()}
 
 
-def build_release(tag: str, since_tag: str, previous_manifest: Path | None, output: Path) -> None:
+def build_release(tag: str, previous_manifest: Path | None, output: Path) -> None:
 	"""Build every host binary for a release and write them with their manifest to output."""
 	previous = parse_manifest(previous_manifest.read_text()) if previous_manifest else {}
 	output.mkdir(parents=True, exist_ok=True)
@@ -229,7 +211,7 @@ def build_release(tag: str, since_tag: str, previous_manifest: Path | None, outp
 	manifest = {}
 	for binary in HOST_BINARIES:
 		digest = source_digest(binary)
-		version = get_next_version(previous.get(binary.key), digest, has_breaking_change(binary, since_tag))
+		version = get_next_version(previous.get(binary.key), digest)
 		subprocess.run(["make", "build", f"VERSION={version}"], cwd=binary.module_path, check=True)
 
 		destination = output / binary.file_name
@@ -249,11 +231,10 @@ def build_release(tag: str, since_tag: str, previous_manifest: Path | None, outp
 
 if __name__ == "__main__":
 	parser = argparse.ArgumentParser(description="Build the host binaries for an Atlas release.")
-	parser.add_argument("--tag", required=True, help="The release tag, such as v1.0.7.")
-	parser.add_argument("--since", default="", help="The previous release tag. Empty for the first release.")
+	parser.add_argument("--tag", required=True, help="The release tag, such as v1.1.0.")
 	parser.add_argument(
 		"--previous-manifest", type=Path, help="The host binary manifest of the previous release."
 	)
 	parser.add_argument("--output", type=Path, required=True, help="The directory for the release files.")
 	arguments = parser.parse_args()
-	build_release(arguments.tag, arguments.since, arguments.previous_manifest, arguments.output)
+	build_release(arguments.tag, arguments.previous_manifest, arguments.output)

@@ -32,13 +32,8 @@ jobs:
             echo "::error::No commits since $previous"
             exit 1
           else
-            IFS=. read -r major minor patch <<< "${previous#v}"
-            # Merge commit bodies hold the pull request titles.
-            if git log --format='%s%n%b' "$previous..HEAD" | grep -qE '^[a-z]+(\([^)]*\))?!:'; then
-              version="v$major.$((minor + 1)).0"
-            else
-              version="v$major.$minor.$((patch + 1))"
-            fi
+            IFS=. read -r major minor _patch <<< "${previous#v}"
+            version="v$major.$((minor + 1)).0"
           fi
 
           echo "previous=$previous" >> "$GITHUB_OUTPUT"
@@ -55,18 +50,17 @@ jobs:
           if gh release download "$PREVIOUS" --pattern host-binaries.json --dir previous; then
             echo "PREVIOUS_MANIFEST=--previous-manifest=previous/host-binaries.json" >> "$GITHUB_ENV"
           else
-            echo "::warning::$PREVIOUS has no host binary manifest, so each host binary starts at v0.1.1"
+            echo "::warning::$PREVIOUS has no host binary manifest, so each host binary starts at v0.2.0"
           fi
 
       # The builder image has the Go version, clang and libbpf headers that Atlas builds with.
       - name: Build the host binaries
         env:
           VERSION: ${{ steps.version.outputs.version }}
-          PREVIOUS: ${{ steps.version.outputs.previous }}
         run: |
           docker run --rm --volume "$PWD:$PWD" --workdir "$PWD" ghcr.io/frappe/atlas-builder:latest \
             python3 -I atlas/atlas/core/host_binary_release.py \
-              --tag "$VERSION" --since "$PREVIOUS" $PREVIOUS_MANIFEST --output release
+              --tag "$VERSION" $PREVIOUS_MANIFEST --output release
 
       # gh publishes the release only after it uploads every file.
       - name: Create release

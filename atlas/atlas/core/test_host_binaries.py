@@ -135,7 +135,7 @@ class TestHostBinaries(UnitTestCase):
 
 	def test_publish_uses_the_release_binary_of_the_same_source(self) -> None:
 		binary = host_binaries.find_host_binary("metald")
-		released = ReleasedBinary("v0.1.4", "source-digest", "binary-digest", "https://example.com/metald")
+		released = ReleasedBinary("v0.4.0", "source-digest", "binary-digest", "https://example.com/metald")
 		releases = SimpleNamespace(find=lambda *_: released, download=lambda _: b"released")
 
 		with (
@@ -149,12 +149,12 @@ class TestHostBinaries(UnitTestCase):
 
 		build_host_binary.assert_not_called()
 		self.assertEqual(publish_public_file.call_args.args[2], b"released")
-		set_single_value.assert_any_call("Atlas Settings", binary.version_field, "v0.1.4")
+		set_single_value.assert_any_call("Atlas Settings", binary.version_field, "v0.4.0")
 
 	def test_publish_builds_when_no_release_has_the_source(self) -> None:
 		"""A local build must not take a release version, or a Metald Update would skip a different binary."""
 		binary = host_binaries.find_host_binary("metald")
-		releases = SimpleNamespace(find=lambda *_: None, get_latest_version=lambda _: "v0.1.4")
+		releases = SimpleNamespace(find=lambda *_: None, get_latest_version=lambda _: "v0.4.0")
 
 		with (
 			patch.object(host_binaries, "publish_public_file", return_value="metald-file"),
@@ -165,4 +165,4 @@ class TestHostBinaries(UnitTestCase):
 			build_host_binary.return_value.read_bytes.return_value = b"built"
 			host_binaries.publish_host_binary(binary, "3f9a1c2e0000", releases)
 
-		build_host_binary.assert_called_once_with(binary, "v0.1.4+3f9a1c2e")
+		build_host_binary.assert_called_once_with(binary, "v0.4.0+3f9a1c2e")

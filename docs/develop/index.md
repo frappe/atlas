@@ -80,11 +80,11 @@ After the tests finish, a bot comment shows the changed lines per module and the
 
 A release manager runs the **Release** workflow on `master` from the GitHub Actions tab. The workflow tags the `master` head and creates a GitHub Release with notes from the merged pull requests.
 
-The version starts at `v1.0.0`. A breaking change, marked with `!` such as `feat(metal)!: Remove a field`, increases the minor version. Other changes increase the patch version. The workflow fails when `master` has no commits after the last release.
+Each release increases the minor version, such as `v1.1.0` to `v1.2.0`. The workflow fails when `master` has no commits after the last release.
 
 The workflow also builds `metald` and the WG Mesh CLI in the `ghcr.io/frappe/atlas-builder` image. It attaches the 2 binaries and `host-binaries.json` to the release. The manifest gives each binary its version, source digest, SHA-256 and download URL. The release becomes public only after every file is uploaded.
 
-Each binary has its own version, and it uses the same bump rules as the release. The version changes only when the source of its module changes, so a release that changes only Python does not start a Metald Update. A breaking change in the module, such as `feat(metal)!: Remove a field`, increases the minor version. Other source changes increase the patch version. `atlas/atlas/core/host_binary_release.py` holds these rules.
+Each binary has its own version. A release increases the minor version of a binary only when the source of its module changes, so a release that changes only Python does not start a Metald Update. `atlas/atlas/core/host_binary_release.py` holds this rule.
 
 ## Before you submit a change
 
