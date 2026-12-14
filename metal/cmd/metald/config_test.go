@@ -227,19 +227,19 @@ func TestLoadRejectsAnInvalidCapacityReserve(t *testing.T) {
 	}
 }
 
-// TestPinningConfigDefaultsOff checks that a host without a [pinning] section runs unpinned, and that
-// enabled = true turns pinning on.
-func TestPinningConfigDefaultsOff(t *testing.T) {
+// TestCPUPinningIsOffUnlessTheFirecrackerSectionEnablesIt checks that a host runs unpinned until Atlas
+// writes cpu_pinning_enabled = true into [firecracker].
+func TestCPUPinningIsOffUnlessTheFirecrackerSectionEnablesIt(t *testing.T) {
 	for body, want := range map[string]bool{
-		"[metald]\nlisten = \"127.0.0.1:8080\"\n": false,
-		"[pinning]\nenabled = true\n":             true,
+		"[metald]\nlisten = \"127.0.0.1:8080\"\n":     false,
+		"[firecracker]\ncpu_pinning_enabled = true\n": true,
 	} {
 		options, err := load(writeConfig(t, body))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if options.pinning.enabled != want {
-			t.Errorf("config %q: pinning enabled = %t, want %t", body, options.pinning.enabled, want)
+		if options.isCPUPinningEnabled != want {
+			t.Errorf("config %q: CPU pinning enabled = %t, want %t", body, options.isCPUPinningEnabled, want)
 		}
 	}
 }

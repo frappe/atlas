@@ -27,11 +27,11 @@ type options struct {
 	trafficMonitor        trafficMonitorOptions
 	migration             migrationOptions
 	capacity              host.Reserve
-	pinning               pinningOptions
 	tls                   tlsOptions
 	telemetry             telemetryOptions
 	coordinationListen    string
 	isCPUTemplateDisabled bool
+	isCPUPinningEnabled   bool
 }
 
 // telemetryOptions configures the metric push to Datum. Atlas writes datum_url
@@ -65,11 +65,6 @@ type meshOptions struct {
 
 // trafficMonitorOptions configures VM traffic monitoring.
 type trafficMonitorOptions struct {
-	enabled bool
-}
-
-// pinningOptions configures CPU pinning.
-type pinningOptions struct {
 	enabled bool
 }
 
@@ -118,7 +113,6 @@ type fileConfig struct {
 	Traffic     trafficFile     `toml:"traffic_monitor"`
 	Migration   migrationFile   `toml:"migration"`
 	Capacity    capacityFile    `toml:"capacity"`
-	Pinning     pinningFile     `toml:"pinning"`
 	TLS         tlsFile         `toml:"tls"`
 	Telemetry   telemetryFile   `toml:"telemetry"`
 }
@@ -161,6 +155,7 @@ type firecrackerFile struct {
 	SocketsDir          string `toml:"sockets_dir"`
 	CPUTemplateFile     string `toml:"cpu_template_file"`
 	CPUTemplateDisabled bool   `toml:"cpu_template_disabled"`
+	CPUPinningEnabled   bool   `toml:"cpu_pinning_enabled"`
 }
 
 type jailerFile struct {
@@ -191,10 +186,6 @@ type migrationFile struct {
 	FinalDeltaMiB   *int  `toml:"final_delta_mib"`
 	TransferPort    *int  `toml:"transfer_port"`
 	RequireGuestSSH *bool `toml:"require_guest_ssh"`
-}
-
-type pinningFile struct {
-	Enabled *bool `toml:"enabled"`
 }
 
 type capacityFile struct {
@@ -248,6 +239,7 @@ func applyFile(resolvedOptions *options, path string) error {
 		return errors.New("set firecracker.cpu_template_disabled or firecracker.cpu_template_file, not both")
 	}
 	resolvedOptions.isCPUTemplateDisabled = fc.Firecracker.CPUTemplateDisabled
+	resolvedOptions.isCPUPinningEnabled = fc.Firecracker.CPUPinningEnabled
 	if fc.Firecracker.CPUTemplateFile != "" {
 		template, err := os.ReadFile(fc.Firecracker.CPUTemplateFile)
 		if err != nil {
@@ -277,7 +269,6 @@ func applyFile(resolvedOptions *options, path string) error {
 	if capacity := resolvedOptions.capacity; capacity.CPUMillicores < 0 || capacity.MemoryMiB < 0 || capacity.StoragePercent < 0 || capacity.StoragePercent > 100 {
 		return fmt.Errorf("config %s: capacity reserves must not be negative, and reserved_storage_percent must be at most 100", path)
 	}
-	overlayBool(&resolvedOptions.pinning.enabled, fc.Pinning.Enabled)
 	overlay(&resolvedOptions.tls.caFile, fc.TLS.CAFile)
 	overlay(&resolvedOptions.tls.certificateFile, fc.TLS.CertificateFile)
 	overlay(&resolvedOptions.tls.privateKeyFile, fc.TLS.PrivateKeyFile)
