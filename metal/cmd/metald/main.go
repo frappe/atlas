@@ -47,6 +47,9 @@ const (
 
 	// topologyRetryDelay lets a passing sysfs change, such as a CPU coming online, finish.
 	topologyRetryDelay = time.Second
+
+	// cpuPinningInterval is how often metald pins every VM again. Every start pins every VM too.
+	cpuPinningInterval = time.Minute
 )
 
 //	@title			Metal API
@@ -195,6 +198,24 @@ func readTopology(logger *slog.Logger) (topology.Topology, error) {
 	return topology.Read("/sys")
 }
 
+// cpuPinningConfig returns the CPU pinning config, or nil when pinning is off or has no topology.
+func cpuPinningConfig(options options, hostTopology topology.Topology, topologyError error, logger *slog.Logger) *vm.CPUPinningConfig {
+	if !options.pinning.enabled {
+		return nil
+	}
+	if topologyError != nil {
+		logger.Warn("CPU pinning is off: the host topology is unavailable", "error", topologyError)
+		return nil
+	}
+
+	return &vm.CPUPinningConfig{
+		Strategy:              options.pinning.strategy,
+		Topology:              hostTopology,
+		ReservedCPUMillicores: options.capacity.CPUMillicores,
+		ReservedMemoryMiB:     options.capacity.MemoryMiB,
+	}
+}
+
 // wireGuardStatePath holds the managed WireGuard peer state under base_dir.
 func wireGuardStatePath(options options) string {
 	return filepath.Join(options.baseDir, "wireguard-peers.json")
@@ -286,9 +307,9 @@ func serve(options options, logger *slog.Logger) (serveError error) {
 	if err := patches.Run(options.baseDir, logger); err != nil {
 		return err
 	}
-	hostTopology, err := readTopology(logger)
-	if err != nil {
-		logger.Warn("metald starts without the host topology", "error", err)
+	hostTopology, topologyError := readTopology(logger)
+	if topologyError != nil {
+		logger.Warn("metald starts without the host topology", "error", topologyError)
 	} else {
 		logger.Info("read the host topology", "topology", hostTopology)
 	}
@@ -357,9 +378,11 @@ func serve(options options, logger *slog.Logger) (serveError error) {
 	}
 	// The host service needs the VM manager, so the wake check reads it after both exist.
 	var hostService *host.Service
+	cpuPinning := cpuPinningConfig(options, hostTopology, topologyError, logger)
 	virtualMachineManager, err := vm.NewManager(
 		vm.ManagerConfig{
 			MachinesDirectory: options.cfg.MachinesDir,
+			CPUPinning:        cpuPinning,
 		},
 		vm.ManagerDependencies{
 			Runtime:   virtualMachineRuntime,
@@ -402,6 +425,11 @@ func serve(options options, logger *slog.Logger) (serveError error) {
 	guestChecker := reconciler.NewGuestChecker(virtualMachineManager, guestCheckInterval, registry, logger)
 	// CPU burst limits follow the 10-second metrics samples that their averages use.
 	cpuBurstLimiter := reconciler.NewCPUBurstLimiter(virtualMachineManager, metrics.SampleInterval, registry, logger)
+	var cpuPinningReconciler *reconciler.CPUPinningReconciler
+	if cpuPinning != nil {
+		virtualMachineRuntime.SetCPUPinner(virtualMachineManager)
+		cpuPinningReconciler = reconciler.NewCPUPinningReconciler(virtualMachineManager, cpuPinningInterval, registry, logger)
+	}
 	imageReconciler := reconciler.NewImageReconciler(
 		stores.Images,
 		stores.Snapshots,
@@ -419,6 +447,9 @@ func serve(options options, logger *slog.Logger) (serveError error) {
 		imageReconciler.Wake()
 		if migrationReconciler != nil {
 			migrationReconciler.Wake()
+		}
+		if cpuPinningReconciler != nil {
+			cpuPinningReconciler.Wake()
 		}
 	}
 	migrationReservations := func(ctx context.Context) ([]migration.DestinationReservation, error) {
@@ -529,6 +560,9 @@ func serve(options options, logger *slog.Logger) (serveError error) {
 	daemon.StartWorker(migrationReconciler.Run)
 	daemon.StartWorker(metricsSampler.Run)
 	daemon.StartWorker(cpuBurstLimiter.Run)
+	if cpuPinningReconciler != nil {
+		daemon.StartWorker(cpuPinningReconciler.Run)
+	}
 	daemon.StartWorker(newTelemetryPusher(options, logger, registry, units, versions, telemetrySources{
 		virtualMachines: virtualMachineManager, migrations: migrationManager, runtime: virtualMachineRuntime,
 		wireGuard: wireGuardManager,
