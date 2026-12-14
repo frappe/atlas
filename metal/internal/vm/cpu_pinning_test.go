@@ -1,0 +1,110 @@
+package vm
+
+import (
+	"context"
+	"slices"
+	"testing"
+
+	"github.com/frappe/atlas/metal/internal/host/topology"
+	"github.com/frappe/atlas/metal/internal/vm/pinning"
+)
+
+// newPinningManager returns a test manager that pins VMs on one node of 4 SMT cores, CPUs 0-7.
+func newPinningManager(t *testing.T) (*Manager, *fakeRuntime) {
+	t.Helper()
+	manager, runtime, _, _ := newTestManager(t)
+	manager.configuration.CPUPinning = &CPUPinningConfig{
+		Strategy: pinning.Greedy{},
+		Topology: topology.Topology{Nodes: []topology.Node{{ID: 0, MemoryMiB: 16384, CacheGroups: []topology.CacheGroup{{
+			Cores: []topology.Core{{CPUs: []int{0, 1}}, {CPUs: []int{2, 3}}, {CPUs: []int{4, 5}}, {CPUs: []int{6, 7}}},
+		}}}}},
+	}
+	return manager, runtime
+}
+
+// createVM stores a VM with specification and fails the test on an error.
+func createVM(t *testing.T, manager *Manager, identifier string, specification Specification) {
+	t.Helper()
+	if _, err := manager.Create(context.Background(), identifier, specification); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestPinForStartCountsAWakingVM checks that a VM that wakes gets its pin before its unit starts,
+// although its records still say it sleeps, so its memory lands on the node of its CPUs.
+func TestPinForStartCountsAWakingVM(t *testing.T) {
+	manager, runtime := newPinningManager(t)
+	specification := testSpecification()
+	specification.SleepAfterIdleSeconds = 300
+	createVM(t, manager, "machine-1", specification)
+	observed, err := manager.store.readObserved("machine-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	observed.State, observed.SleepState = StateStopped, SleepStateSleeping
+	if err := manager.store.writeObserved("machine-1", observed); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := manager.PinForStart(context.Background(), RuntimeMachine{ID: "machine-1", Specification: specification}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := runtime.cpuPins["machine-1"]; !slices.Equal(got, []int{0, 1, 2, 3, 4, 5, 6, 7}) {
+		t.Fatalf("pin of the waking VM = %v, want the whole pool 0-7", got)
+	}
+}
+
+// TestPinCPUsWritesOnlyChangedPins checks that a pass leaves a VM that is already on its planned CPUs
+// alone, so a steady host makes no pin writes.
+func TestPinCPUsWritesOnlyChangedPins(t *testing.T) {
+	manager, runtime := newPinningManager(t)
+	createVM(t, manager, "machine-1", testSpecification())
+
+	for range 2 {
+		if err := manager.PinCPUs(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if !slices.Equal(runtime.cpuPinWrites, []string{"machine-1"}) || !slices.Equal(runtime.cpuPins["machine-1"], []int{0, 1}) {
+		t.Fatalf("writes = %v, pin = %v, want one write of CPUs 0 and 1", runtime.cpuPinWrites, runtime.cpuPins["machine-1"])
+	}
+}
+
+// TestPinCPUsShrinksPoolsBeforeHandingOutDedicatedCPUs checks that VMs with shared CPUs get their
+// smaller pool before a VM with dedicated CPUs gets its CPUs, so no dedicated CPU is shared for long.
+func TestPinCPUsShrinksPoolsBeforeHandingOutDedicatedCPUs(t *testing.T) {
+	manager, runtime := newPinningManager(t)
+	shared := testSpecification()
+	shared.CPUMillicores = 500
+	createVM(t, manager, "dedicated-1", testSpecification())
+	createVM(t, manager, "shared-1", shared)
+
+	if err := manager.PinCPUs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	if !slices.Equal(runtime.cpuPinWrites, []string{"shared-1", "dedicated-1"}) {
+		t.Fatalf("write order = %v, want the shared VM first", runtime.cpuPinWrites)
+	}
+	if !slices.Equal(runtime.cpuPins["shared-1"], []int{2, 3, 4, 5, 6, 7}) {
+		t.Fatalf("shared pin = %v, want 2-7", runtime.cpuPins["shared-1"])
+	}
+}
+
+// TestPinCPUsKeepsPinsWhenAllocationFails checks that VMs with dedicated CPUs that do not fit make the
+// pass fail without a write, so every VM keeps the pin it has.
+func TestPinCPUsKeepsPinsWhenAllocationFails(t *testing.T) {
+	manager, runtime := newPinningManager(t)
+	large := testSpecification()
+	large.CPUMillicores = 6000
+	createVM(t, manager, "machine-1", large)
+	createVM(t, manager, "machine-2", large)
+
+	err := manager.PinCPUs(context.Background())
+
+	if err == nil || len(runtime.cpuPinWrites) != 0 {
+		t.Fatalf("PinCPUs() = %v with writes %v, want an error and no writes", err, runtime.cpuPinWrites)
+	}
+}
