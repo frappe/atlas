@@ -42,7 +42,13 @@ class PlacementDecisionTrace(SQLiteLogDocument):
 		probe_count: DF.Int
 		requested_metal_server: DF.Data | None
 		result: DF.Literal[
-			"", "selected", "out_of_capacity", "placement_busy", "affinity_unsatisfied", "error"
+			"",
+			"selected",
+			"out_of_capacity",
+			"capacity_unknown",
+			"placement_busy",
+			"affinity_unsatisfied",
+			"error",
 		]
 		selected_metal_server: DF.Data | None
 		sleepy_vm_overcommit_factor: DF.Float

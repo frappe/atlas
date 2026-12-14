@@ -58,7 +58,7 @@
    "fieldtype": "Select",
    "label": "Result",
    "read_only": 1,
-   "options": "\nselected\nout_of_capacity\nplacement_busy\naffinity_unsatisfied\nerror",
+   "options": "\nselected\nout_of_capacity\ncapacity_unknown\nplacement_busy\naffinity_unsatisfied\nerror",
    "in_list_view": 1,
    "in_standard_filter": 1
   },
