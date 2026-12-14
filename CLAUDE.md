@@ -133,6 +133,7 @@ Act freely in development. Ask the user before each write in staging. Never act 
 - Use a short Conventional Commit subject: `type(scope): Sentence case`.
 - Use one of `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, or `chore`. Use a component as the scope: `atlas`, `metal`, `http-proxy`, `ipv6-router`, `wg-mesh` or `wireguard-gateway`.
 - Do not add an AI co-author, session data, or agent data.
+- [MANDATORY] Keep a branch linear. Update it with `git rebase origin/develop` and push with `--force-with-lease`. Pull with `git pull --rebase`. Never merge `develop` or the remote branch into it: Mergify cannot backport a pull request that has a merge commit.
 - When an external document explains the change (official docs, an RFC, an upstream issue or a good technical blog post), add its link on a `Refs:` line at the end of the body. Do not link private documents.
 
 ### Commit sequence

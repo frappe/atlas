@@ -33,6 +33,29 @@ jobs:
           pip install semgrep
           semgrep ci --config ./frappe-semgrep-rules/rules --config r/python.lang.correctness
 
+  # Mergify backports a pull request by cherry-picking its commits, and git cannot cherry-pick a merge commit.
+  linear-history:
+    name: 'Linear History'
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - name: Check that the branch has no merge commit
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          merges=$(git log --merges --format='%h %s' "origin/$BASE_REF..HEAD")
+          if [ -n "$merges" ]; then
+            echo "$merges"
+            echo "::error::This branch has a merge commit, so Mergify cannot backport it. Run 'git rebase origin/$BASE_REF' and push with --force-with-lease."
+            exit 1
+          fi
+
   doc-links:
     name: 'Documentation Links'
     runs-on: ubuntu-latest

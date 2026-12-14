@@ -59,7 +59,7 @@ Put a new page in reading order in `.vitepress/sidebar.mts`. Keep source-code li
 
 Mergify closes other pull requests to `master`. For a manual backport, add the `manual-backport-pr` label and reopen the pull request.
 
-Mergify merges the base branch into an open pull request that is behind it. It skips drafts and pull requests with conflicts.
+Keep a pull request branch linear. To update it, run `git rebase origin/develop` and push with `git push --force-with-lease`, or use **Update with rebase** on GitHub. Do not merge `develop` into the branch. Mergify backports a pull request by cherry-picking its commits, and git cannot cherry-pick a merge commit. The **Linear History** check fails a pull request that has a merge commit.
 
 Mergify closes a pull request that is open for more than 30 days. To keep it open, add the `keep-open` label.
 

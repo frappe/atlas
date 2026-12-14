@@ -39,14 +39,6 @@ pull_request_rules:
       queue:
         name: backport
 
-  - name: Keep pull requests up to date
-    conditions:
-      - -draft
-      - -conflict
-      - "#commits-behind>0"
-    actions:
-      update:
-
   - name: Close pull requests open for more than a month
     conditions:
       - -closed
