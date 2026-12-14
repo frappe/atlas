@@ -24,7 +24,10 @@ REALTIME_PATHS = frozenset(
 )
 # The Flow server calls back as a guest. Flow checks its X-Harness-Token before it reads the body.
 FLOW_CALLBACK_PATH = "/api/method/frappe.flow.daemon.callback.callback"
-GUEST_PATHS = frozenset({"/login", "/api/method/login", "/api/method/logout", FLOW_CALLBACK_PATH})
+# The Pilot uptime monitor pings as a guest.
+GUEST_PATHS = frozenset(
+	{"/login", "/api/method/login", "/api/method/logout", "/api/method/ping", FLOW_CALLBACK_PATH}
+)
 PUBLIC_ATLAS_PATHS = frozenset({"/api/atlas/jwks.json", "/vm_console"})
 GUEST_PATH_PREFIXES = ("/assets/", "/files/")
 
@@ -64,7 +67,7 @@ def validate_auth() -> None:
 
 
 def validate_guest_path(path: str) -> None:
-	"""Allow a guest to sign in, read the API reference, and read a public file."""
+	"""Allow a guest to sign in, ping the site, read the API reference, and read a public file."""
 	if path in GUEST_PATHS or path.startswith(GUEST_PATH_PREFIXES):
 		return
 
