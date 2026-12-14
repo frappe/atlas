@@ -448,9 +448,6 @@ func serve(options options, logger *slog.Logger) (serveError error) {
 		if migrationReconciler != nil {
 			migrationReconciler.Wake()
 		}
-		if cpuPinningReconciler != nil {
-			cpuPinningReconciler.Wake()
-		}
 	}
 	migrationReservations := func(ctx context.Context) ([]migration.DestinationReservation, error) {
 		if migrationManager == nil {
