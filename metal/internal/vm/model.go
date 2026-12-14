@@ -7,6 +7,9 @@ import (
 	"time"
 )
 
+// millicoresPerCPU is the CPU share of one vCPU.
+const millicoresPerCPU = 1000
+
 // Specification contains the persistent configuration for one VM.
 type Specification struct {
 	CPUMillicores         int `json:"cpu_millicores"`
@@ -170,8 +173,13 @@ func (specification Specification) SameReservation(other Specification) bool {
 
 // VirtualCPUCount returns the integer CPU count that Firecracker exposes to the guest.
 func (specification Specification) VirtualCPUCount() int {
-	count := specification.CPUMillicores / 1000
-	if specification.CPUMillicores%1000 != 0 {
+	return virtualCPUCount(specification.CPUMillicores)
+}
+
+// virtualCPUCount rounds millicores up to whole vCPUs.
+func virtualCPUCount(cpuMillicores int) int {
+	count := cpuMillicores / millicoresPerCPU
+	if cpuMillicores%millicoresPerCPU != 0 {
 		count++
 	}
 	return count
@@ -308,6 +316,20 @@ func (information Information) CommittedCPUMillicores() int {
 	}
 
 	return information.CPUMillicores
+}
+
+// HasDedicatedCPUs reports whether the VM gets CPUs of its own: whole CPUs, no burst and no idle sleep.
+// Other VMs share a pool of CPUs.
+func (information Information) HasDedicatedCPUs() bool {
+	// The class follows the configuration, not the state, so a sleepy VM stays shared while awake.
+	return information.CPUMillicores%millicoresPerCPU == 0 &&
+		!information.CPUBurst.IsBurstable &&
+		information.SleepAfterIdleSeconds == 0
+}
+
+// VirtualCPUCount returns the integer CPU count that Firecracker exposes to the guest.
+func (information Information) VirtualCPUCount() int {
+	return virtualCPUCount(information.CPUMillicores)
 }
 
 // PublicOperationError contains safe reconciliation error data.
