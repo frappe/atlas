@@ -13,7 +13,7 @@ from atlas.atlas.core.host_binary_release import (
 	GitHubReleases,
 	ReleasedBinary,
 	get_next_version,
-	is_build_output,
+	is_build_input,
 )
 
 
@@ -64,10 +64,17 @@ class TestHostBinaryRelease(UnitTestCase):
 		):
 			self.assertEqual(GitHubReleases().download(released), b"expected")
 
-	def test_build_output_is_not_a_source_input(self) -> None:
-		"""A rebuild must not change the digest that decides whether to rebuild."""
-		self.assertTrue(is_build_output(Path("dist/metald-linux-amd64")))
-		self.assertTrue(is_build_output(Path("cli/atlas-wg-mesh.bpf.o")))
-		self.assertTrue(is_build_output(Path("internal/api/swagger.json")))
-		self.assertFalse(is_build_output(Path("cli/main.go")))
-		self.assertFalse(is_build_output(Path("bpf/bpf.c")))
+	def test_only_build_inputs_change_the_digest(self) -> None:
+		"""A digest change bumps the version and starts a Metald Update, so build output and docs must not change it."""
+		for path in (
+			"dist/metald-linux-amd64",
+			"cli/atlas-wg-mesh.bpf.o",
+			"internal/api/swagger.json",
+			"README.md",
+			"internal/vm/SPEC.md",
+			"formal/HostMemory.tla",
+		):
+			self.assertFalse(is_build_input(Path(path)), path)
+
+		for path in ("cli/main.go", "bpf/bpf.c", "go.sum", "internal/firecracker/cpu_templates/t2.json"):
+			self.assertTrue(is_build_input(Path(path)), path)

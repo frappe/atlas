@@ -151,22 +151,26 @@ def source_digest(binary: HostBinary) -> str:
 	digest.update(GO_VERSION.encode())
 
 	for path in sorted(binary.module_path.rglob("*")):
-		if not path.is_file() or is_build_output(path.relative_to(binary.module_path)):
+		relative_path = path.relative_to(binary.module_path)
+		# CLAUDE.md and AGENTS.md link to the root files, which no build reads.
+		if path.is_symlink() or not path.is_file() or not is_build_input(relative_path):
 			continue
-		digest.update(str(path.relative_to(binary.module_path)).encode())
+		digest.update(str(relative_path).encode())
 		digest.update(path.read_bytes())
 	return digest.hexdigest()
 
 
-def is_build_output(relative_path: Path) -> bool:
-	"""Report whether a path is produced by the build and not an input."""
+def is_build_input(relative_path: Path) -> bool:
+	"""Report whether a file can change the build output, so a docs change keeps the version."""
 	# make build writes the gitignored API specification, so a fresh checkout has none and the
 	# release digest would never match a site that built once.
-	return (
+	is_build_output = (
 		relative_path.parts[0] == "dist"
 		or relative_path.suffix == ".o"
 		or relative_path == Path("internal/api/swagger.json")
 	)
+	is_documentation = relative_path.suffix == ".md" or relative_path.parts[0] == "formal"
+	return not (is_build_output or is_documentation)
 
 
 def get_next_version(previous: ReleasedBinary | None, digest: str) -> str:
