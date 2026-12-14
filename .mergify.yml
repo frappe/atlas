@@ -5,7 +5,15 @@ queue_rules:
       - author=mergify[bot]
     merge_method: merge
     # Queue backports when Mergify opens them, so master takes them in develop order.
-    branch_protection_injection_mode: merge
+    # The master ruleset requires these checks too. Mergify cannot inject ruleset checks with the merge mode.
+    branch_protection_injection_mode: none
+    merge_conditions:
+      - check-success=Frappe Linter
+      - check-success=Vulnerable Dependency Check
+      - check-success=Atlas
+      - check-success=HTTP proxy
+      - check-success=Metal
+      - check-success=WG Mesh
 
 pull_request_rules:
   - name: Close direct pull requests to master
