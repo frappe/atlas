@@ -2,7 +2,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid7
 
 import frappe
@@ -35,6 +35,10 @@ def host_row(name: str = "a", **overrides: object) -> frappe._dict:
 		free_cpu_millicores=1000,
 		free_memory_mib=4096,
 		free_storage_mib=20480,
+		used_storage_mib=0,
+		reserved_cpu_millicores=0,
+		reserved_memory_mib=0,
+		reserved_storage_mib=0,
 		sleepy_reserved_memory_mib=0,
 	)
 	row.update(overrides)
@@ -82,6 +86,7 @@ class TestPlacementContext(UnitTestCase):
 		placement.apply_affinity = False
 		placement._excluded_servers = frozenset()
 		placement._allowed_servers = None
+		placement.trace = Mock(probe_count=0)
 		return placement
 
 	@staticmethod
@@ -141,6 +146,7 @@ class TestPlacementContext(UnitTestCase):
 			placement.probe_count = 0
 			placement.has_contended_hosts = False
 			placement.last_probe_was_contended = False
+			placement.trace = Mock(probe_count=0)
 			with (
 				self.subTest(has_capacity=has_capacity),
 				patch.object(PlacementContext, "_find_snapshot_host", return_value=True),
@@ -180,6 +186,7 @@ class TestPlacementContext(UnitTestCase):
 		placement.probe_count = 0
 		placement.has_contended_hosts = False
 		placement.last_probe_was_contended = False
+		placement.trace = Mock(probe_count=0)
 		return placement
 
 	def test_the_within_group_locks_are_kept_until_the_transaction_ends(self) -> None:
@@ -612,6 +619,7 @@ class TestPlacementLockQuery(IntegrationTestCase):
 		placement.last_probe_was_contended = False
 		placement.probe_count = 0
 		placement.use_dedicated_sleepy_vm_hosts = True
+		placement.trace = Mock(probe_count=0)
 		placement.usage = PlacementContext._build_fleet_usage(placement, [host_row(self.host_name)])
 		return placement
 
