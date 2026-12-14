@@ -4,9 +4,8 @@ BPF_HEADERS := $(wildcard bpf/*.h)
 OUTPUT_DIRECTORY := dist
 CLI_NAME := atlas-wg-mesh
 
-# VERSION holds the release version. Bump it for a release. Atlas adds the
-# source hash as build metadata, for example: make build VERSION=0.1.0+3f9a1c2e
-VERSION ?= $(shell cat VERSION)+dev
+# The Release workflow and Atlas set the version, for example: make build VERSION=v0.1.4
+VERSION ?= dev
 GO_BUILD_FLAGS := -trimpath -buildvcs=false -ldflags="-s -w -X main.version=$(VERSION)"
 
 .PHONY: bpf build clean version

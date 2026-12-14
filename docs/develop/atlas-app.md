@@ -139,11 +139,13 @@ ssh root@<host-mesh-address> 'curl -s -o /dev/null -w "%{http_code}\n" "http://[
 
 ## Host binaries
 
-Atlas builds `metald` and the WG Mesh CLI after installation and migration. A build runs only when its source changes. Atlas publishes each build as a public File, stores the File link in Atlas Settings, and keeps earlier files available.
+Atlas publishes `metald` and the WG Mesh CLI after installation and migration, when their source changes. Atlas publishes each binary as a public File, stores the File link in Atlas Settings, and keeps earlier files available.
+
+Atlas downloads a binary from a recent [GitHub release](index.md#release) first. It uses a release binary only when the source digest in `host-binaries.json` is the same as the digest of the source on the site. Atlas checks the SHA-256 of the download, and a mismatch stops the migration. When no release matches, or GitHub is not available, Atlas builds the binary on the site.
 
 A host downloads the binary from `atlas_internal_url` during `install-metald.sh` and `upgrade-metald.sh`. Atlas uses `atlas_base_url`, then the site URL, when the key is absent. On a development machine, [let hosts reach your site](#let-hosts-reach-your-site) first. See [Atlas access to hosts](../region/host-access.md#internal-url).
 
-Install the build tools before you install or migrate Atlas. `make` runs both builds. `clang`, `libbpf-dev`, and `linux-libc-dev` build the WG Mesh eBPF object.
+A site that runs a release commit needs no build tools. To build on the site, such as on a development branch, install the build tools before you install or migrate Atlas. `make` runs both builds. `clang`, `libbpf-dev`, and `linux-libc-dev` build the WG Mesh eBPF object.
 
 ```bash
 sudo apt-get update
@@ -154,9 +156,9 @@ On macOS, install Docker instead. Atlas uses Docker to build eBPF.
 
 The builder uses an installed Go toolchain when it is new enough for `metal/go.mod`. Otherwise it downloads Go into `toolchain/` in the bench directory. The builds also download Go modules. An offline machine needs an installed Go toolchain and a populated module cache. It also needs an internal APT mirror or approved local packages.
 
-`metal/VERSION` and `services/wg-mesh/VERSION` hold release versions. Bump them for a release. Atlas appends eight hex digits from the source digest, such as `0.1.0+3f9a1c2e`. A direct `make build` uses `0.1.0+dev`.
+A downloaded binary has its release version, such as `v0.1.4`. A binary that Atlas builds on the site has the newest release version and eight hex digits from its source digest, such as `v0.1.4+3f9a1c2e`. It uses `dev` in place of the release version when GitHub is not available. A direct `make build` uses `dev`.
 
-Build one binary by hand with these commands. Each command skips the build when the linked File and source hash are current. A missing tool stops the command or migration.
+Download or build one binary by hand with these commands. Each command does nothing when the linked File and source hash are current. A missing build tool stops the command or migration only when Atlas must build.
 
 ```bash
 pilot --site SITE build-metald

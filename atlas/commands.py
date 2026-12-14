@@ -11,14 +11,8 @@ from frappe.commands import get_site, pass_context
 from frappe.exceptions import SiteNotSpecifiedError
 from frappe.utils.bench_helper import CliCtxObj
 
-from atlas.atlas.core.host_binaries import (
-	HostBinary,
-	ensure_build_environment,
-	find_host_binary,
-	is_published,
-	publish_host_binary,
-	source_digest,
-)
+from atlas.atlas.core.host_binaries import find_host_binary, is_published, publish_host_binary
+from atlas.atlas.core.host_binary_release import GitHubReleases, HostBinary, source_digest
 from atlas.atlas.core.setup import AtlasSetup, AtlasSetupConfiguration
 from atlas.atlas.doctype.atlas_instance.atlas_instance import get_live_instance
 from atlas.atlas.object_storage import ObjectStorageError
@@ -63,19 +57,19 @@ def configure_atlas(context: CliCtxObj) -> None:
 @click.command("build-metald")
 @pass_context
 def build_metald(context: CliCtxObj) -> None:
-	"""Build metald and link it in Atlas Settings."""
+	"""Download or build metald and link it in Atlas Settings."""
 	build_and_publish(context, find_host_binary("metald"))
 
 
 @click.command("build-wg-mesh")
 @pass_context
 def build_wg_mesh(context: CliCtxObj) -> None:
-	"""Build the Atlas WG Mesh CLI and link it in Atlas Settings."""
+	"""Download or build the Atlas WG Mesh CLI and link it in Atlas Settings."""
 	build_and_publish(context, find_host_binary("wg-mesh"))
 
 
 def build_and_publish(context: CliCtxObj, binary: HostBinary) -> None:
-	"""Build one host binary for each site, unless its sources are unchanged."""
+	"""Download or build one host binary for each site, unless its sources are unchanged."""
 	if not context.sites:
 		raise SiteNotSpecifiedError
 
@@ -89,9 +83,8 @@ def build_and_publish(context: CliCtxObj, binary: HostBinary) -> None:
 				click.echo(f"{binary.label} is current on {site}")
 				continue
 
-			ensure_build_environment((binary,))
-			click.echo(f"Building {binary.label} for {site}")
-			file_name = publish_host_binary(binary, digest)
+			click.echo(f"Publishing {binary.label} for {site}")
+			file_name = publish_host_binary(binary, digest, GitHubReleases())
 			frappe.db.commit()  # nosemgrep
 			click.echo(f"Published {binary.label} as File {file_name} on {site}")
 		finally:

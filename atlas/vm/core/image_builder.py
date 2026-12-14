@@ -11,7 +11,8 @@ import click
 import frappe
 
 from atlas.atlas.core.artifacts import publish_public_file_path
-from atlas.atlas.core.host_binaries import BUILDER_IMAGE, IS_MACOS, build_guest_agent
+from atlas.atlas.core.host_binaries import BUILDER_IMAGE, build_guest_agent
+from atlas.atlas.core.host_binary_release import IS_MACOS
 from atlas.vm.core.multipart_upload import bytes_to_mib
 from atlas.vm.core.vm_image_deletion import VirtualMachineImageDeletionService
 

@@ -47,7 +47,7 @@ pilot frappe --site <site> set-config \
   atlas_base_url https://<public-atlas-url>
 ```
 
-Build and publish the host binaries:
+Download or build, then publish the host binaries:
 
 ```sh
 pilot --site <site> build-metald
