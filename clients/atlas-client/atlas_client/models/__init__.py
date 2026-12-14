@@ -13,6 +13,7 @@ from .api_error_response import ApiErrorResponse
 from .beacon_resource import BeaconResource
 from .beacon_resource_list_response import BeaconResourceListResponse
 from .capacity_unavailable_response import CapacityUnavailableResponse
+from .capacity_unknown_error import CapacityUnknownError
 from .change_kernel_payload import ChangeKernelPayload
 from .configure_webhooks_payload import ConfigureWebhooksPayload
 from .console_token_payload import ConsoleTokenPayload
@@ -122,6 +123,7 @@ __all__ = (
     "BeaconResource",
     "BeaconResourceListResponse",
     "CapacityUnavailableResponse",
+    "CapacityUnknownError",
     "ChangeKernelPayload",
     "ConfigureWebhooksPayload",
     "ConsoleTokenPayload",
