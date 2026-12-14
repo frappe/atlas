@@ -14,19 +14,34 @@ local function replace_map(desired)
 			return nil, "error: body must be an object of domain->address strings"
 		end
 	end
-	-- Delete first, so a full dictionary has room for the new map.
+	local stale = {}
 	for _, key in ipairs(domains:get_keys(0)) do
 		if desired[key] == nil then
-			domains:delete(key)
+			stale[#stale + 1] = key
 		end
 	end
+	local function delete_stale()
+		for _, key in ipairs(stale) do
+			domains:delete(key)
+		end
+		stale = {}
+	end
+
+	-- Add before delete, so a reader never sees fewer routes than the old or the new map has.
+	-- A full dictionary deletes the stale keys first to make room.
 	for key, address in pairs(desired) do
+		local backend = sni_persist.normalize_backend(address)
 		-- safe_set fails when the dictionary is full. set would drop other routes.
-		local ok, err = domains:safe_set(key, sni_persist.normalize_backend(address))
+		local ok, err = domains:safe_set(key, backend)
+		if not ok and err == "no memory" and #stale > 0 then
+			delete_stale()
+			ok, err = domains:safe_set(key, backend)
+		end
 		if not ok then
 			return nil, "full: " .. err
 		end
 	end
+	delete_stale()
 	return true
 end
 
