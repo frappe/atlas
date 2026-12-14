@@ -156,7 +156,7 @@ On macOS, install Docker instead. Atlas uses Docker to build eBPF.
 
 The builder uses an installed Go toolchain when it is new enough for `metal/go.mod`. Otherwise it downloads Go into `toolchain/` in the bench directory. The builds also download Go modules. An offline machine needs an installed Go toolchain and a populated module cache. It also needs an internal APT mirror or approved local packages.
 
-A downloaded binary has its release version, such as `v0.1.4`. A binary that Atlas builds on the site has the newest release version and eight hex digits from its source digest, such as `v0.1.4+3f9a1c2e`. It uses `dev` in place of the release version when GitHub is not available. A direct `make build` uses `dev`.
+A downloaded binary has its release version, such as `v0.4.0`. A binary that Atlas builds on the site has the newest release version and eight hex digits from its source digest, such as `v0.4.0+3f9a1c2e`. It uses `dev` in place of the release version when GitHub is not available. A direct `make build` uses `dev`.
 
 Download or build one binary by hand with these commands. Each command does nothing when the linked File and source hash are current. A missing build tool stops the command or migration only when Atlas must build.
 

@@ -7,7 +7,7 @@ SPEC_DIRECTORY := internal/api
 # The API specification generator. go run keeps it out of the global toolchain.
 SWAG := go run github.com/swaggo/swag/cmd/swag@v1.16.4
 
-# The Release workflow and Atlas set the version, for example: make build VERSION=v0.1.4
+# The Release workflow and Atlas set the version, for example: make build VERSION=v0.4.0
 VERSION ?= dev
 
 GO_BUILD_FLAGS := -trimpath -buildvcs=false -ldflags="-s -w -X main.version=$(VERSION)"
