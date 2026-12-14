@@ -33,7 +33,7 @@ jobs:
           ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
 
       - name: Check that each hotfix commit came from develop
-        run: .github/scripts/check-from-develop.sh origin/master origin/hotfix
+        run: .github/scripts/check-backported-from-develop.sh origin/master origin/hotfix
 
       - name: Find the version
         id: version

@@ -63,7 +63,7 @@ Atlas has 3 long-lived branches:
 2. To release the change before the next weekly release, add the `backport hotfix` label. After the merge, Mergify opens the backport pull request and assigns it to you.
 3. Mergify queues the backport pull request and merges it after the required checks pass. Backports merge in the order that their source pull requests merged on `develop`. Resolve conflicts if Mergify reports them.
 
-Each change merges into `develop` first. The **From develop** check fails a pull request to `hotfix` when one of its commits is not a cherry-pick of a commit on `develop`. Mergify closes other pull requests to `hotfix`. For a manual backport, run `git cherry-pick -x` on the `develop` commit, add the `manual-backport-pr` label and reopen the pull request. Mergify closes each pull request to `master` that the Release workflow did not open.
+Each change merges into `develop` first. The **Backported from develop** check fails a pull request to `hotfix` when one of its commits is not a cherry-pick of a commit on `develop`. Mergify closes other pull requests to `hotfix`. For a manual backport, run `git cherry-pick -x` on the `develop` commit, add the `manual-backport-pr` label and reopen the pull request. Mergify closes each pull request to `master` that the Release workflow did not open.
 
 Mergify merges the base branch into an open pull request that is behind it. It skips drafts and pull requests with conflicts. To update a branch yourself, run `git rebase origin/develop` and push with `git push --force-with-lease`.
 

@@ -1,4 +1,4 @@
-name: From develop
+name: Hotfix backport
 
 on:
   pull_request:
@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 jobs:
-  from-develop:
-    name: 'From develop'
+  backported-from-develop:
+    name: 'Backported from develop'
     runs-on: ubuntu-latest
 
     steps:
@@ -19,4 +19,4 @@ jobs:
           fetch-depth: 0
 
       - name: Check that each commit came from develop
-        run: .github/scripts/check-from-develop.sh "origin/$GITHUB_BASE_REF" HEAD
+        run: .github/scripts/check-backported-from-develop.sh "origin/$GITHUB_BASE_REF" HEAD

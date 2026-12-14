@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: check-from-develop.sh <base> <head>
+# Usage: check-backported-from-develop.sh <base> <head>
 # Fails when a commit in base..head is not a cherry-pick of a commit on origin/develop.
 # The Release workflow makes each week's release from the files of develop, so a fix that is only on hotfix would be lost.
 set -euo pipefail
