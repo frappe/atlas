@@ -126,6 +126,9 @@ type stubUnits struct {
 	waits  int
 
 	killErr error
+
+	// pinWrites records each SetAllowedCPUs call.
+	pinWrites [][]int
 }
 
 type stubSerialBroker struct{}
@@ -208,6 +211,13 @@ func (s *stubUnits) Wait(ctx context.Context, _ string) (platform.Result, error)
 func (s *stubUnits) List(context.Context) ([]string, error)                   { return nil, nil }
 func (s *stubUnits) SetLimits(context.Context, string, platform.Limits) error { return nil }
 func (s *stubUnits) CPUQuota(context.Context, string) (int, error)            { return 0, nil }
+func (s *stubUnits) SetAllowedCPUs(_ context.Context, _ string, cpus []int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pinWrites = append(s.pinWrites, cpus)
+	return nil
+}
+func (s *stubUnits) AllowedCPUs(context.Context, string) ([]int, error) { return nil, nil }
 func (s *stubUnits) GetUsage(context.Context, string, string) (platform.SystemdUnitUsage, error) {
 	return platform.SystemdUnitUsage{}, nil
 }
