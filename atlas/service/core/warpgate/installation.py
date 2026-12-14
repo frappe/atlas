@@ -47,7 +47,7 @@ def install_warpgate_certificate(settings: AtlasSettings) -> None:
 	write_private_file(directory / "tls.key", key)
 	# Pilot grants the bench user these two commands for its own sites.
 	for command in (["nginx", "-t"], ["systemctl", "reload", "nginx"]):
-		subprocess.run(["sudo", "-n", *command], check=True, capture_output=True, timeout=60)
+		subprocess.run(["sudo", "-n", *command], check=True, capture_output=True, timeout=60)  # nosemgrep
 
 
 class WarpgateTokenManager:

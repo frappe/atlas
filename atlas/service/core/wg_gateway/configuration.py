@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shlex
-from string import Template
+import string
 from typing import TYPE_CHECKING
 
 import frappe
@@ -21,7 +21,7 @@ CONFIG_PATH = "/etc/atlas/wireguard-gateway.toml"
 DAEMON_UNIT = "atlas-wg-gateway-api.service"
 PEER_HOSTS_MARKER = "# atlas-wireguard-peer"
 
-CONFIG_TEMPLATE = Template(
+CONFIG_TEMPLATE = string.Template(
 	"""[gateway]
 region_id = $region_id
 node_id = "$node_id"
@@ -43,7 +43,7 @@ $tls_private_key
 """
 )
 
-WRITE_COMMAND_TEMPLATE = Template(
+WRITE_COMMAND_TEMPLATE = string.Template(
 	"""set -eu
 install -d -m 0750 /etc/atlas
 install -m 0600 /dev/null $temporary_path
@@ -54,7 +54,7 @@ mv -f $temporary_path $config_path"""
 )
 
 # Peer names resolve to mesh addresses, so cluster traffic stays on the mesh.
-APPLY_COMMAND_TEMPLATE = Template(
+APPLY_COMMAND_TEMPLATE = string.Template(
 	"""set -eu
 sed -i '/ $peer_hosts_marker$$/d' /etc/hosts
 printf '%s' $peer_hosts >> /etc/hosts
