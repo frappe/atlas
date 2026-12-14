@@ -36,6 +36,17 @@ machines/<id>/metrics/     seven days of daily VM usage files
 - Every read and write validates a record. An unreadable record takes only its own VM out of management; `List` returns its identifier separately. metald does not repair or remove an invalid record.
 - A record format change ships a patch in `internal/patches`. See [Change stored state with a patch](../../../docs/develop/metal.md#change-stored-state-with-a-patch).
 
+## Compute rules
+
+`Information` owns the compute rules. Host capacity and CPU pinning use the same methods, so they count the same VMs and the same CPU.
+
+| Method | Returns |
+| --- | --- |
+| `IsUsingCompute` | True when the VM runs, pauses or boots. A sleeping VM holds no CPU or memory. A VM that wakes by cold boot counts from the moment it is marked awake. |
+| `CommittedCPUMillicores` | `baseline_cpu_millicores` for a burstable VM, otherwise `cpu_millicores`. |
+| `HasDedicatedCPUs` | True for a VM with whole CPUs, no burst and no idle sleep: it gets CPUs of its own. Other VMs have shared CPUs. The class follows the configuration, not the state. |
+| `VirtualCPUCount` | `ceil(cpu_millicores / 1000)`, the same count as `Specification.VirtualCPUCount`. |
+
 ## Reconciliation
 
 | Desired power state | Action |
