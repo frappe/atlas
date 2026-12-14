@@ -42,6 +42,8 @@ For a sleepy VM, `balanced` divides sleepy memory by `sleepy_vm_overcommit_facto
 
 To add a strategy, subclass `PlacementStrategy` and register it. The [VM module specification](../../atlas/vm/SPEC.md#placement) shows how.
 
+A strategy must filter hosts with `get_eligible_hosts` and pass its ranked hosts to `select_from_ranked`. These methods record the hosts without room and the rank order in the [placement decision trace](#placement-decision-traces). A test runs every registered strategy and fails when its trace does not have this data.
+
 ## Affinity rules
 
 Affinity rules limit the hosts that can hold a VM. A rule reads the tags of a host (Metal Server), or the tags of the VMs that run on the host.
@@ -174,6 +176,49 @@ The Beacon rule `host-pool-running-out` watches each pool: the running hosts of 
 
 A healthy host drops out of the pool when its sample gets older than 2 minutes, for example after failed host syncs. An uncertain create keeps its capacity reserved until Metal confirms presence or absence. Check sample age and draft reservations before you change the strategy.
 
+## Placement decision traces
+
+Each placement writes one **Placement Decision Trace**. Open it in Desk to see why Atlas chose a host, or why a request failed. Only a System Manager can read traces.
+
+A trace holds:
+
+- The request: VM shape, architecture, tenant, the sleepy flag, the affinity rules, and the current host of a resize.
+- The settings: the strategy, the sleepy VM overcommit factor, dedicated sleepy hosts, and Affinity Matching when placement read it.
+- The result: the selected host, or the error code and message. It also holds the duration, the number of attempts, and the number of host locks that placement tried.
+- One row for each host in the host pool of each attempt. A retry reads a new host pool, so it adds new rows.
+
+A host row shows the capacity that placement used:
+
+| Field | Meaning |
+| --- | --- |
+| Total | The capacity in the host sample. |
+| Reserved | Capacity that the sample cannot include yet: drafts, VMs created after the sample, and incoming migrations. |
+| Free | The available capacity in the sample minus the reserved capacity. |
+| Locked Free | The committed free memory and disk that placement read while it held the host lock. It is 0 when placement did not lock the host. |
+| Rank | The position of the host in the strategy order. It is 0 when the strategy did not rank the host. |
+
+The **Outcome** of a host row tells why placement chose the host or did not choose it:
+
+| Outcome | Meaning |
+| --- | --- |
+| Selected | Placement locked the host, and the host holds the capacity. |
+| Not Probed | Placement did not lock the host. A host with a higher rank won, or the deadline or the limit of 16 locks stopped placement. |
+| Excluded | The host is the source host of the migration. |
+| Not Allowed | The host is not a destination of the [drain](migration.md#drain-a-host) that started the migration. |
+| Affinity Failed | The host does not meet the affinity rules in the host pool. |
+| No Room | The free memory or disk in the host pool is less than the request. |
+| Busy | Another placement held the lock of the host, or the lock of a host in its `within` group. |
+| No Room Under Lock | The committed free memory or disk under the lock is less than the request. |
+| Affinity Failed Under Lock | The host does not meet the affinity rules for the committed VMs under the lock. |
+
+A trace has rows only for the hosts in the host pool. A host that is stopped or in maintenance, or that has another architecture, another pool, or no recent sample, is not in the host pool. When a recent request found the pool full, and this request needs the same or more memory and disk, placement does not read the pool. Then the trace has no host rows, and **Is Pool Known Full** is set.
+
+Atlas writes a trace after the transaction commits or rolls back, so the write never holds a host lock. In a request, Atlas writes the trace after it sends the response. A failure to write a trace goes to the Error Log, and the placement result does not change.
+
+Traces are in the SQLite log database of the site, not in MariaDB. Log Settings deletes traces after 30 days. You can change the period in Log Settings.
+
+A trace with 100 host rows uses about 46 KB and takes about 5 ms to write. For example, 1,000 placements a day on 100-host pools use about 1.4 GB for 30 days of traces.
+
 ## Experimental
 
 Offline and live simulators compare strategies outside the request path. Their results do not prove a strategy is safe for a region.
@@ -183,9 +228,12 @@ Offline and live simulators compare strategies outside the request path. Their r
 - [Placement context](../../atlas/vm/core/placement/context.py) loads samples, subtracts reservations, and rechecks capacity under the host lock.
 - [Placement strategy base](../../atlas/vm/core/placement/strategies/base.py) ranks candidate hosts and defines capacity and busy results.
 - [Affinity rules](../../atlas/vm/core/placement/affinity.py) parse, validate, and serialize the rule tree.
+- [Placement trace](../../atlas/vm/core/placement/trace.py) records what one placement saw and decided.
+- [Placement Decision Trace](../../atlas/vm/doctype/placement_decision_trace/placement_decision_trace.py) stores a trace and its host rows in the SQLite log database.
 - [Transaction setup](../../atlas/vm/core/placement/transaction.py) enables READ COMMITTED.
 - [VM creation](../../atlas/vm/core/vm_service.py) commits the draft after placement.
 - [Placement tests](../../atlas/vm/core/placement/test_context.py) check capacity and lock behavior.
 - [Affinity tests](../../atlas/vm/core/placement/test_affinity.py) check the rule shape and each rejected input.
+- [Trace tests](../../atlas/vm/core/placement/test_trace.py) check the host outcomes, every registered strategy, and when Atlas writes a trace.
 
 :::
