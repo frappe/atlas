@@ -21,9 +21,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Create release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Find the version
+        id: version
         run: |
           previous=$(git describe --tags --abbrev=0 --match 'v1.*.*' 2>/dev/null || true)
 
@@ -33,13 +32,39 @@ jobs:
             echo "::error::No commits since $previous"
             exit 1
           else
-            IFS=. read -r major minor patch <<< "${previous#v}"
-            # Merge commit bodies hold the pull request titles.
-            if git log --format='%s%n%b' "$previous..HEAD" | grep -qE '^[a-z]+(\([^)]*\))?!:'; then
-              version="v$major.$((minor + 1)).0"
-            else
-              version="v$major.$minor.$((patch + 1))"
-            fi
+            IFS=. read -r major minor _patch <<< "${previous#v}"
+            version="v$major.$((minor + 1)).0"
           fi
 
-          gh release create "$version" --target "$GITHUB_SHA" --title "$version" --generate-notes
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Each host binary keeps its version while its source is unchanged, so this reads the earlier versions.
+      # A release from before this workflow built the binaries has no manifest.
+      - name: Download the previous host binary manifest
+        if: steps.version.outputs.previous != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
+        run: |
+          if gh release download "$PREVIOUS" --pattern host-binaries.json --dir previous; then
+            echo "PREVIOUS_MANIFEST=--previous-manifest=previous/host-binaries.json" >> "$GITHUB_ENV"
+          else
+            echo "::warning::$PREVIOUS has no host binary manifest, so each host binary starts at v1.0.0"
+          fi
+
+      # The builder image has the Go version, clang and libbpf headers that Atlas builds with.
+      - name: Build the host binaries
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          docker run --rm --volume "$PWD:$PWD" --workdir "$PWD" ghcr.io/frappe/atlas-builder:latest \
+            python3 -I atlas/atlas/core/host_binary_release.py \
+              --tag "$VERSION" $PREVIOUS_MANIFEST --output release
+
+      # gh publishes the release only after it uploads every file.
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: gh release create "$VERSION" release/* --target "$GITHUB_SHA" --title "$VERSION" --generate-notes
