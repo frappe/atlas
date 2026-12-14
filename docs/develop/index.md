@@ -51,13 +51,19 @@ Put a new page in reading order in `.vitepress/sidebar.mts`. Keep source-code li
 
 ## Choose a target branch
 
-`develop` gets all new work. `master` is the stable branch and gets only backports from `develop`.
+Atlas has 3 long-lived branches:
+
+| Branch | Gets | Releases |
+| --- | --- | --- |
+| `develop` | All pull requests | Nothing |
+| `hotfix` | Only backports of commits that are on `develop` | A patch version, such as `v1.2.1` |
+| `master` | Only the weekly release pull request | A minor version, such as `v1.2.0` |
 
 1. Raise the pull request on `develop`. Merge it with **Squash and merge**. `develop` requires a linear history, so it takes one commit for each pull request, and its title is the pull request title.
-2. Add the `backport master` label when the change must go to `master`. After the merge, Mergify opens the backport pull request and assigns it to you.
+2. To release the change before the next weekly release, add the `backport hotfix` label. After the merge, Mergify opens the backport pull request and assigns it to you.
 3. Mergify queues the backport pull request and merges it after the required checks pass. Backports merge in the order that their source pull requests merged on `develop`. Resolve conflicts if Mergify reports them.
 
-Mergify closes other pull requests to `master`. For a manual backport, add the `manual-backport-pr` label and reopen the pull request.
+Each change merges into `develop` first. The **From develop** check fails a pull request to `hotfix` when one of its commits is not a cherry-pick of a commit on `develop`. Mergify closes other pull requests to `hotfix`. For a manual backport, run `git cherry-pick -x` on the `develop` commit, add the `manual-backport-pr` label and reopen the pull request. Mergify closes each pull request to `master` that the Release workflow did not open.
 
 Mergify merges the base branch into an open pull request that is behind it. It skips drafts and pull requests with conflicts. To update a branch yourself, run `git rebase origin/develop` and push with `git push --force-with-lease`.
 
@@ -78,13 +84,24 @@ After the tests finish, a bot comment shows the changed lines per module and the
 
 ## Release
 
-A release manager runs the **Release** workflow on `master` from the GitHub Actions tab. The workflow tags the `master` head and creates a GitHub Release with notes from the merged pull requests. Mergify opens each backport, so the workflow credits the author of the original pull request in the notes.
+The **Release** workflow makes 2 kinds of release:
 
-Each release increases the minor version, such as `v1.1.0` to `v1.2.0`. The workflow fails when `master` has no commits after the last release.
+| Release | Starts when | Version |
+| --- | --- | --- |
+| Minor | A person merges the weekly release pull request into `master` | `v1.1.2` to `v1.2.0` |
+| Patch | Mergify merges a backport into `hotfix` | `v1.2.0` to `v1.2.1` |
+
+Each Wednesday at 09:00 IST, the workflow opens the release pull request `chore(release): v1.N.0` from `release/v1.N.0` to `master`. The branch has one commit with the files of `develop`, and the commit has `hotfix` and `develop` as parents. To open it at another time, run the **Release** workflow on `develop` from the GitHub Actions tab.
+
+Check the release pull request and merge it with **Create a merge commit**. Do not squash it. The workflow then tags `master`, publishes the release and fast-forwards `hotfix` to `master`. So the next patch starts from the new release.
+
+When a backport merges into `hotfix`, the workflow tags `hotfix` and publishes a patch release. If a release pull request is open, the workflow also merges `hotfix` into its branch, so the next minor release has the patch. When that merge has a conflict, the workflow comments on the pull request, and a person resolves the conflict.
+
+The notes list the merged pull requests. Mergify opens each backport, so the workflow credits the author of the original pull request. Branch pushes use the `RELEASE_DEPLOY_KEY` deploy key, because `GITHUB_TOKEN` cannot push a change to a workflow file. Immutable releases are on, so a published release and its tag cannot change. Fix a bad release with a new release.
 
 The workflow also builds `metald` and the WG Mesh CLI in the `ghcr.io/frappe/atlas-builder` image. It attaches the 2 binaries and `host-binaries.json` to the release. The manifest gives each binary its version, source digest, SHA-256 and download URL. The release becomes public only after every file is uploaded.
 
-Each binary has its own version. A release increases the minor version of a binary only when the source of its module changes, so a release that changes only Python does not start a Metald Update. The source digest leaves out build output, Markdown files, `metal/formal/` and symbolic links, so a documentation change keeps the version. `atlas/atlas/core/host_binary_release.py` holds this rule.
+Each binary has its own version. A release increases the version of a binary only when the source of its module changes. A minor release increases the minor version of the binary, and a patch release increases its patch version. A release that changes only Python does not start a Metald Update. The source digest leaves out build output, Markdown files, `metal/formal/` and symbolic links, so a documentation change keeps the version. `atlas/atlas/core/host_binary_release.py` holds this rule.
 
 ## Before you submit a change
 

@@ -2,9 +2,12 @@ name: Tests
 
 on:
   pull_request:
+  # The Release workflow starts the tests on the release pull request, because GitHub starts none for it.
+  workflow_dispatch:
   push:
     branches:
       - develop
+      - hotfix
       - master
 
 permissions:

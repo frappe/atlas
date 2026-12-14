@@ -1,0 +1,22 @@
+name: From develop
+
+on:
+  pull_request:
+    branches:
+      - hotfix
+
+permissions:
+  contents: read
+
+jobs:
+  from-develop:
+    name: 'From develop'
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+
+      - name: Check that each commit came from develop
+        run: .github/scripts/check-from-develop.sh "origin/$GITHUB_BASE_REF" HEAD
