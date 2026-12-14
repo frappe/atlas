@@ -199,9 +199,9 @@ func readTopology(logger *slog.Logger) (topology.Topology, error) {
 	return topology.Read("/sys")
 }
 
-// cpuPinningConfig returns the CPU pinning config, or nil when pinning is off or has no topology.
+// cpuPinningConfig returns the CPU pinning config, or nil when CPU pinning is off or has no topology.
 func cpuPinningConfig(options options, hostTopology topology.Topology, topologyError error, logger *slog.Logger) *vm.CPUPinningConfig {
-	if !options.pinning.enabled {
+	if !options.isCPUPinningEnabled {
 		return nil
 	}
 	if topologyError != nil {
