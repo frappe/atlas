@@ -91,11 +91,11 @@ The **Release** workflow makes 2 kinds of release:
 | Minor | A person merges the weekly release pull request into `master` | `v1.1.2` to `v1.2.0` |
 | Patch | Mergify merges a backport into `hotfix` | `v1.2.0` to `v1.2.1` |
 
-Each Wednesday at 09:00 IST, the workflow opens the release pull request `chore(release): v1.N.0` from `release/v1.N.0` to `master`. The branch has one commit with the files of `develop`, and the commit has `hotfix` and `develop` as parents. To open it at another time, run the **Release** workflow on `develop` from the GitHub Actions tab.
+Each Wednesday at 09:00 IST, the workflow opens the release pull request `chore(release): v1.N.0` from `release/v1.N.0` to `master`. The branch has one commit with the files of `develop` and the release version in `atlas/__init__.py`. The commit has `hotfix` and `develop` as parents. To open it at another time, run the **Release** workflow on `develop` from the GitHub Actions tab.
 
 Check the release pull request and merge it with **Create a merge commit**. Do not squash it. The workflow then tags `master`, publishes the release and fast-forwards `hotfix` to `master`. So the next patch starts from the new release.
 
-When a backport merges into `hotfix`, the workflow tags `hotfix` and publishes a patch release. If a release pull request is open, the workflow also merges `hotfix` into its branch, so the next minor release has the patch. When that merge has a conflict, the workflow comments on the pull request, and a person resolves the conflict.
+When a backport merges into `hotfix`, the workflow adds the commit `chore(release): Set the version to v1.N.x` to `hotfix`, tags it and publishes a patch release. Frappe shows an update only when this version increases. If a release pull request is open, the workflow also merges `hotfix` into its branch, so the next minor release has the patch. When that merge has a conflict, the workflow comments on the pull request, and a person resolves the conflict.
 
 After each release, the workflow opens or updates a pull request in [`frappe/marketplace`](https://github.com/frappe/marketplace) that advertises the release commit on `hotfix`. Pilot installs Atlas from that commit after the marketplace check passes and the pull request merges. The `MARKETPLACE_PR_TOKEN` secret must be able to push a branch and open a pull request in `frappe/marketplace`.
 
