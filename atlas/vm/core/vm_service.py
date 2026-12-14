@@ -24,7 +24,7 @@ from atlas.vm.core.models import (
 	parse_routes,
 	validate_sleep_times,
 )
-from atlas.vm.core.placement import PlacementRequirements, PlacementStrategy
+from atlas.vm.core.placement import PlacementRequirements, PlacementStrategy, PlacementTrace
 from atlas.vm.core.placement.transaction import use_read_committed
 from atlas.vm.doctype.virtual_machine_image.virtual_machine_image import SIGNED_URL_EXPIRY_SECONDS
 
@@ -94,8 +94,11 @@ class VirtualMachineService:
 			request.sleep_after_idle_seconds > 0,
 			placement_rules=request.placement_rules,
 		)
-		server_name = PlacementStrategy.find_server(requirements)
+		trace = PlacementTrace(requirements)
+		server_name = PlacementStrategy.find_server(requirements, trace=trace)
 		virtual_machine = cls.insert_draft(request, image, server_name)
+		# The trace is written after the commit below, so it includes this name.
+		trace.virtual_machine = virtual_machine.name
 		service = cls(virtual_machine)
 		for version, selector in ((4, request.public_ipv4), (6, request.public_ipv6)):
 			if selector:

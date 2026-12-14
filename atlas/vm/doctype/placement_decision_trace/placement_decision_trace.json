@@ -1,0 +1,315 @@
+{
+ "actions": [],
+ "creation": "2026-12-14 12:00:00",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "decision_section",
+  "result",
+  "selected_metal_server",
+  "virtual_machine",
+  "column_break_strategy",
+  "action",
+  "strategy",
+  "requested_metal_server",
+  "column_break_duration",
+  "duration_ms",
+  "attempt_count",
+  "probe_count",
+  "section_break_error",
+  "error_message",
+  "virtual_machine_section",
+  "cpu_millicores",
+  "memory_mib",
+  "disk_mib",
+  "column_break_architecture",
+  "architecture",
+  "tenant_id",
+  "column_break_is_sleepy",
+  "is_sleepy",
+  "section_break_current",
+  "current_metal_server",
+  "column_break_current_memory",
+  "current_memory_mib",
+  "column_break_current_disk",
+  "current_disk_mib",
+  "settings_section",
+  "sleepy_vm_overcommit_factor",
+  "is_pool_known_full",
+  "column_break_dedicated",
+  "use_dedicated_sleepy_vm_hosts",
+  "is_affinity_applied",
+  "column_break_affinity_matching",
+  "affinity_matching",
+  "placement_rules_section",
+  "placement_rules",
+  "hosts_section",
+  "hosts"
+ ],
+ "fields": [
+  {
+   "fieldname": "decision_section",
+   "fieldtype": "Section Break",
+   "label": "Decision"
+  },
+  {
+   "fieldname": "result",
+   "fieldtype": "Select",
+   "label": "Result",
+   "read_only": 1,
+   "options": "\nselected\nout_of_capacity\nplacement_busy\naffinity_unsatisfied\nerror",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "selected_metal_server",
+   "fieldtype": "Data",
+   "label": "Selected Metal Server",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "virtual_machine",
+   "fieldtype": "Data",
+   "label": "Virtual Machine",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "column_break_strategy",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "action",
+   "fieldtype": "Select",
+   "label": "Action",
+   "read_only": 1,
+   "options": "\ncreate\nresize\nmigration",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "strategy",
+   "fieldtype": "Data",
+   "label": "Strategy",
+   "read_only": 1
+  },
+  {
+   "fieldname": "requested_metal_server",
+   "fieldtype": "Data",
+   "label": "Requested Metal Server",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_duration",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "duration_ms",
+   "fieldtype": "Int",
+   "label": "Duration (ms)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "attempt_count",
+   "fieldtype": "Int",
+   "label": "Attempts",
+   "read_only": 1
+  },
+  {
+   "fieldname": "probe_count",
+   "fieldtype": "Int",
+   "label": "Probes",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_error",
+   "fieldtype": "Section Break",
+   "depends_on": "error_message"
+  },
+  {
+   "fieldname": "error_message",
+   "fieldtype": "Small Text",
+   "label": "Error Message",
+   "read_only": 1
+  },
+  {
+   "fieldname": "virtual_machine_section",
+   "fieldtype": "Section Break",
+   "label": "Virtual Machine"
+  },
+  {
+   "fieldname": "cpu_millicores",
+   "fieldtype": "Int",
+   "label": "CPU (Millicores)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "memory_mib",
+   "fieldtype": "Int",
+   "label": "Memory (MiB)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "disk_mib",
+   "fieldtype": "Int",
+   "label": "Disk (MiB)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_architecture",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "architecture",
+   "fieldtype": "Data",
+   "label": "Architecture",
+   "read_only": 1
+  },
+  {
+   "fieldname": "tenant_id",
+   "fieldtype": "Int",
+   "label": "Tenant ID",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_is_sleepy",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "is_sleepy",
+   "fieldtype": "Check",
+   "label": "Is Sleepy",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_current",
+   "fieldtype": "Section Break",
+   "depends_on": "eval:doc.action=='resize'"
+  },
+  {
+   "fieldname": "current_metal_server",
+   "fieldtype": "Data",
+   "label": "Current Metal Server",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_current_memory",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "current_memory_mib",
+   "fieldtype": "Int",
+   "label": "Current Memory (MiB)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_current_disk",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "current_disk_mib",
+   "fieldtype": "Int",
+   "label": "Current Disk (MiB)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "settings_section",
+   "fieldtype": "Section Break",
+   "label": "Settings and Rules",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "sleepy_vm_overcommit_factor",
+   "fieldtype": "Float",
+   "label": "Sleepy VM Overcommit Factor",
+   "read_only": 1
+  },
+  {
+   "fieldname": "is_pool_known_full",
+   "fieldtype": "Check",
+   "label": "Is Pool Known Full",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_dedicated",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "use_dedicated_sleepy_vm_hosts",
+   "fieldtype": "Check",
+   "label": "Use Dedicated Sleepy VM Hosts",
+   "read_only": 1
+  },
+  {
+   "fieldname": "is_affinity_applied",
+   "fieldtype": "Check",
+   "label": "Is Affinity Applied",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_affinity_matching",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "affinity_matching",
+   "fieldtype": "Select",
+   "label": "Affinity Matching",
+   "read_only": 1,
+   "options": "\nEnforced\nPreferred"
+  },
+  {
+   "fieldname": "placement_rules_section",
+   "fieldtype": "Section Break",
+   "label": "Placement Rules",
+   "collapsible": 1,
+   "depends_on": "placement_rules"
+  },
+  {
+   "fieldname": "placement_rules",
+   "fieldtype": "Code",
+   "label": "Placement Rules",
+   "read_only": 1,
+   "options": "JSON"
+  },
+  {
+   "fieldname": "hosts_section",
+   "fieldtype": "Section Break",
+   "label": "Hosts"
+  },
+  {
+   "fieldname": "hosts",
+   "fieldtype": "Table",
+   "label": "Hosts",
+   "options": "Placement Decision Trace Host",
+   "read_only": 1
+  }
+ ],
+ "is_virtual": 1,
+ "links": [],
+ "modified": "2026-12-14 12:00:00",
+ "modified_by": "Administrator",
+ "module": "VM",
+ "name": "Placement Decision Trace",
+ "owner": "Administrator",
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "in_create": 1,
+ "permissions": [
+  {
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "role": "System Manager"
+  }
+ ],
+ "title_field": "virtual_machine"
+}
