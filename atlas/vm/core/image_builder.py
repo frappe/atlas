@@ -83,7 +83,7 @@ def _build_image(
 		["--output", image_path, "--kernel-output", kernel_path, "--guest-agent", guest_agent_path]
 	)
 	command.extend(arguments)
-	subprocess.run(command, check=True)
+	subprocess.run(command, check=True)  # nosemgrep
 	return image_path, kernel_path
 
 

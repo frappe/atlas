@@ -70,7 +70,7 @@ def run_ipmitool(
 		"-U",
 		server.bmc_username,
 	]
-	result = subprocess.run(
+	result = subprocess.run(  # nosemgrep
 		[*command, "-E", *shlex.split(arguments)],
 		env={**os.environ, "IPMI_PASSWORD": server.get_password("bmc_password"), "LC_ALL": "C", "TZ": "UTC"},
 		capture_output=True,

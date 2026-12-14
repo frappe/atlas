@@ -1,0 +1,24 @@
+# Semgrep's default ignores, which a .semgrepignore file replaces.
+node_modules/
+build/
+dist/
+vendor/
+.env/
+.venv/
+.tox/
+*.min.js
+.npm/
+.yarn/
+test/
+tests/
+*_test.go
+.semgrep
+.semgrep_logs/
+
+# Code that runs on hosts, in guest VMs or in CI, not in the Frappe app.
+.github/
+metal/
+scripts/
+services/
+atlas/vm/scripts/
+atlas/simulator/
