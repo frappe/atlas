@@ -28,6 +28,7 @@ The module path is `github.com/frappe/atlas/metal`. Run Go commands from `metal/
 |---|---|
 | [vm](internal/vm/SPEC.md) | VM manager, records, and host service interfaces. |
 | [vm/migration](internal/vm/migration/SPEC.md) | Live migration and its transport. |
+| [vm/pinning](internal/vm/pinning/SPEC.md) | CPU allocation strategies and their hard rules. |
 | [firecracker](internal/firecracker/SPEC.md) | Firecracker runtime and warm starts. |
 | [api](internal/api/SPEC.md) | Thin HTTP handlers. |
 | [host](internal/host/SPEC.md) | Host synchronization and capacity. |
@@ -56,6 +57,7 @@ The module path is `github.com/frappe/atlas/metal`. Run Go commands from `metal/
 | `vm/migration` | vm, storage, platform |
 | `network/traffic` | cilium eBPF |
 | `host/topology` | standard library only |
+| `vm/pinning` | host/topology |
 | `api`, `vm`, `vm/migration`, `reconciler`, `storage`, `firecracker` | telemetry |
 | `telemetry/system` | telemetry, platform |
 
