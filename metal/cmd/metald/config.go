@@ -14,7 +14,6 @@ import (
 
 	"github.com/frappe/atlas/metal/internal/firecracker"
 	"github.com/frappe/atlas/metal/internal/host"
-	"github.com/frappe/atlas/metal/internal/vm/pinning"
 )
 
 type options struct {
@@ -71,8 +70,7 @@ type trafficMonitorOptions struct {
 
 // pinningOptions configures CPU pinning.
 type pinningOptions struct {
-	enabled  bool
-	strategy pinning.Strategy
+	enabled bool
 }
 
 const defaultConfigPath = "/var/lib/metal/metald.toml"
@@ -87,7 +85,6 @@ func defaultOptions() options {
 		wireGuardName:      "wg0",
 		mesh:               meshOptions{enabled: true, binaryPath: "/usr/local/bin/atlas-wg-mesh"},
 		trafficMonitor:     trafficMonitorOptions{enabled: true},
-		pinning:            pinningOptions{strategy: pinning.Greedy{}},
 		migration:          migrationOptions{finalDeltaMiB: 512, transferPort: 9002},
 		coordinationListen: "127.0.0.1:9001",
 		configFile:         defaultConfigPath,
@@ -197,8 +194,7 @@ type migrationFile struct {
 }
 
 type pinningFile struct {
-	Enabled  *bool  `toml:"enabled"`
-	Strategy string `toml:"strategy"`
+	Enabled *bool `toml:"enabled"`
 }
 
 type capacityFile struct {
@@ -282,13 +278,6 @@ func applyFile(resolvedOptions *options, path string) error {
 		return fmt.Errorf("config %s: capacity reserves must not be negative, and reserved_storage_percent must be at most 100", path)
 	}
 	overlayBool(&resolvedOptions.pinning.enabled, fc.Pinning.Enabled)
-	if fc.Pinning.Strategy != "" {
-		strategy, err := pinning.NewStrategy(fc.Pinning.Strategy)
-		if err != nil {
-			return fmt.Errorf("config %s: pinning.strategy: %w", path, err)
-		}
-		resolvedOptions.pinning.strategy = strategy
-	}
 	overlay(&resolvedOptions.tls.caFile, fc.TLS.CAFile)
 	overlay(&resolvedOptions.tls.certificateFile, fc.TLS.CertificateFile)
 	overlay(&resolvedOptions.tls.privateKeyFile, fc.TLS.PrivateKeyFile)

@@ -61,16 +61,6 @@ type Strategy interface {
 	Allocate(request Request) (Allocation, error)
 }
 
-// NewStrategy returns the strategy called name. A new strategy adds one case.
-func NewStrategy(name string) (Strategy, error) {
-	switch name {
-	case "greedy":
-		return Greedy{}, nil
-	default:
-		return nil, fmt.Errorf("unknown CPU allocation strategy %q", name)
-	}
-}
-
 // Allocate runs strategy and checks its result, so a caller never applies an unchecked allocation.
 func Allocate(strategy Strategy, request Request) (Allocation, error) {
 	allocation, err := strategy.Allocate(request)
