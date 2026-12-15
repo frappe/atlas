@@ -81,54 +81,34 @@ func (manager *Manager) allocateCPUs(ctx context.Context, starting *RuntimeMachi
 	return request, allocation, nil
 }
 
-// cpuPinningRequest builds the request from the VM records and the current pins. It takes no VM lock.
+// cpuPinningRequest builds the request from the VM records, the temporary VMs, the starting VM and the
+// current pins. It takes no VM lock.
 func (manager *Manager) cpuPinningRequest(ctx context.Context, starting *RuntimeMachine) (pinning.Request, error) {
+	startingID := ""
+	if starting != nil {
+		startingID = starting.ID
+	}
+
+	recorded, err := manager.recordedPinningVirtualMachines(ctx, startingID)
+	if err != nil {
+		return pinning.Request{}, err
+	}
+
+	temporaryMachines := manager.temporaryMachinesCopy()
+	temporary, err := manager.temporaryPinningVirtualMachines(ctx, temporaryMachines)
+	if err != nil {
+		return pinning.Request{}, err
+	}
+
 	configuration := manager.configuration.CPUPinning
 	request := pinning.Request{
 		Topology:          configuration.Topology,
 		ReservedCPUCount:  virtualCPUCount(configuration.ReservedCPUMillicores),
 		ReservedMemoryMiB: configuration.ReservedMemoryMiB,
+		VirtualMachines:   append(recorded, temporary...),
 	}
 
-	identifiers, err := manager.store.listIDs()
-	if err != nil {
-		return pinning.Request{}, err
-	}
-
-	for _, identifier := range identifiers {
-		if starting != nil && identifier == starting.ID {
-			continue
-		}
-
-		// An unreadable or incomplete record skips its VM, as List does.
-		information, err := manager.information(identifier)
-		if err != nil || !information.IsUsingCompute() {
-			continue
-		}
-
-		currentCPUs, err := manager.runtime.CPUPin(ctx, identifier)
-		if err != nil {
-			return pinning.Request{}, fmt.Errorf("read the CPU pin of VM %s: %w", identifier, err)
-		}
-		request.VirtualMachines = append(request.VirtualMachines, pinningVirtualMachine(information, currentCPUs))
-	}
-
-	// A temporary VM, such as a warm image build, has no records and runs in a pool, so it moves no
-	// other VM. Each pass counts it until it stops, so its pool shrinks when another VM needs CPUs.
-	temporaryMachines := manager.temporaryMachinesCopy()
-	for _, identifier := range slices.Sorted(maps.Keys(temporaryMachines)) {
-		virtualMachine, err := manager.specificationPinningVirtualMachine(ctx, identifier, temporaryMachines[identifier])
-		if err != nil {
-			return pinning.Request{}, err
-		}
-		virtualMachine.HasDedicatedCPUs = false
-		request.VirtualMachines = append(request.VirtualMachines, virtualMachine)
-	}
-
-	if starting == nil {
-		return request, nil
-	}
-	if _, isTemporary := temporaryMachines[starting.ID]; isTemporary {
+	if _, isTemporary := temporaryMachines[startingID]; starting == nil || isTemporary {
 		return request, nil
 	}
 
@@ -140,6 +120,52 @@ func (manager *Manager) cpuPinningRequest(ctx context.Context, starting *Runtime
 	request.VirtualMachines = append(request.VirtualMachines, virtualMachine)
 
 	return request, nil
+}
+
+// recordedPinningVirtualMachines returns each VM whose records say it uses compute, except skippedID.
+func (manager *Manager) recordedPinningVirtualMachines(ctx context.Context, skippedID string) ([]pinning.VirtualMachine, error) {
+	identifiers, err := manager.store.listIDs()
+	if err != nil {
+		return nil, err
+	}
+
+	var virtualMachines []pinning.VirtualMachine
+	for _, identifier := range identifiers {
+		if identifier == skippedID {
+			continue
+		}
+
+		// An unreadable or incomplete record skips its VM, as List does.
+		information, err := manager.information(identifier)
+		if err != nil || !information.IsUsingCompute() {
+			continue
+		}
+
+		currentCPUs, err := manager.runtime.CPUPin(ctx, identifier)
+		if err != nil {
+			return nil, fmt.Errorf("read the CPU pin of VM %s: %w", identifier, err)
+		}
+		virtualMachines = append(virtualMachines, pinningVirtualMachine(information, currentCPUs))
+	}
+
+	return virtualMachines, nil
+}
+
+// temporaryPinningVirtualMachines returns the temporary VMs, such as warm image builds. They have no
+// records and run in a pool, so they move no other VM. Each pass counts them until they stop, so their
+// pool shrinks when another VM needs CPUs.
+func (manager *Manager) temporaryPinningVirtualMachines(ctx context.Context, temporaryMachines map[string]Specification) ([]pinning.VirtualMachine, error) {
+	var virtualMachines []pinning.VirtualMachine
+	for _, identifier := range slices.Sorted(maps.Keys(temporaryMachines)) {
+		virtualMachine, err := manager.specificationPinningVirtualMachine(ctx, identifier, temporaryMachines[identifier])
+		if err != nil {
+			return nil, err
+		}
+		virtualMachine.HasDedicatedCPUs = false
+		virtualMachines = append(virtualMachines, virtualMachine)
+	}
+
+	return virtualMachines, nil
 }
 
 // temporaryMachinesCopy returns the temporary VMs, read under allocationMutex.
