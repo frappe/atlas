@@ -148,17 +148,16 @@ func (host *hostState) placeDedicated(virtualMachines []VirtualMachine) (Allocat
 	return allocation, inPool
 }
 
-// canKeep reports whether a VM's current CPUs are still free, distinct and on one node.
+// canKeep reports whether a VM's current CPUs are still online, free and distinct. A VM that spans
+// nodes keeps its CPUs too, so a newcomer never takes them.
 func (host *hostState) canKeep(virtualMachine VirtualMachine) bool {
 	if len(virtualMachine.CurrentCPUs) == 0 || len(virtualMachine.CurrentCPUs) != virtualMachine.VirtualCPUCount {
 		return false
 	}
 
-	nodeID, isKnown := host.nodeOf[virtualMachine.CurrentCPUs[0]]
 	seen := map[int]bool{}
 	for _, cpu := range virtualMachine.CurrentCPUs {
-		cpuNodeID, isOnline := host.nodeOf[cpu]
-		if !isKnown || !isOnline || cpuNodeID != nodeID || !host.isFree(cpu) || seen[cpu] {
+		if _, isOnline := host.nodeOf[cpu]; !isOnline || !host.isFree(cpu) || seen[cpu] {
 			return false
 		}
 		seen[cpu] = true
