@@ -35,7 +35,7 @@ Add a type in a new file that implements `Strategy`, and its tests. To use it, s
 
 `Greedy` is for testing. It keeps the hard rules but is not optimal.
 
-1. A VM with dedicated CPUs keeps its current pin when the CPUs are still free, distinct and on one node. When 2 VMs claim the same CPUs, the lower ID keeps them.
+1. A VM with dedicated CPUs keeps its current pin when the CPUs are still online, free and distinct, even across nodes. When 2 VMs claim the same CPUs, the lower ID keeps them.
 2. The other VMs with dedicated CPUs go largest first. Each takes one cache group, else one node, else the fewest nodes. Between candidates, it prefers a node where its memory fits, then a group or node that already has dedicated CPUs, then the leftmost. A VM that does not fit in the free CPUs runs in a pool, as a VM with shared CPUs.
 3. Inside a group, a VM takes whole cores from the left. An odd last CPU takes the free half of a split core first.
 4. Each node has one pool: every CPU of the node that no VM holds as dedicated, including the reserved CPUs.
