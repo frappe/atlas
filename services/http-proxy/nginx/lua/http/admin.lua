@@ -1,5 +1,5 @@
 local cjson = require("cjson.safe")
-local persist = require("persist")
+local sites_persist = require("sites_persist")
 local domains_http_persist = require("domains_http_persist")
 
 local sites = ngx.shared.sites
@@ -223,8 +223,8 @@ local function health()
 		entries = site_count,
 		sites = site_count,
 		domains = meta:get("domains_http_count") or 0,
-		last_dump = persist.last_dump(),
-		last_sites_dump = persist.last_dump(),
+		last_dump = sites_persist.last_dump(),
+		last_sites_dump = sites_persist.last_dump(),
 		last_domains_dump = domains_http_persist.last_dump(),
 	})
 end
@@ -236,7 +236,7 @@ if method == "GET" and uri == "/v1/healthz" then
 	return health()
 end
 if uri == "/v1/sites" then
-	return full_map(method, sites, persist, "body must be a JSON object of subdomain->address strings", false, "sites_count")
+	return full_map(method, sites, sites_persist, "body must be a JSON object of subdomain->address strings", false, "sites_count")
 end
 if uri == "/v1/domains" then
 	return full_map(method, domains_http, domains_http_persist, "body must be a JSON object of domain->address strings", true, "domains_http_count")
@@ -245,7 +245,7 @@ if uri == "/v1/sites/sync" then
 	if method ~= "POST" then
 		return send_json(405, { error = "method not allowed" })
 	end
-	return full_map("PUT", sites, persist, "body must be a JSON object of subdomain->address strings", false, "sites_count")
+	return full_map("PUT", sites, sites_persist, "body must be a JSON object of subdomain->address strings", false, "sites_count")
 end
 if uri == "/v1/domains/sync" then
 	if method ~= "POST" then
@@ -254,7 +254,7 @@ if uri == "/v1/domains/sync" then
 	return full_map("PUT", domains_http, domains_http_persist, "body must be a JSON object of domain->address strings", true, "domains_http_count")
 end
 if uri == "/v1/dump" and method == "POST" then
-	local dumped = persist.dump()
+	local dumped = sites_persist.dump()
 	return send_json(dumped and 200 or 500, { dumped = dumped })
 end
 
@@ -263,7 +263,7 @@ end
 local collection, key = uri:match("^/v1/(%a+)/(.+)$")
 if key and (collection == "sites" or collection == "domains") then
 	if collection == "sites" then
-		return one_mapping(method, sites, persist, key, "site", false, "sites_count")
+		return one_mapping(method, sites, sites_persist, key, "site", false, "sites_count")
 	end
 	return one_mapping(method, domains_http, domains_http_persist, key, "domain", true, "domains_http_count")
 end
