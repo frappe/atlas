@@ -3,6 +3,8 @@ local limit_req = require("resty.limit.req")
 local persist = require("persist")
 
 local TICK_SECONDS = 10
+-- A count of a tick that roll() missed expires.
+local COUNT_TTL_SECONDS = 4 * TICK_SECONDS
 -- Two minutes of buckets, so a late poll from the control daemon still finds every tick.
 local BUCKET_TTL_SECONDS = 120
 -- A throttled client goes through a leaky bucket of 20 requests a second with a burst of 40.
@@ -132,12 +134,15 @@ function abuse.get_throttles()
 	return result
 end
 
--- Count one event of a kind, such as "bot_scan", for the client. The control daemon decides on a block or a throttle.
+-- Count one event of a kind, such as "bot_scan", for the client in the key of the current tick.
+-- The control daemon decides on a block or a throttle.
 function abuse.count(kind)
-	counts:incr(kind .. "|" .. abuse.get_client_key(), 1, 0)
+	local tick = math.floor(ngx.now() / TICK_SECONDS)
+	counts:incr(tick .. "|" .. kind .. "|" .. abuse.get_client_key(), 1, 0, COUNT_TTL_SECONDS)
 end
 
--- Move the counts of the tick that just ended into its bucket, then wait for the next tick boundary.
+-- Move the counts of the tick before the last one into its bucket, then wait for the next tick boundary.
+-- No worker counts into that tick any more, so a worker with a late clock cannot lose an event.
 local function roll(premature)
 	if premature then
 		return
@@ -145,19 +150,21 @@ local function roll(premature)
 	ngx.update_time()
 	ngx.timer.at(TICK_SECONDS - ngx.now() % TICK_SECONDS, roll)
 
+	local tick = math.floor(ngx.now() / TICK_SECONDS) - 2
+	local prefix = tick .. "|"
 	local bucket = {}
 	for _, key in ipairs(counts:get_keys(0)) do
-		local count = counts:get(key)
-		if count then
-			local kind, client = key:match("^([^|]+)|(.+)$")
-			bucket[kind] = bucket[kind] or {}
-			bucket[kind][client] = count
-			if counts:incr(key, -count) == 0 then
-				counts:delete(key)
+		if key:sub(1, #prefix) == prefix then
+			local count = counts:get(key)
+			counts:delete(key)
+			if count then
+				local kind, client = key:sub(#prefix + 1):match("^([^|]+)|(.+)$")
+				bucket[kind] = bucket[kind] or {}
+				bucket[kind][client] = count
 			end
 		end
 	end
-	buckets:set(math.floor(ngx.now() / TICK_SECONDS) - 1, cjson.encode(bucket), BUCKET_TTL_SECONDS)
+	buckets:set(tick, cjson.encode(bucket), BUCKET_TTL_SECONDS)
 end
 
 -- One worker rolls the counts, so each tick has one bucket.

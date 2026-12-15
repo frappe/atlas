@@ -387,7 +387,7 @@ def test_abuse_events_reach_a_bucket_and_a_block_rejects_the_client():
 	set_site("acme", VM_A)
 	assert fetch("acme", "/.env")[0] == 200
 	assert fetch("nope")[0] == 404
-	time.sleep(11)  # one bucket tick
+	time.sleep(21)  # OpenResty writes the bucket of a tick 2 ticks later
 
 	_, buckets = admin("GET", "/v1/abuse/buckets")
 	counts = [bucket["counts"] for bucket in json.loads(buckets)]
@@ -410,7 +410,7 @@ def test_a_block_removed_by_a_full_map_forgets_the_events_of_the_client():
 	"""A snapshot replaces the complete block map, and each removed client loses the events from before its block."""
 	set_site("acme", VM_A)
 	assert fetch("acme", "/.env")[0] == 200
-	time.sleep(11)  # one bucket tick
+	time.sleep(21)  # OpenResty writes the bucket of a tick 2 ticks later
 	_, buckets = admin("GET", "/v1/abuse/buckets")
 	(client,) = {key for bucket in json.loads(buckets) for key in bucket["counts"].get("bot_scan", {})}
 
@@ -425,7 +425,7 @@ def test_a_throttled_client_is_delayed_and_then_refused_past_the_burst():
 	"""The leaky bucket admits 20 requests a second with a burst of 40, so 80 parallel requests see a 429."""
 	set_site("acme", VM_A)
 	assert fetch("acme")[0] == 200
-	time.sleep(11)  # one bucket tick
+	time.sleep(21)  # OpenResty writes the bucket of a tick 2 ticks later
 	_, buckets = admin("GET", "/v1/abuse/buckets")
 	(client,) = {key for bucket in json.loads(buckets) for key in bucket["counts"].get("2xx", {})}
 	statuses = []
