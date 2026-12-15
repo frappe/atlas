@@ -4,7 +4,7 @@
 
 ## Purpose
 
-The HTTP proxy is a regional cluster of 1 to 5 VMs. Each node routes site traffic to site VMs over IPv6 and keeps a copy of the route maps.
+The HTTP proxy is a regional cluster of 1 to 5 VMs. Each node routes site traffic to site VMs over IPv6 and keeps a copy of the route maps and the blocked clients.
 
 ## Layout
 

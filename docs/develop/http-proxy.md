@@ -23,6 +23,7 @@ Read the [component specification](../../services/http-proxy/SPEC.md) for interf
 control/
   proxy_control/
     main.py                 FastAPI map API and startup wiring.
+    abuse.py                Block or throttle clients that pass the abuse limits.
     config.py               Read /etc/atlas/proxy-control.toml.
     apply.py                The proxy-control command.
     certificates.py         Validate and install wildcard certificates.

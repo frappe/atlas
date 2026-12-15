@@ -1,6 +1,6 @@
 # Control daemon
 
-The control daemon manages the site and custom-domain maps for one regional proxy cluster. Atlas writes node settings and peer addresses to `/etc/atlas/proxy-control.toml`.
+The control daemon manages the site and custom-domain maps and the abuse blocks for one regional proxy cluster. Atlas writes node settings and peer addresses to `/etc/atlas/proxy-control.toml`.
 
 The daemon listens only on `127.0.0.1:9000`. OpenResty exposes it at `https://<control.domain>/` with the regional wildcard certificate. `atlas-proxy-control.socket` keeps the port open while the daemon restarts. Without systemd socket activation, the daemon binds the port itself.
 
@@ -12,7 +12,7 @@ Every public route except the health and documentation routes needs a Bearer cre
 
 A token needs a trusted issuer, the Proxy audience, a `sub` claim, and a `scope` claim. The daemon reads the authority from the signed `scope` and `constraints` claims and not from the subject. A `tenant` claim makes the token an Atlas API credential, and the daemon refuses it.
 
-The `scope` claim selects the permitted resources. Use `site:*` for the site map, `domain:*` for the custom-domain map, or `*` for all resources. The cluster status route needs `*`. Use a space between two scopes, such as `site:* domain:*`.
+The `scope` claim selects the permitted resources. Use `site:*` for the site map, `domain:*` for the custom-domain map, or `*` for all resources. The cluster status and block routes need `*`. Use a space between two scopes, such as `site:* domain:*`.
 
 The optional `constraints` claim limits the names inside a resource. Use the `site` key, the `domain` key, or both. Each key holds 1 or more of these fields:
 
@@ -50,6 +50,25 @@ Internal routes use the `X-Atlas-Cluster-Password` header and are not part of th
 The cluster elects one leader and keeps route maps on all available nodes. See the [high-availability design](high-availability.md) for elections, writes, recovery, and DNS behavior.
 
 Each successful route change returns `X-Atlas-Proxy-Generation`. `GET /v1/cluster/status` returns the local node ID, role, leader, term, generation, member count, and readiness state.
+
+## Abuse protection
+
+The daemon reads the abuse counts of its local OpenResty and decides which clients to block or throttle. See [abuse protection](openresty.md#abuse-protection) for the events and limits.
+
+A block is a cluster change, like a route change. The leader sends the client and the abuse kind to every node, and each node adds the block to its OpenResty. A node that was unavailable gets the block from the leader snapshot. If the cluster has no leader, the daemon blocks the client on its own node and sends the block to the cluster again at its next read, 65 seconds later.
+
+A throttle applies only to the node that found the client.
+
+To find and remove a block on every node:
+
+```sh
+curl -H "Authorization: Bearer $ATLAS_PROXY_CONTROL_TOKEN" "$ATLAS_PROXY_CONTROL_URL/v1/blocks"
+curl -H "Authorization: Bearer $ATLAS_PROXY_CONTROL_TOKEN" -X DELETE "$ATLAS_PROXY_CONTROL_URL/v1/blocks/203.0.113.7"
+```
+
+When a block is removed, each node also deletes the abuse counts of that client. Thus the daemon does not block the client again for the events from before its block. A block that a leader snapshot removes also deletes the counts.
+
+A client is an IPv4 address, or an IPv6 `/64` with 4 groups and no shortening, such as `2001:db8:0:1::/64`. Use the form that `GET /v1/blocks` returns.
 
 ## API reference
 
