@@ -423,6 +423,18 @@ def test_a_block_removed_by_a_full_map_forgets_the_events_of_the_client():
 	assert fetch("acme")[0] == 200
 
 
+def test_a_gateway_error_does_not_count_as_a_5xx_of_the_site():
+	"""vm-bad sends data that is not HTTP, so the 502 comes from nginx and not from the site."""
+	set_site("garbage", VM_BAD)
+	assert fetch("garbage", extra=["--max-time", "8"])[0] >= 500
+	time.sleep(21)  # OpenResty writes the bucket of a tick 2 ticks later
+
+	_, buckets = admin("GET", "/v1/abuse/buckets")
+	counts = [bucket["counts"] for bucket in json.loads(buckets)]
+	assert any(bucket.get("2xx") for bucket in counts)
+	assert not any(bucket.get("5xx") for bucket in counts)
+
+
 def test_a_throttled_client_is_delayed_and_then_refused_past_the_burst():
 	"""The leaky bucket admits 20 requests a second with a burst of 40, so 80 parallel requests see a 429."""
 	set_site("acme", VM_A)
