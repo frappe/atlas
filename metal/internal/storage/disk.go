@@ -11,6 +11,7 @@ import (
 	"time"
 
 	platform "github.com/frappe/atlas/metal/internal/platform"
+	"github.com/frappe/atlas/metal/internal/vm"
 )
 
 const (
@@ -107,6 +108,11 @@ func (store *VirtualMachineStore) PrepareRootFileSystem(ctx context.Context, req
 	}
 
 	return store.provisionDisk(ctx, request)
+}
+
+// EnsureImage imports a boot image that the host does not have yet.
+func (store *VirtualMachineStore) EnsureImage(ctx context.Context, image vm.Image) error {
+	return store.images.EnsureImage(ctx, image)
 }
 
 // HasDisk reports whether the VM already has a disk.

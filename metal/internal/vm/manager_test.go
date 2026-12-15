@@ -297,10 +297,21 @@ type fakeStorage struct {
 	releases     int
 	releaseError error
 	onDiskUsage  func()
+	imports      int
+	onImport     func()
+	importError  error
 }
 
 func (storage *fakeStorage) HasDisk(context.Context, string) (bool, error) {
 	return storage.hasDisk, nil
+}
+
+func (storage *fakeStorage) EnsureImage(context.Context, Image) error {
+	storage.imports++
+	if storage.onImport != nil {
+		storage.onImport()
+	}
+	return storage.importError
 }
 
 func (storage *fakeStorage) DiskUsage(context.Context, string) (DiskUsage, error) {
