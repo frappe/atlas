@@ -12,7 +12,7 @@ class _MemoryMappings:
 	"""Store maps without OpenResty."""
 
 	def __init__(self):
-		self.values = {"sites": {}, "domains": {}}
+		self.values = {"sites": {}, "domains": {}, "blocks": {}}
 
 	async def get(self, kind):
 		return dict(self.values[kind])
@@ -63,7 +63,11 @@ def test_a_mutation_with_the_wrong_value_type_changes_nothing():
 
 
 def test_health_needs_openresty_to_hold_every_kind_of_route_in_the_state():
-	state = {"sites": {"erp": "2001:db8::1"}, "domains": {"www.example.com": "2001:db8::2"}}
+	state = {
+		"sites": {"erp": "2001:db8::1"},
+		"domains": {"www.example.com": "2001:db8::2"},
+		"blocks": {"203.0.113.7": "bot_scan"},
+	}
 
 	assert RouteState.has_routes({}, {"sites": 0, "domains": 0})
 	assert not RouteState.has_routes(state, {"sites": 1, "domains": 0})
@@ -86,6 +90,33 @@ def test_changed_maps_reach_the_files_that_openresty_loads(tmp_path):
 	assert json.loads((tmp_path / "map.json").read_text()) == {"erp": "::1"}
 	assert json.loads((tmp_path / "domains.json").read_text()) == {"shop.example.com": "::2"}
 	assert json.loads((tmp_path / "sni.json").read_text()) == {"shop.example.com": "::2"}
+
+
+def test_blocks_reach_openresty_and_the_file_that_it_loads(tmp_path):
+	mappings = _MemoryMappings()
+	routes = RouteState(mappings, {"blocks": (tmp_path / "blocked.json",)})
+	state = {}
+
+	async def run():
+		await routes.apply(
+			state, Mutation(kind="blocks", action="update", key="203.0.113.7", value="bot_scan")
+		)
+		await routes.apply(state, Mutation(kind="blocks", action="update", key="203.0.113.8", value="4xx"))
+		await routes.apply(state, Mutation(kind="blocks", action="delete", key="203.0.113.8"))
+		await routes.write_changed_maps()
+
+	asyncio.run(run())
+	assert mappings.values["blocks"] == {"203.0.113.7": "bot_scan"}
+	assert json.loads((tmp_path / "blocked.json").read_text()) == {"203.0.113.7": "bot_scan"}
+
+
+def test_a_restore_replaces_the_blocks_in_openresty():
+	mappings = _MemoryMappings()
+	mappings.values["blocks"] = {"203.0.113.9": "bot_scan"}
+
+	asyncio.run(RouteState(mappings, {}).restore({"blocks": {"203.0.113.7": "4xx"}}))
+
+	assert mappings.values["blocks"] == {"203.0.113.7": "4xx"}
 
 
 def test_a_map_written_while_openresty_answers_is_written_again(tmp_path):

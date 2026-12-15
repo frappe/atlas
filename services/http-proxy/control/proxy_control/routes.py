@@ -11,10 +11,12 @@ from fastapi import HTTPException
 from .mappings import MappingStore
 
 ROUTE_KINDS = ("sites", "domains")
+KINDS = (*ROUTE_KINDS, "blocks")
 # OpenResty loads these files when it starts. The stream file is for custom-domain TLS.
 MAP_FILES = {
 	"sites": (Path("/var/lib/nginx/map.json"),),
 	"domains": (Path("/var/lib/nginx/domains-http-map.json"), Path("/var/lib/nginx/sni-map.json")),
+	"blocks": (Path("/var/lib/nginx/blocked.json"),),
 }
 MAP_FILE_INTERVAL_SECONDS = 1.0
 
@@ -22,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 
 class RouteState:
-	"""Replicate the site and domain maps that OpenResty serves."""
+	"""Replicate the site and domain maps and the blocked clients that OpenResty serves."""
 
 	def __init__(self, mappings: MappingStore, map_files: dict[str, tuple[Path, ...]] = MAP_FILES):
 		self.mappings = mappings
@@ -31,7 +33,7 @@ class RouteState:
 		self.changed_kinds: set[str] = set()
 
 	async def initial_state(self) -> dict[str, Any]:
-		return {kind: await self.mappings.get(kind) for kind in ROUTE_KINDS}
+		return {**{kind: await self.mappings.get(kind) for kind in ROUTE_KINDS}, "blocks": {}}
 
 	def is_serving(self) -> bool:
 		# The OpenResty health check owns traffic health. The proxy places nothing on a member.
@@ -41,10 +43,10 @@ class RouteState:
 		return mutation
 
 	async def restore(self, state: dict[str, Any]) -> None:
-		for kind in ROUTE_KINDS:
+		for kind in KINDS:
 			await self.mappings.replace(kind, state.get(kind, {}))
 		self.state = state
-		self.changed_kinds.update(ROUTE_KINDS)
+		self.changed_kinds.update(KINDS)
 
 	async def apply(self, state: dict[str, Any], mutation: Mutation) -> dict[str, object]:
 		self.state = state
@@ -59,7 +61,7 @@ class RouteState:
 
 			if mutation.action == "update":
 				if not isinstance(mutation.value, str):
-					raise HTTPException(status_code=400, detail="a route update needs one address")
+					raise HTTPException(status_code=400, detail="an update needs one string value")
 				body = await self.mappings.update(mutation.kind, mutation.key, mutation.value)
 				state.setdefault(mutation.kind, {})[mutation.key] = mutation.value
 				return body

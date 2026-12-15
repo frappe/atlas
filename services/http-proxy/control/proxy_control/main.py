@@ -103,6 +103,7 @@ app = FastAPI(
 		{"name": "Health", "description": "Use these routes for liveness and readiness checks."},
 		{"name": "Sites", "description": "Route wildcard subdomains to backend IPv6 addresses."},
 		{"name": "Domains", "description": "Route custom domains to backend IPv6 addresses."},
+		{"name": "Blocks", "description": "Read and remove the abuse blocks of every node."},
 	],
 )
 ControlAuthorization = Annotated[Authorization, Depends(auth.require_request)]
@@ -277,6 +278,36 @@ async def delete_domain(
 ) -> Response:
 	authorization.require("domain", "delete", domain)
 	result = await cluster.mutate(Mutation(kind="domains", action="delete", key=domain))
+	return Response(
+		status_code=status.HTTP_204_NO_CONTENT,
+		headers={"X-Atlas-Proxy-Generation": str(result.generation)},
+	)
+
+
+@app.get(
+	"/v1/blocks",
+	tags=["Blocks"],
+	summary="List blocked clients",
+	description="Read each blocked client with the abuse kind that blocked it. Example: `203.0.113.7` blocked for `bot_scan`.",
+)
+async def get_blocks(authorization: ControlAuthorization) -> dict[str, str]:
+	authorization.require("block", "read")
+	return cluster.snapshot.state.get("blocks", {})
+
+
+@app.delete(
+	"/v1/blocks/{client:path}",
+	tags=["Blocks"],
+	status_code=status.HTTP_204_NO_CONTENT,
+	summary="Remove a block",
+	description="Unblock one client on every node. This succeeds when the client is not blocked.",
+)
+async def delete_block(
+	client: Annotated[str, Path(description="An IPv4 address, or an IPv6 /64 such as `2001:db8:0:1::/64`.")],
+	authorization: ControlAuthorization,
+) -> Response:
+	authorization.require("block", "delete")
+	result = await cluster.mutate(Mutation(kind="blocks", action="delete", key=client))
 	return Response(
 		status_code=status.HTTP_204_NO_CONTENT,
 		headers={"X-Atlas-Proxy-Generation": str(result.generation)},

@@ -46,6 +46,7 @@ function abuse.reject()
 	return ngx.exit(ngx.HTTP_FORBIDDEN)
 end
 
+-- The control daemon replicates each block to every node and writes blocked.json.
 function abuse.block(key, reason)
 	local ok, err, forcible = blocked:set(key, reason)
 	if not ok then

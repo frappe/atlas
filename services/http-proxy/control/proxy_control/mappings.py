@@ -3,6 +3,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from .abuse import is_client_key
 from .client import REQUEST_TIMEOUT_SECONDS, ProxyClient
 
 # OpenResty took 5.6 s to replace 1,000,000 routes under traffic. A leader snapshot
@@ -12,7 +13,7 @@ REDIRECT_URL = re.compile(r"https?://[^/?#\x00-\x20\x7f]+[^\x00-\x20\x7f]*")
 
 
 class MappingStore:
-	"""Manage OpenResty maps."""
+	"""Manage the OpenResty maps: sites and domains map to an address, blocked clients to the reason."""
 
 	def __init__(
 		self,
@@ -45,11 +46,14 @@ class MappingStore:
 			"PUT", f"/v1/{kind}", self._without_reserved(kind, values), FULL_MAP_TIMEOUT_SECONDS
 		)
 
-	async def update(self, kind: str, key: str, address: str) -> dict[str, Any]:
+	async def update(self, kind: str, key: str, value: str) -> dict[str, Any]:
 		self._validate_kind(kind)
 		self._validate_key(kind, key)
-		self._validate_address(kind, address)
-		return await self._forward("PATCH", f"/v1/{kind}/{key}", {"address": address})
+		if kind == "blocks":
+			return await self._forward("PUT", f"/v1/blocks/{key}", {"reason": value})
+
+		self._validate_address(kind, value)
+		return await self._forward("PATCH", f"/v1/{kind}/{key}", {"address": value})
 
 	async def delete(self, kind: str, key: str) -> None:
 		self._validate_kind(kind)
@@ -68,6 +72,12 @@ class MappingStore:
 		return self._without_reserved(kind, values)
 
 	def _validate_key(self, kind: str, key: str) -> None:
+		if kind == "blocks" and not is_client_key(key):
+			raise HTTPException(
+				status_code=422,
+				detail=f"{key} is not an IPv4 address or an IPv6 /64 such as 2001:db8:0:1::/64",
+			)
+
 		if self.is_reserved(kind, key):
 			raise HTTPException(status_code=409, detail=f"{key} is reserved for the proxy control daemon")
 
@@ -121,7 +131,7 @@ class MappingStore:
 		return response_body if isinstance(response_body, dict) else {}
 
 	def _validate_kind(self, kind: str) -> None:
-		if kind not in {"sites", "domains"}:
+		if kind not in {"sites", "domains", "blocks"}:
 			raise HTTPException(status_code=404, detail="mapping type not found")
 
 	def _is_map(self, body: Any) -> bool:
