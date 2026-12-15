@@ -90,6 +90,18 @@ func TestDedicatedVMKeepsItsCurrentCPUs(t *testing.T) {
 	requireCPUs(t, allocation, "a", 12, 13)
 }
 
+// TestDedicatedVMThatSpansNodesKeepsItsCPUs checks that a running VM pinned across nodes keeps its CPUs
+// when a larger VM starts, so the newcomer goes to a pool instead of the running VM.
+func TestDedicatedVMThatSpansNodesKeepsItsCPUs(t *testing.T) {
+	running := dedicatedVM("a", 10)
+	running.CurrentCPUs = []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}
+
+	allocation := mustAllocate(t, twoNodeHost(), 2, running, dedicatedVM("b", 12))
+
+	requireCPUs(t, allocation, "a", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
+	requireCPUs(t, allocation, "b", 10, 11, 12, 13, 14, 15)
+}
+
 // TestDedicatedVMsWithClashingCPUsGetSeparateCPUs checks that when 2 VMs claim the same current CPUs,
 // the lower ID keeps them and the other gets new CPUs.
 func TestDedicatedVMsWithClashingCPUsGetSeparateCPUs(t *testing.T) {
