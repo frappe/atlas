@@ -284,16 +284,11 @@ func (service *Service) capacityOf(ctx context.Context, virtualMachines []vm.Inf
 	reservedCPUMillicores, committedMemoryMiB, provisionedStorageMiB := service.reserve.CPUMillicores, service.reserve.MemoryMiB, 0
 	for _, information := range virtualMachines {
 		provisionedStorageMiB += information.DiskMiB
-		if !isUsingCompute(information) {
+		if !information.IsUsingCompute() {
 			continue
 		}
 
-		cpuMillicores := information.CPUMillicores
-		if information.CPUBurst.IsBurstable {
-			// The limiter holds a busy burstable VM to its baseline.
-			cpuMillicores = information.CPUBurst.BaselineCPUMillicores
-		}
-		reservedCPUMillicores += cpuMillicores
+		reservedCPUMillicores += information.CommittedCPUMillicores()
 		committedMemoryMiB += information.MemoryMiB
 	}
 
@@ -342,18 +337,4 @@ func (service *Service) capacityOf(ctx context.Context, virtualMachines []vm.Inf
 		capacity.AvailableCPUMillicores, capacity.AvailableMemoryMiB, capacity.AvailableStorageMiB = 0, 0, 0
 	}
 	return capacity, nil
-}
-
-// isUsingCompute reports whether a VM holds, or is about to hold, its CPU and memory.
-// A guest touches its memory lazily, so the host reports less than it holds.
-func isUsingCompute(information vm.Information) bool {
-	switch {
-	case information.State == vm.StateRunning || information.State == vm.StatePaused:
-		return true
-	case information.SleepState != vm.SleepStateAwake:
-		// A sleeping VM is stopped and frees its CPU and memory.
-		return false
-	default:
-		return information.DesiredState == vm.StateRunning || information.DesiredState == vm.StatePaused
-	}
 }

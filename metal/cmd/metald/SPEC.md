@@ -29,7 +29,7 @@ The default path is `/var/lib/metal/metald.toml`. A missing default file is perm
 `main.go` starts services in this order:
 
 1. Configuration, TLS credentials, and the control and coordination listeners.
-2. Directories, [patches](../../../docs/develop/metal.md#change-stored-state-with-a-patch), systemd, storage stores, and the WireGuard manager.
+2. Directories, [patches](../../../docs/develop/metal.md#change-stored-state-with-a-patch), the [host topology](../../internal/host/topology/SPEC.md) and the CPU pinning config, systemd, storage stores, and the WireGuard manager.
 3. WG Mesh and the optional traffic monitor.
 4. Firecracker runtime, SSH session recovery, record validation, and the VM manager.
 5. Host service and reconcilers.
@@ -60,6 +60,7 @@ The default path is `/var/lib/metal/metald.toml`. A missing default file is perm
 | `firecracker.sockets_dir` | `/run/metal` | API socket links. |
 | `firecracker.cpu_template_file` | built-in host profile | Explicit CPU template JSON override. See [CPU templates](../../../docs/compute/cpu-templates.md). |
 | `firecracker.cpu_template_disabled` | `false` | Boot every VM without a CPU template. Atlas sets it from the Metal Server **Disable CPU Template** check. Cannot be set with `cpu_template_file`. |
+| `firecracker.cpu_pinning_enabled` | `false` | Pins VMs to host CPUs with the greedy strategy. Atlas sets it from the Metal Server **Enable CPU Pinning** check. See [CPU pinning](../../../docs/compute/runtime.md#cpu-pinning). |
 | `jailer.binary_path` | `/usr/bin/jailer` | Jailer binary. |
 | `zfs.pool` | `metal` | ZFS pool name. |
 | `wireguard.interface` | `wg0` | Underlay interface. |

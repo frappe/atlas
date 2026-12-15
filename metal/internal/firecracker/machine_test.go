@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -126,6 +127,9 @@ type stubUnits struct {
 	waits  int
 
 	killErr error
+
+	// pinWrites records each SetAllowedCPUs call.
+	pinWrites [][]int
 }
 
 type stubSerialBroker struct{}
@@ -208,6 +212,13 @@ func (s *stubUnits) Wait(ctx context.Context, _ string) (platform.Result, error)
 func (s *stubUnits) List(context.Context) ([]string, error)                   { return nil, nil }
 func (s *stubUnits) SetLimits(context.Context, string, platform.Limits) error { return nil }
 func (s *stubUnits) CPUQuota(context.Context, string) (int, error)            { return 0, nil }
+func (s *stubUnits) SetAllowedCPUs(_ context.Context, _ string, cpus []int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pinWrites = append(s.pinWrites, cpus)
+	return nil
+}
+func (s *stubUnits) AllowedCPUs(context.Context, string) ([]int, error) { return nil, nil }
 func (s *stubUnits) GetUsage(context.Context, string, string) (platform.SystemdUnitUsage, error) {
 	return platform.SystemdUnitUsage{}, nil
 }
@@ -595,5 +606,46 @@ func TestMetadataRefreshKeepsTheHostTime(t *testing.T) {
 	metadata := (<-documents)["latest"].(map[string]any)["meta-data"].(map[string]any)
 	if _, ok := metadata["host-time-unix-ms"]; !ok {
 		t.Fatalf("metadata = %v", metadata)
+	}
+}
+
+// recordingPinner records whether the unit was already active when the launch asked for a pin.
+type recordingPinner struct {
+	units         *migrationUnits
+	wasUnitActive []bool
+	err           error
+}
+
+// PinForStart implements CPUPinner.
+func (pinner *recordingPinner) PinForStart(context.Context, vm.RuntimeMachine) error {
+	pinner.wasUnitActive = append(pinner.wasUnitActive, pinner.units.active)
+	return pinner.err
+}
+
+// TestLaunchPinsBeforeTheUnitStarts checks that a launch pins the VM while its unit is still stopped,
+// so the guest runs on its CPUs from its first instruction, and that a failed pin still starts the VM
+// with its last pin cleared, because those CPUs may now belong to another VM.
+func TestLaunchPinsBeforeTheUnitStarts(t *testing.T) {
+	for _, pinError := range []error{nil, errors.New("no CPUs")} {
+		root, err := os.MkdirTemp("/tmp", "fc-pin-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(root) })
+		configuration := Config{MachinesDir: root, SocketsDir: filepath.Join(root, "sockets"), FirecrackerBin: filepath.Join(root, "binary")}
+		units := &migrationUnits{configuration: configuration, testing: t, handler: http.NotFoundHandler()}
+		runtime := NewRuntime(configuration, units, nil, nil, nil, &stubSerialBroker{}, nil, telemetry.NewRegistry(nil))
+		pinner := &recordingPinner{units: units, err: pinError}
+		runtime.SetCPUPinner(pinner)
+
+		err = runtime.prepareLaunch(t.Context(), vm.RuntimeMachine{ID: "vm-1", UserID: uint32(os.Getuid()), GroupID: uint32(os.Getgid())})
+
+		if err != nil || !slices.Equal(pinner.wasUnitActive, []bool{false}) || !units.active {
+			t.Fatalf("pin error %v: prepareLaunch() = %v, unit active at pin %v, active after %t; want one pin before the start, then a started unit",
+				pinError, err, pinner.wasUnitActive, units.active)
+		}
+		if wantClears := map[bool]int{true: 1, false: 0}[pinError != nil]; len(units.pinWrites) != wantClears || (wantClears == 1 && units.pinWrites[0] != nil) {
+			t.Fatalf("pin error %v: unit pin writes = %v, want %d clear", pinError, units.pinWrites, wantClears)
+		}
 	}
 }

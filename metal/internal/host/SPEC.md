@@ -41,7 +41,7 @@ The `host` package applies the controller-owned sets: WireGuard peers, image pol
 | Resource | Source |
 |---|---|
 | CPU total | Host CPU count × 1000 millicores. |
-| CPU available | Total minus the reserve and the `cpu_millicores` of each VM that runs, pauses or boots, floored at zero. A burstable VM counts its `baseline_cpu_millicores`. A sleeping VM holds no CPU. |
+| CPU available | Total minus the reserve and the committed CPU of each VM that uses compute, floored at zero. The [compute rules](../vm/SPEC.md#compute-rules) define both: a VM that runs, pauses or boots counts its `cpu_millicores`, a burstable VM its `baseline_cpu_millicores`, and a sleeping VM nothing. |
 | Memory available | The smaller of `MemAvailable` from `/proc/meminfo` and total memory minus the reserve and the `memory_mib` of each VM that runs, pauses or boots. A sleeping VM holds no memory. |
 | Storage available | The smaller of real ZFS free space and the pool size × `StorageOvercommitFactor` minus the size of every VM disk. Incoming migration reservations and the reserved percent of the pool are then subtracted. |
 | Storage used | Real ZFS `used` of the pool. Thin VM disks count only the data that they hold. |

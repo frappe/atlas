@@ -27,6 +27,15 @@ false) cpu_template_line="" ;;
 	exit 1
 	;;
 esac
+# An Atlas build from before the setting does not send it.
+case "${CPU_PINNING_ENABLED:-false}" in
+true) cpu_pinning_line="cpu_pinning_enabled = true" ;;
+false) cpu_pinning_line="" ;;
+*)
+	echo "CPU_PINNING_ENABLED must be true or false" >&2
+	exit 1
+	;;
+esac
 # An Atlas build from before the setting does not send it, so metald keeps its default.
 case "${VM_MESH_MTU:-}" in
 "") vm_mtu_line="" ;;
@@ -190,6 +199,7 @@ restore_previous() {
 		sed -i '/^coordination_listen[[:space:]]*=/d' "$config_file"
 	fi
 	set_config_line firecracker cpu_template_disabled "$previous_cpu_template_line"
+	set_config_line firecracker cpu_pinning_enabled "$previous_cpu_pinning_line"
 	set_config_line wg_mesh vm_mtu "$previous_vm_mtu_line"
 	exec 8>&-
 	systemctl reset-failed "$service" 2>/dev/null || true
@@ -241,6 +251,7 @@ current_version=$(reported_version "$metald_binary")
 if cmp -s "$staged_metald" "$metald_binary" && cmp -s "$staged_mesh" "$mesh_binary" && [ -z "$staged_firecracker" ] &&
 	grep -qxF "$coordination_line" "$config_file" &&
 	[ "$(config_line cpu_template_disabled)" = "$cpu_template_line" ] &&
+	[ "$(config_line cpu_pinning_enabled)" = "$cpu_pinning_line" ] &&
 	[ "$(config_line vm_mtu)" = "$vm_mtu_line" ] &&
 	[ "$(unit_property StatusText)" = "ready $new_version" ]; then
 	step "metald $new_version and atlas-wg-mesh are already installed and running"
@@ -286,8 +297,10 @@ else
 	sed -i "/^listen[[:space:]]*=/a $coordination_line" "$config_file"
 fi
 previous_cpu_template_line=$(config_line cpu_template_disabled)
+previous_cpu_pinning_line=$(config_line cpu_pinning_enabled)
 previous_vm_mtu_line=$(config_line vm_mtu)
 set_config_line firecracker cpu_template_disabled "$cpu_template_line"
+set_config_line firecracker cpu_pinning_enabled "$cpu_pinning_line"
 set_config_line wg_mesh vm_mtu "$vm_mtu_line"
 exec 8>&-
 
