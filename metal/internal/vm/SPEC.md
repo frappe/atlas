@@ -53,6 +53,7 @@ machines/<id>/metrics/     seven days of daily VM usage files
 
 - `PinForStart` runs from the launch, right before a unit starts. It counts the starting VM from its machine, not its records, so a waking VM counts. Only the starting VM's own pin can fail it.
 - `PinCPUs` runs every minute from the [reconciler](../reconciler/SPEC.md) and writes only changed pins.
+- `ClearCPUPins` runs once when metald starts with CPU pinning off, because a pin survives a unit restart. It pins each pinned VM to every online CPU. An empty pin would leave the last pinned VM on its old CPUs, because the kernel does not move a task when the slice drops its cpuset controller.
 - Both methods count each VM of `RunTemporary`, such as a warm image build, from its specification. It runs in a pool until `RunTemporary` returns.
 - One mutex covers every allocation and pin write. Neither method takes a VM lock, and no code takes a VM lock while it holds the mutex. The mutex comes before `allocationMutex`, which guards the temporary VMs.
 - Pins of VMs in a pool are written before pins of VMs that own their CPUs, so pools shrink first.

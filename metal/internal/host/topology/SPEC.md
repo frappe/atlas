@@ -17,7 +17,7 @@ Package `topology` reads the NUMA nodes, L3 cache groups, and cores of the host 
 | `CacheGroup` | The kernel L3 cache `ID` and the cores, sorted by their first CPU. |
 | `Core` | The online SMT sibling CPUs, sorted. |
 
-`Read(sysRoot)` builds a `Topology`. `cmd/metald` calls it with `/sys` and owns the retry.
+`Read(sysRoot)` builds a `Topology`. `cmd/metald` calls it with `/sys` and owns the retry. `Topology.CPUs` returns the online CPUs in topology order: node, cache group, core.
 
 ## Files read
 
