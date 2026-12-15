@@ -93,14 +93,16 @@ func TestPinCPUsShrinksPoolsBeforeHandingOutDedicatedCPUs(t *testing.T) {
 	}
 }
 
-// TestPinCPUsKeepsPinsWhenAllocationFails checks that VMs with dedicated CPUs that do not fit make the
+// TestPinCPUsKeepsPinsWhenAllocationFails checks that a VM with shared CPUs and no pool left makes the
 // pass fail without a write, so every VM keeps the pin it has.
 func TestPinCPUsKeepsPinsWhenAllocationFails(t *testing.T) {
 	manager, runtime := newPinningManager(t)
-	large := testSpecification()
-	large.CPUMillicores = 6000
-	createVM(t, manager, "machine-1", large)
-	createVM(t, manager, "machine-2", large)
+	wholeHost := testSpecification()
+	wholeHost.CPUMillicores = 8000
+	shared := testSpecification()
+	shared.CPUMillicores = 1500
+	createVM(t, manager, "machine-1", wholeHost)
+	createVM(t, manager, "machine-2", shared)
 
 	err := manager.PinCPUs(context.Background())
 

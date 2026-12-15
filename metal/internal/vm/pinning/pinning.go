@@ -4,6 +4,7 @@ package pinning
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/frappe/atlas/metal/internal/host/topology"
 )
@@ -98,55 +99,46 @@ func (allocation Allocation) Validate(request Request) error {
 		}
 	}
 
-	dedicatedOwners, err := allocation.validateDedicated(request)
-	if err != nil {
-		return err
-	}
-
-	return allocation.validateShared(request, dedicatedOwners)
+	return allocation.validateDedicated(request)
 }
 
-// validateDedicated checks that each VM with dedicated CPUs has its vCPU count of CPUs that no other
-// VM and not the host holds. It returns the owner of each dedicated CPU.
-func (allocation Allocation) validateDedicated(request Request) (map[int]string, error) {
-	reserved := request.ReservedCPUs()
-	owners := map[int]string{}
-
-	for _, virtualMachine := range request.VirtualMachines {
-		if !virtualMachine.HasDedicatedCPUs {
-			continue
-		}
-
-		cpus := allocation[virtualMachine.ID]
-		if len(cpus) != virtualMachine.VirtualCPUCount {
-			return nil, fmt.Errorf("vm %s has %d dedicated CPUs, want %d", virtualMachine.ID, len(cpus), virtualMachine.VirtualCPUCount)
-		}
-
+// DedicatedCPUOwners returns the owner of each dedicated CPU. A VM with dedicated CPUs owns its CPUs
+// when it has its vCPU count of them, and no other VM and not the host holds one. Any other VM with
+// dedicated CPUs runs in a pool.
+func (allocation Allocation) DedicatedCPUOwners(request Request) map[int]string {
+	users := map[int]int{}
+	for _, cpus := range allocation {
 		for _, cpu := range cpus {
-			if owner, isTaken := owners[cpu]; isTaken {
-				return nil, fmt.Errorf("cpu %d is dedicated to both vm %s and vm %s", cpu, owner, virtualMachine.ID)
-			}
-			if reserved[cpu] {
-				return nil, fmt.Errorf("vm %s: cpu %d is reserved for the host", virtualMachine.ID, cpu)
-			}
-			owners[cpu] = virtualMachine.ID
+			users[cpu]++
 		}
 	}
 
-	return owners, nil
+	reserved := request.ReservedCPUs()
+	isNotOwn := func(cpu int) bool { return users[cpu] != 1 || reserved[cpu] }
+	owners := map[int]string{}
+	for _, virtualMachine := range request.VirtualMachines {
+		cpus := allocation[virtualMachine.ID]
+		if virtualMachine.HasDedicatedCPUs && len(cpus) == virtualMachine.VirtualCPUCount && !slices.ContainsFunc(cpus, isNotOwn) {
+			for _, cpu := range cpus {
+				owners[cpu] = virtualMachine.ID
+			}
+		}
+	}
+
+	return owners
 }
 
-// validateShared checks that no VM with shared CPUs runs on a dedicated CPU.
-func (allocation Allocation) validateShared(request Request, dedicatedOwners map[int]string) error {
-	for _, virtualMachine := range request.VirtualMachines {
-		if virtualMachine.HasDedicatedCPUs {
-			continue
-		}
+// validateDedicated checks that a VM with dedicated CPUs runs in a pool only when the CPUs outside the
+// reserve cannot hold it beside the VMs that own their CPUs.
+func (allocation Allocation) validateDedicated(request Request) error {
+	owners := allocation.DedicatedCPUOwners(request)
+	freeCount := len(topologyCPUs(request.Topology)) - len(request.ReservedCPUs()) - len(owners)
 
-		for _, cpu := range allocation[virtualMachine.ID] {
-			if owner, isDedicated := dedicatedOwners[cpu]; isDedicated {
-				return fmt.Errorf("vm %s shares cpu %d, which is dedicated to vm %s", virtualMachine.ID, cpu, owner)
-			}
+	for _, virtualMachine := range request.VirtualMachines {
+		isInPool := owners[allocation[virtualMachine.ID][0]] != virtualMachine.ID
+		if virtualMachine.HasDedicatedCPUs && isInPool && virtualMachine.VirtualCPUCount <= freeCount {
+			return fmt.Errorf("vm %s runs in a pool, but the host has %d free CPUs for its %d dedicated CPUs",
+				virtualMachine.ID, freeCount, virtualMachine.VirtualCPUCount)
 		}
 	}
 

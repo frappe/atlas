@@ -206,17 +206,19 @@ func pinningVirtualMachine(information Information, currentCPUs []int) pinning.V
 	}
 }
 
-// applyCPUPins writes the pins that changed, except skippedID's: VMs with shared CPUs first, so pools
-// shrink before dedicated CPUs are handed out. One VM's error does not stop the others.
+// applyCPUPins writes the pins that changed, except skippedID's: VMs in a pool first, so pools shrink
+// before dedicated CPUs are handed out. One VM's error does not stop the others.
 func (manager *Manager) applyCPUPins(ctx context.Context, request pinning.Request, allocation pinning.Allocation, skippedID string) error {
+	owners := allocation.DedicatedCPUOwners(request)
+
 	var errs []error
-	for _, isDedicated := range []bool{false, true} {
+	for _, hasOwnCPUs := range []bool{false, true} {
 		for _, virtualMachine := range request.VirtualMachines {
-			if virtualMachine.HasDedicatedCPUs != isDedicated {
+			cpus := slices.Sorted(slices.Values(allocation[virtualMachine.ID]))
+			if (owners[cpus[0]] == virtualMachine.ID) != hasOwnCPUs {
 				continue
 			}
 
-			cpus := slices.Sorted(slices.Values(allocation[virtualMachine.ID]))
 			if virtualMachine.ID == skippedID || slices.Equal(cpus, virtualMachine.CurrentCPUs) {
 				continue
 			}
@@ -228,7 +230,7 @@ func (manager *Manager) applyCPUPins(ctx context.Context, request pinning.Reques
 			manager.logger.InfoContext(ctx, "pinned VM CPUs",
 				"virtual_machine_id", virtualMachine.ID,
 				"cpus", cpus,
-				"has_dedicated_cpus", virtualMachine.HasDedicatedCPUs,
+				"has_dedicated_cpus", hasOwnCPUs,
 			)
 		}
 	}
