@@ -147,3 +147,24 @@ class TestPublicIPAllocation(IntegrationTestCase):
 		blocked.reload()
 		blocked.unblock()
 		self.assertEqual(PublicIPService().reserve(7, 4).name, blocked.name)
+
+	def test_a_failed_background_reconcile_is_recorded_and_not_raised(self) -> None:
+		name = self.insert_attached_allocation("198.19.49.0/31")
+		frappe.db.set_value("Public IP Allocation", name, "status", "Attaching")
+
+		def fail_after_a_partial_write(service, allocation, intent) -> None:
+			frappe.db.set_value("Public IP Allocation", allocation.name, "status", "Attached")
+			raise frappe.ValidationError("Metal request failed: Read timed out.")
+
+		with (
+			patch.object(PublicIPService, "apply_intent", fail_after_a_partial_write),
+			patch("frappe.log_error") as log_error,
+		):
+			frappe.get_doc("Public IP Allocation", name).reconcile_and_record_failure()
+
+		current = frappe.db.get_value(
+			"Public IP Allocation", name, ["status", "failure_message"], as_dict=True
+		)
+		self.assertEqual(current.status, "Attaching")
+		self.assertEqual(current.failure_message, "Metal request failed: Read timed out.")
+		log_error.assert_called_once()
