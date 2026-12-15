@@ -80,6 +80,8 @@ install -m 0644 "$SERVICE_DIR/nginx/lua/http/unconfigured.lua"    "$LUA_DIR/unco
 install -m 0644 "$SERVICE_DIR/nginx/lua/http/auto_proxy.lua"      "$LUA_DIR/auto_proxy.lua"
 install -m 0644 "$SERVICE_DIR/nginx/lua/http/waking.lua"          "$LUA_DIR/waking.lua"
 install -m 0644 "$SERVICE_DIR/nginx/lua/http/abuse.lua"           "$LUA_DIR/abuse.lua"
+install -m 0644 "$SERVICE_DIR/nginx/lua/http/abuse_bot_scan.lua"  "$LUA_DIR/abuse_bot_scan.lua"
+install -m 0644 "$SERVICE_DIR/nginx/lua/http/abuse_responses.lua" "$LUA_DIR/abuse_responses.lua"
 install -m 0644 "$SERVICE_DIR/nginx/pages/not_found.html" "$HTML_DIR/not_found.html"
 install -m 0644 "$SERVICE_DIR/nginx/pages/domain_unconfigured.html" "$HTML_DIR/domain_unconfigured.html"
 install -m 0644 "$SERVICE_DIR/nginx/pages/waking.html" "$HTML_DIR/waking.html"

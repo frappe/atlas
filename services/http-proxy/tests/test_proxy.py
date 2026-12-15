@@ -379,6 +379,60 @@ def test_socketio_upgrade():
 	assert "upgrade: websocket" in headers.lower()
 
 
+def test_abuse_events_reach_a_bucket_and_a_block_rejects_the_client():
+	"""OpenResty only counts. The control daemon decides and blocks through the admin socket.
+
+	All tests share one client address, thus the test removes the block it makes.
+	"""
+	set_site("acme", VM_A)
+	assert fetch("acme", "/.env")[0] == 200
+	assert fetch("nope")[0] == 404
+	time.sleep(11)  # one bucket tick
+
+	_, buckets = admin("GET", "/v1/abuse/buckets")
+	counts = [bucket["counts"] for bucket in json.loads(buckets)]
+	(client,) = {key for bucket in counts for key in bucket.get("bot_scan", {})}
+	assert any(client in bucket.get("4xx", {}) for bucket in counts)
+	assert any(client in bucket.get("2xx", {}) for bucket in counts)
+	try:
+		assert admin("PUT", f"/v1/blocks/{client}", json.dumps({"reason": "bot_scan"}))[0] == 204
+		status, body, _ = fetch("acme")
+		assert status == 403
+		assert "Blocked" in body
+	finally:
+		assert admin("DELETE", f"/v1/blocks/{client}")[0] == 204
+
+	assert "upstream=vm-a" in fetch("acme")[1]
+
+
+def test_a_throttled_client_is_delayed_and_then_refused_past_the_burst():
+	"""The leaky bucket admits 20 requests a second with a burst of 40, so 80 parallel requests see a 429."""
+	set_site("acme", VM_A)
+	assert fetch("acme")[0] == 200
+	time.sleep(11)  # one bucket tick
+	_, buckets = admin("GET", "/v1/abuse/buckets")
+	(client,) = {key for bucket in json.loads(buckets) for key in bucket["counts"].get("2xx", {})}
+	statuses = []
+
+	def request() -> None:
+		statuses.append(fetch("acme")[0])
+
+	try:
+		assert admin("PUT", f"/v1/throttles/{client}")[0] == 204
+		assert client in json.loads(admin("GET", "/v1/throttles")[1])
+		threads = [threading.Thread(target=request) for _ in range(80)]
+		for thread in threads:
+			thread.start()
+		for thread in threads:
+			thread.join()
+		assert 200 in statuses
+		assert 429 in statuses
+	finally:
+		assert admin("DELETE", f"/v1/throttles/{client}")[0] == 204
+
+	assert fetch("acme")[0] == 200
+
+
 def test_dead_upstream_does_not_wedge_proxy():
 	"""One dead upstream must fail its own request within the connect timeout and wedge nothing else."""
 	set_site("dead", "fd00:a71a:5::dead")

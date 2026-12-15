@@ -1,6 +1,10 @@
+local cjson = require("cjson.safe")
 local limit_req = require("resty.limit.req")
 local persist = require("persist")
 
+local TICK_SECONDS = 10
+-- Two minutes of buckets, so a late poll from the control daemon still finds every tick.
+local BUCKET_TTL_SECONDS = 120
 -- A throttled client goes through a leaky bucket of 20 requests a second with a burst of 40.
 local THROTTLE_SECONDS = 600
 local THROTTLE_RATE = 20
@@ -9,6 +13,8 @@ local THROTTLE_BURST = 40
 local blocked = ngx.shared.abuse_blocked
 local throttled = ngx.shared.abuse_throttled
 local limiter = assert(limit_req.new("abuse_throttle_limiter", THROTTLE_RATE, THROTTLE_BURST))
+local counts = ngx.shared.abuse_counts
+local buckets = ngx.shared.abuse_buckets
 
 local abuse = {}
 
@@ -95,6 +101,53 @@ function abuse.get_throttles()
 	for _, key in ipairs(throttled:get_keys(0)) do
 		result[key] = throttled:get(key)
 	end
+	return result
+end
+
+-- Count one event of a kind, such as "bot_scan", for the client. The control daemon decides on a block or a throttle.
+function abuse.count(kind)
+	counts:incr(kind .. "|" .. abuse.get_client_key(), 1, 0)
+end
+
+-- Move the counts of the tick that just ended into its bucket, then wait for the next tick boundary.
+local function roll(premature)
+	if premature then
+		return
+	end
+	ngx.update_time()
+	ngx.timer.at(TICK_SECONDS - ngx.now() % TICK_SECONDS, roll)
+
+	local bucket = {}
+	for _, key in ipairs(counts:get_keys(0)) do
+		local count = counts:get(key)
+		if count then
+			local kind, client = key:match("^([^|]+)|(.+)$")
+			bucket[kind] = bucket[kind] or {}
+			bucket[kind][client] = count
+			if counts:incr(key, -count) == 0 then
+				counts:delete(key)
+			end
+		end
+	end
+	buckets:set(math.floor(ngx.now() / TICK_SECONDS) - 1, cjson.encode(bucket), BUCKET_TTL_SECONDS)
+end
+
+-- One worker rolls the counts, so each tick has one bucket.
+function abuse.start()
+	if ngx.worker.id() == 0 then
+		ngx.timer.at(TICK_SECONDS - ngx.now() % TICK_SECONDS, roll)
+	end
+end
+
+-- Return [{tick, counts = {kind = {client = count}}}], oldest first.
+function abuse.get_buckets()
+	local result = setmetatable({}, cjson.array_mt)
+	for _, tick in ipairs(buckets:get_keys(0)) do
+		result[#result + 1] = { tick = tonumber(tick), counts = cjson.decode(buckets:get(tick) or "{}") }
+	end
+	table.sort(result, function(first, second)
+		return first.tick < second.tick
+	end)
 	return result
 end
 

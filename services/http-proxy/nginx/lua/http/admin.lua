@@ -263,6 +263,9 @@ end
 if uri == "/v1/blocks" then
 	return full_map(method, blocked, abuse.blocks, "body must be a JSON object of client->reason strings", false, "blocks_count")
 end
+if method == "GET" and uri == "/v1/abuse/buckets" then
+	return send_json(200, abuse.get_buckets())
+end
 local block_key = uri:match("^/v1/blocks/(.+)$")
 if block_key and method == "PUT" then
 	local body = cjson.decode(read_body())
