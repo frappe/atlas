@@ -108,3 +108,27 @@ func TestPinCPUsKeepsPinsWhenAllocationFails(t *testing.T) {
 		t.Fatalf("PinCPUs() = %v with writes %v, want an error and no writes", err, runtime.cpuPinWrites)
 	}
 }
+
+// TestPinForStartShrinksTheTemporaryVMPool checks that a temporary VM, such as a warm image build, runs in
+// the pool even when its size would give it dedicated CPUs, and that a VM that starts during the build
+// moves it off the CPUs that the new VM gets.
+func TestPinForStartShrinksTheTemporaryVMPool(t *testing.T) {
+	manager, runtime := newPinningManager(t)
+	var buildPin []int
+
+	err := manager.RunTemporary(context.Background(), "warm-1", testSpecification(), func(machine RuntimeMachine) error {
+		if err := manager.PinForStart(context.Background(), machine); err != nil {
+			return err
+		}
+		buildPin = runtime.cpuPins["warm-1"]
+
+		createVM(t, manager, "machine-1", testSpecification())
+		return manager.PinForStart(context.Background(), RuntimeMachine{ID: "machine-1", Specification: testSpecification()})
+	})
+
+	if err != nil || !slices.Equal(buildPin, []int{0, 1, 2, 3, 4, 5, 6, 7}) ||
+		!slices.Equal(runtime.cpuPins["warm-1"], []int{2, 3, 4, 5, 6, 7}) || !slices.Equal(runtime.cpuPins["machine-1"], []int{0, 1}) {
+		t.Fatalf("RunTemporary() = %v; warm-1 pin %v then %v, machine-1 pin %v; want the pool 0-7, then 2-7 beside machine-1 on 0 and 1",
+			err, buildPin, runtime.cpuPins["warm-1"], runtime.cpuPins["machine-1"])
+	}
+}
