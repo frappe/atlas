@@ -37,6 +37,8 @@ metald needs the [host topology](../region/metald.md#host-topology) to pin. With
 
 A VM has dedicated CPUs when its `cpu_millicores` is whole CPUs, it is not burstable, and it has no idle sleep. It gets CPUs of its own. Every other VM has shared CPUs: it runs on the pool of its node, which holds every CPU of the node that no VM holds as dedicated. The host keeps `ceil(reserved_cpu_millicores / 1000)` CPUs that no VM gets as dedicated CPUs. These CPUs stay in a pool.
 
+Dedicated CPUs are free of other VMs, not of host work. metald, ZFS, the Atlas VM and interrupts are not confined to the reserved CPUs. The kernel runs host work on an idle dedicated CPU, and on every CPU when the host is busy, so a VM with dedicated CPUs can see short delays under storage or network load.
+
 Atlas can place more dedicated vCPUs on a host than it has CPUs outside the reserve. A VM with dedicated CPUs that does not fit then runs in a pool. VMs that already hold their CPUs keep them, so a VM that starts is usually the one that runs in a pool. This is the worst case since this shouldn't happen as the placement algorithm should ensure there are enough CPUs before placement.
 
 A warm image build always runs in a pool, so it moves no other VM. metald counts it until the build ends, so its pool shrinks when another VM needs CPUs.
