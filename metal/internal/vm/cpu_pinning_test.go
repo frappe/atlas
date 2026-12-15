@@ -134,3 +134,20 @@ func TestPinForStartShrinksTheTemporaryVMPool(t *testing.T) {
 			err, buildPin, runtime.cpuPins["warm-1"], runtime.cpuPins["machine-1"])
 	}
 }
+
+// TestClearCPUPinsMovesPinnedVMsToEveryCPU checks that turning CPU pinning off moves every pinned VM to
+// every online CPU, and that a VM without a pin or already on every CPU gets no write.
+func TestClearCPUPinsMovesPinnedVMsToEveryCPU(t *testing.T) {
+	manager, runtime, _, _ := newTestManager(t)
+	for _, identifier := range []string{"machine-1", "machine-2", "machine-3"} {
+		createVM(t, manager, identifier, testSpecification())
+	}
+	runtime.cpuPins = map[string][]int{"machine-1": {0, 1}, "machine-3": {0, 1, 2, 3}}
+
+	err := manager.ClearCPUPins(context.Background(), []int{2, 3, 0, 1})
+
+	if err != nil || !slices.Equal(runtime.cpuPinWrites, []string{"machine-1"}) || !slices.Equal(runtime.cpuPins["machine-1"], []int{0, 1, 2, 3}) {
+		t.Fatalf("ClearCPUPins() = %v with writes %v and machine-1 pin %v, want one write that moves machine-1 to CPUs 0-3",
+			err, runtime.cpuPinWrites, runtime.cpuPins["machine-1"])
+	}
+}

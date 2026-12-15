@@ -430,6 +430,8 @@ func serve(options options, logger *slog.Logger) (serveError error) {
 	if cpuPinning != nil {
 		virtualMachineRuntime.SetCPUPinner(virtualMachineManager)
 		cpuPinningReconciler = reconciler.NewCPUPinningReconciler(virtualMachineManager, cpuPinningInterval, registry, logger)
+	} else if err := virtualMachineManager.ClearCPUPins(daemonContext, hostTopology.CPUs()); err != nil {
+		logger.Warn("could not clear CPU pins", "error", err)
 	}
 	imageReconciler := reconciler.NewImageReconciler(
 		stores.Images,
