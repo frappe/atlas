@@ -386,12 +386,14 @@ def test_abuse_events_reach_a_bucket_and_a_block_rejects_the_client():
 	"""
 	set_site("acme", VM_A)
 	assert fetch("acme", "/.env")[0] == 200
-	assert fetch("nope")[0] == 404
+	assert fetch("nope", "/.env")[0] == 404
 	time.sleep(21)  # OpenResty writes the bucket of a tick 2 ticks later
 
 	_, buckets = admin("GET", "/v1/abuse/buckets")
 	counts = [bucket["counts"] for bucket in json.loads(buckets)]
 	(client,) = {key for bucket in counts for key in bucket.get("bot_scan", {})}
+	# The site served its own /.env, so only the 404 counts as a scan.
+	assert sum(bucket.get("bot_scan", {}).get(client, 0) for bucket in counts) == 1
 	assert any(client in bucket.get("4xx", {}) for bucket in counts)
 	assert any(client in bucket.get("2xx", {}) for bucket in counts)
 	try:
@@ -408,8 +410,7 @@ def test_abuse_events_reach_a_bucket_and_a_block_rejects_the_client():
 
 def test_a_block_removed_by_a_full_map_forgets_the_events_of_the_client():
 	"""A snapshot replaces the complete block map, and each removed client loses the events from before its block."""
-	set_site("acme", VM_A)
-	assert fetch("acme", "/.env")[0] == 200
+	assert fetch("nope", "/.env")[0] == 404
 	time.sleep(21)  # OpenResty writes the bucket of a tick 2 ticks later
 	_, buckets = admin("GET", "/v1/abuse/buckets")
 	(client,) = {key for bucket in json.loads(buckets) for key in bucket["counts"].get("bot_scan", {})}
@@ -418,6 +419,7 @@ def test_a_block_removed_by_a_full_map_forgets_the_events_of_the_client():
 	assert admin("PUT", "/v1/blocks", json.dumps({}))[0] == 200
 
 	assert client not in admin("GET", "/v1/abuse/buckets")[1]
+	set_site("acme", VM_A)
 	assert fetch("acme")[0] == 200
 
 

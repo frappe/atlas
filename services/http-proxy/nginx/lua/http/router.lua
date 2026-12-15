@@ -5,7 +5,6 @@ end
 if abuse.is_throttled() then
 	abuse.limit()
 end
-require("abuse_bot_scan").record()
 
 local pages = require("pages")
 local auto_proxy = require("auto_proxy")
