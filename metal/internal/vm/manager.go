@@ -54,25 +54,26 @@ type ManagerDependencies struct {
 
 // Manager owns virtual machine desired state and reconciliation.
 type Manager struct {
-	configuration        ManagerConfig
-	store                *recordStore
-	runtime              Runtime
-	network              Network
-	storage              Storage
-	snapshots            Snapshots
-	traffic              *traffic.Monitor
-	metrics              *metrics.Store
-	slidingWindowUsage   *slidingWindowUsage
-	logger               *slog.Logger
-	telemetry            *telemetry.Registry
-	operationLocks       KeyedLocks
-	sleepTransferLocks   KeyedLocks
-	sleepUploadsMutex    sync.Mutex
-	sleepUploads         map[string]*sleepUpload
-	allocationMutex      sync.Mutex
-	temporaryUserIDs     map[uint32]bool
-	temporaryIdentifiers map[string]bool
-	migrationGuard       MigrationGuard
+	configuration      ManagerConfig
+	store              *recordStore
+	runtime            Runtime
+	network            Network
+	storage            Storage
+	snapshots          Snapshots
+	traffic            *traffic.Monitor
+	metrics            *metrics.Store
+	slidingWindowUsage *slidingWindowUsage
+	logger             *slog.Logger
+	telemetry          *telemetry.Registry
+	operationLocks     KeyedLocks
+	sleepTransferLocks KeyedLocks
+	sleepUploadsMutex  sync.Mutex
+	sleepUploads       map[string]*sleepUpload
+	allocationMutex    sync.Mutex
+	temporaryUserIDs   map[uint32]bool
+	// temporaryMachines holds the specification of each temporary VM, such as a warm image build.
+	temporaryMachines map[string]Specification
+	migrationGuard    MigrationGuard
 
 	wireGuardGatewayRoutesMutex sync.RWMutex
 	wireGuardGatewayRoutes      []Route
@@ -90,7 +91,8 @@ type Manager struct {
 	availableMemory func(context.Context) (int, error)
 	wakeAdmission   wakeAdmission
 
-	// cpuPinningMutex is held by every CPU allocation and pin write.
+	// cpuPinningMutex is held by every CPU allocation and pin write. Lock order: cpuPinningMutex, then
+	// allocationMutex.
 	cpuPinningMutex sync.Mutex
 }
 
@@ -120,25 +122,25 @@ func NewManager(configuration ManagerConfig, dependencies ManagerDependencies) (
 		dependencies.Logger = slog.Default()
 	}
 	manager := &Manager{
-		configuration:        configuration,
-		store:                newRecordStore(configuration.MachinesDirectory),
-		runtime:              dependencies.Runtime,
-		network:              dependencies.Network,
-		storage:              dependencies.Storage,
-		snapshots:            dependencies.Snapshots,
-		traffic:              dependencies.Traffic,
-		metrics:              dependencies.Metrics,
-		slidingWindowUsage:   newSlidingWindowUsage(),
-		logger:               dependencies.Logger,
-		telemetry:            dependencies.Telemetry,
-		sleepUploads:         make(map[string]*sleepUpload),
-		requests:             make(map[string]notedRequest),
-		restoreFailures:      make(map[string]int),
-		availability:         newAvailabilityTracker(),
-		temporaryUserIDs:     make(map[uint32]bool),
-		temporaryIdentifiers: make(map[string]bool),
-		availableMemory:      dependencies.AvailableMemory,
-		wakeAdmission:        wakeAdmission{admitted: make(map[string]int), held: make(map[string]heldWake), evictions: make(map[string]eviction)},
+		configuration:      configuration,
+		store:              newRecordStore(configuration.MachinesDirectory),
+		runtime:            dependencies.Runtime,
+		network:            dependencies.Network,
+		storage:            dependencies.Storage,
+		snapshots:          dependencies.Snapshots,
+		traffic:            dependencies.Traffic,
+		metrics:            dependencies.Metrics,
+		slidingWindowUsage: newSlidingWindowUsage(),
+		logger:             dependencies.Logger,
+		telemetry:          dependencies.Telemetry,
+		sleepUploads:       make(map[string]*sleepUpload),
+		requests:           make(map[string]notedRequest),
+		restoreFailures:    make(map[string]int),
+		availability:       newAvailabilityTracker(),
+		temporaryUserIDs:   make(map[uint32]bool),
+		temporaryMachines:  make(map[string]Specification),
+		availableMemory:    dependencies.AvailableMemory,
+		wakeAdmission:      wakeAdmission{admitted: make(map[string]int), held: make(map[string]heldWake), evictions: make(map[string]eviction)},
 	}
 	if err := manager.loadWireGuardGatewayRoutes(); err != nil {
 		return nil, fmt.Errorf("load WireGuard gateway routes: %w", err)
@@ -184,7 +186,7 @@ func (manager *Manager) Create(ctx context.Context, identifier string, specifica
 	}
 
 	manager.allocationMutex.Lock()
-	if manager.temporaryIdentifiers[identifier] {
+	if _, isTemporary := manager.temporaryMachines[identifier]; isTemporary {
 		manager.allocationMutex.Unlock()
 		return Information{}, ErrConflict
 	}
