@@ -43,7 +43,7 @@ type Request struct {
 // ReservedCPUs returns the host's reserved CPUs: the last ReservedCPUCount CPUs in topology order.
 // VMs with dedicated CPUs never get them, so the host always has CPUs of its own to run on.
 func (request Request) ReservedCPUs() map[int]bool {
-	cpus := topologyCPUs(request.Topology)
+	cpus := request.Topology.CPUs()
 
 	reserved := make(map[int]bool, request.ReservedCPUCount)
 	for index := len(cpus) - 1; index >= 0 && len(reserved) < request.ReservedCPUCount; index-- {
@@ -83,7 +83,7 @@ func (allocation Allocation) Validate(request Request) error {
 	}
 
 	online := map[int]bool{}
-	for _, cpu := range topologyCPUs(request.Topology) {
+	for _, cpu := range request.Topology.CPUs() {
 		online[cpu] = true
 	}
 
@@ -132,7 +132,7 @@ func (allocation Allocation) DedicatedCPUOwners(request Request) map[int]string 
 // reserve cannot hold it beside the VMs that own their CPUs.
 func (allocation Allocation) validateDedicated(request Request) error {
 	owners := allocation.DedicatedCPUOwners(request)
-	freeCount := len(topologyCPUs(request.Topology)) - len(request.ReservedCPUs()) - len(owners)
+	freeCount := len(request.Topology.CPUs()) - len(request.ReservedCPUs()) - len(owners)
 
 	for _, virtualMachine := range request.VirtualMachines {
 		isInPool := owners[allocation[virtualMachine.ID][0]] != virtualMachine.ID
@@ -143,18 +143,4 @@ func (allocation Allocation) validateDedicated(request Request) error {
 	}
 
 	return nil
-}
-
-// topologyCPUs returns the CPUs of the topology in order: node, cache group, core.
-func topologyCPUs(hostTopology topology.Topology) []int {
-	var cpus []int
-	for _, node := range hostTopology.Nodes {
-		for _, group := range node.CacheGroups {
-			for _, core := range group.Cores {
-				cpus = append(cpus, core.CPUs...)
-			}
-		}
-	}
-
-	return cpus
 }

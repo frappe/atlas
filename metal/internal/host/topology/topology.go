@@ -48,6 +48,20 @@ type Core struct {
 	CPUs []int `json:"cpus"`
 }
 
+// CPUs returns the online CPUs in topology order: node, cache group, core.
+func (topology Topology) CPUs() []int {
+	var cpus []int
+	for _, node := range topology.Nodes {
+		for _, group := range node.CacheGroups {
+			for _, core := range group.Cores {
+				cpus = append(cpus, core.CPUs...)
+			}
+		}
+	}
+
+	return cpus
+}
+
 // Read reads the topology under sysRoot, which is "/sys" on a host.
 func Read(sysRoot string) (Topology, error) {
 	systemDirectory := filepath.Join(sysRoot, "devices", "system")
