@@ -1,9 +1,11 @@
 local cjson = require("cjson.safe")
 local sites_persist = require("sites_persist")
 local domains_http_persist = require("domains_http_persist")
+local abuse = require("abuse")
 
 local sites = ngx.shared.sites
 local domains_http = ngx.shared.domains_http
+local blocked = ngx.shared.abuse_blocked
 local meta = ngx.shared.meta
 local SNI_SOCKET = "unix:/run/nginx/sni-bridge.sock"
 
@@ -256,6 +258,23 @@ end
 if uri == "/v1/dump" and method == "POST" then
 	local dumped = sites_persist.dump()
 	return send_json(dumped and 200 or 500, { dumped = dumped })
+end
+
+if uri == "/v1/blocks" then
+	return full_map(method, blocked, abuse.blocks, "body must be a JSON object of client->reason strings", false, "blocks_count")
+end
+local block_key = uri:match("^/v1/blocks/(.+)$")
+if block_key and method == "PUT" then
+	local body = cjson.decode(read_body())
+	if type(body) ~= "table" or type(body.reason) ~= "string" then
+		return send_json(400, { error = "body must be {\"reason\":\"...\"}" })
+	end
+	local ok, err = abuse.block(block_key, body.reason)
+	return ok and send(204) or send_json(500, { error = err })
+end
+if block_key and method == "DELETE" then
+	abuse.unblock(block_key)
+	return send(204)
 end
 
 -- Lua patterns have no alternation, so match the collection as a word and compare
