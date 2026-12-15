@@ -36,6 +36,8 @@ Metal keeps VM records, image files, and staging under `/var/lib/metal`. The [ho
 
 Metal never shrinks a disk. Different content under an existing image reference conflicts.
 
+Before the first boot of a VM, the reconciler does steps 1 and 2 before it takes the VM operation lock. An import can take minutes. During that time, API changes to the VM, such as a network change, do not wait.
+
 ## Snapshots and warm artifacts
 
 | | Machine image snapshot | Warm artifact |
