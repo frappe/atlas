@@ -46,6 +46,8 @@ func TestOnlyOneAddressIsAPublicIPv6Address(t *testing.T) {
 	}
 }
 
+// TestVirtualCPUCountRoundsMillicoresUp checks that a fractional CPU share becomes one more vCPU,
+// and that a VM record and its information give the same count.
 func TestVirtualCPUCountRoundsMillicoresUp(t *testing.T) {
 	for _, testCase := range []struct {
 		cpuMillicores int
@@ -60,6 +62,56 @@ func TestVirtualCPUCountRoundsMillicoresUp(t *testing.T) {
 		specification := Specification{CPUMillicores: testCase.cpuMillicores}
 		if got := specification.VirtualCPUCount(); got != testCase.want {
 			t.Errorf("VirtualCPUCount(%d) = %d, want %d", testCase.cpuMillicores, got, testCase.want)
+		}
+		information := Information{CPUMillicores: testCase.cpuMillicores}
+		if got := information.VirtualCPUCount(); got != testCase.want {
+			t.Errorf("Information.VirtualCPUCount(%d) = %d, want %d", testCase.cpuMillicores, got, testCase.want)
+		}
+	}
+}
+
+// TestOnlyWholeSteadyVMsHaveDedicatedCPUs checks that a VM gets CPUs of its own only with whole
+// CPUs, no burst and no idle sleep; fractional, burstable and sleepy VMs share a pool. A sleepy VM
+// stays shared while it is awake, because the class comes from its configuration, not its state.
+func TestOnlyWholeSteadyVMsHaveDedicatedCPUs(t *testing.T) {
+	for _, testCase := range []struct {
+		name        string
+		information Information
+		want        bool
+	}{
+		{"whole CPUs", Information{CPUMillicores: 2000}, true},
+		{"fractional CPU", Information{CPUMillicores: 1500}, false},
+		{"burstable", Information{CPUMillicores: 2000, CPUBurst: CPUBurst{IsBurstable: true, BaselineCPUMillicores: 400}}, false},
+		{"sleepy and asleep", Information{CPUMillicores: 2000, SleepAfterIdleSeconds: 300, State: StateStopped, SleepState: SleepStateSleeping}, false},
+		{"sleepy and awake", Information{CPUMillicores: 2000, SleepAfterIdleSeconds: 300, State: StateRunning}, false},
+	} {
+		if got := testCase.information.HasDedicatedCPUs(); got != testCase.want {
+			t.Errorf("%s: HasDedicatedCPUs() = %t, want %t", testCase.name, got, testCase.want)
+		}
+	}
+}
+
+// TestIsUsingComputeFollowsSleepAndWake checks when a VM holds host CPU and memory as it sleeps and
+// wakes: a sleeping VM holds none, a VM that resumes from its saved state holds them once its unit
+// runs, and a VM that wakes by cold boot holds them from the moment it is marked awake.
+func TestIsUsingComputeFollowsSleepAndWake(t *testing.T) {
+	for _, testCase := range []struct {
+		name        string
+		information Information
+		want        bool
+	}{
+		{"running", Information{State: StateRunning, DesiredState: StateRunning}, true},
+		{"paused", Information{State: StatePaused, DesiredState: StatePaused}, true},
+		{"booting", Information{State: StateCreated, DesiredState: StateRunning}, true},
+		{"stopped on request", Information{State: StateStopped, DesiredState: StateStopped}, false},
+		{"asleep, waiting for traffic", Information{State: StateStopped, DesiredState: StateRunning, SleepState: SleepStateSleeping}, false},
+		{"in deep sleep", Information{State: StateStopped, DesiredState: StateRunning, SleepState: SleepStateDeepSleeping}, false},
+		{"in a coma", Information{State: StateStopped, DesiredState: StateRunning, SleepState: SleepStateComa}, false},
+		{"resumed from its saved state, not yet marked awake", Information{State: StateRunning, DesiredState: StateRunning, SleepState: SleepStateSleeping}, true},
+		{"waking by cold boot, marked awake before it boots", Information{State: StateStopped, DesiredState: StateRunning, SleepState: SleepStateAwake}, true},
+	} {
+		if got := testCase.information.IsUsingCompute(); got != testCase.want {
+			t.Errorf("%s: IsUsingCompute() = %t, want %t", testCase.name, got, testCase.want)
 		}
 	}
 }

@@ -640,6 +640,7 @@ class TestServer(UnitTestCase):
 				"PRIVATE_NETWORK_CIDR": "10.0.0.0/20",
 				"ATLAS_MESH_ADDRESS": "fdaa:1::ffff:ffff:ffff:ffff",
 				"CPU_TEMPLATE_DISABLED": "false",
+				"CPU_PINNING_ENABLED": "false",
 				"VM_MESH_MTU": "1380",
 				"FIRECRACKER_VERSION": "v1.18.0-hotfix.1",
 				"FIRECRACKER_DOWNLOAD_URL": "https://atlas.test/firecracker.tgz",
@@ -739,6 +740,17 @@ class TestServer(UnitTestCase):
 
 		self.assertEqual((server.save.call_count, server.upgrade_metald.call_count), (2, 2))
 
+	def test_cpu_pinning_toggle_flips_the_check_and_upgrades_metald(self) -> None:
+		"""Each toggle saves the opposite check and queues Upgrade Metald, which writes it into metald.toml."""
+		server = self._server(status="Running")
+		server.save, server.upgrade_metald = Mock(), Mock()
+
+		for is_enabled in (1, 0):
+			MetalServer.toggle_cpu_pinning(server)
+			self.assertEqual(server.is_cpu_pinning_enabled, is_enabled)
+
+		self.assertEqual((server.save.call_count, server.upgrade_metald.call_count), (2, 2))
+
 	def test_cpu_template_toggle_fails_when_metald_cannot_upgrade(self) -> None:
 		"""The request transaction then rolls back the saved check."""
 		server = self._server(status="Stopped")
@@ -785,6 +797,7 @@ class TestServer(UnitTestCase):
 		server = self._server(status="Running")
 		server.settings.metald_binary_x86_64_file = "metald-file"
 		server.is_cpu_template_disabled = 1
+		server.is_cpu_pinning_enabled = 1
 		task = SimpleNamespace(result=SimpleNamespace(is_success=True))
 
 		with (
@@ -810,6 +823,7 @@ class TestServer(UnitTestCase):
 				"WG_MESH_SHA256": "wg-mesh-binary-sha256",
 				"COORDINATION_LISTEN_ADDRESS": "10.0.0.7:9001",
 				"CPU_TEMPLATE_DISABLED": "true",
+				"CPU_PINNING_ENABLED": "true",
 				"VM_MESH_MTU": "1380",
 				"FIRECRACKER_VERSION": "v1.18.0-hotfix.1",
 				"FIRECRACKER_DOWNLOAD_URL": "https://atlas.test/firecracker.tgz",
@@ -1342,6 +1356,7 @@ class TestServer(UnitTestCase):
 			public_ipv4_address="203.0.113.7",
 			private_network_interface="eno1.1878",
 			is_cpu_template_disabled=0,
+			is_cpu_pinning_enabled=0,
 			ssh_host="192.0.2.7",
 			port=51820,
 			settings=SimpleNamespace(

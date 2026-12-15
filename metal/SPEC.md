@@ -28,9 +28,11 @@ The module path is `github.com/frappe/atlas/metal`. Run Go commands from `metal/
 |---|---|
 | [vm](internal/vm/SPEC.md) | VM manager, records, and host service interfaces. |
 | [vm/migration](internal/vm/migration/SPEC.md) | Live migration and its transport. |
+| [vm/pinning](internal/vm/pinning/SPEC.md) | CPU allocation strategies and their hard rules. |
 | [firecracker](internal/firecracker/SPEC.md) | Firecracker runtime and warm starts. |
 | [api](internal/api/SPEC.md) | Thin HTTP handlers. |
 | [host](internal/host/SPEC.md) | Host synchronization and capacity. |
+| [host/topology](internal/host/topology/SPEC.md) | Host NUMA nodes, L3 cache groups, and cores. |
 | [console](internal/console/SPEC.md) | VM serial consoles over PTYs. |
 | [guestagent](internal/guestagent/SPEC.md) | The `atlas-guest-agent` binary inside each VM. |
 | [reconciler](internal/reconciler/SPEC.md) | VM and image loops. |
@@ -43,9 +45,9 @@ The module path is `github.com/frappe/atlas/metal`. Run Go commands from `metal/
 
 | Package | Imports |
 | --- | --- |
-| `cmd/metald` | api, host, reconciler, firecracker, storage, network, vm/migration, network/traffic, metrics, telemetry |
+| `cmd/metald` | api, host, host/topology, vm/pinning, reconciler, firecracker, storage, network, vm/migration, network/traffic, metrics, telemetry |
 | `cmd/atlas-guest-agent` | guestagent |
-| `vm` | console, guestagent, metrics, network/traffic, platform |
+| `vm` | console, guestagent, metrics, network/traffic, platform, vm/pinning, host/topology |
 | `api` | vm, host, console, vm/migration |
 | `host` | vm, network, storage, vm/migration |
 | `reconciler` | vm, storage, vm/migration |
@@ -54,6 +56,8 @@ The module path is `github.com/frappe/atlas/metal`. Run Go commands from `metal/
 | `network` | vm, platform, network/traffic |
 | `vm/migration` | vm, storage, platform |
 | `network/traffic` | cilium eBPF |
+| `host/topology` | standard library only |
+| `vm/pinning` | host/topology |
 | `api`, `vm`, `vm/migration`, `reconciler`, `storage`, `firecracker` | telemetry |
 | `telemetry/system` | telemetry, platform |
 

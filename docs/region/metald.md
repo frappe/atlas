@@ -43,7 +43,7 @@ The host firewall admits migration traffic on both networks, so a change needs n
 Run `metald serve` with `/var/lib/metal/metald.toml`, or pass `--config` for another file. Startup runs in this order:
 
 1. Load TLS credentials, validate the snapshot bind address, and open the control and coordination listeners.
-2. Prepare WG Mesh when enabled, create host directories, and connect to systemd.
+2. Prepare WG Mesh when enabled, create host directories, read the [host topology](#host-topology), and connect to systemd.
 3. Open storage and adopt the consoles of running VM units and SSH console sessions.
 4. Create the VM, host, migration, network, and API services.
 5. Serve the listeners, start the background workers, and set the systemd status to `ready <version>`.
@@ -55,6 +55,33 @@ The VM and migration workers check for work every five seconds. The image worker
 ::: info Console adoption affects guest survival
 At startup, Metal compares running VM units with adopted console handles. If systemd cannot preserve those handles, a later `metald` exit can stop running guests. See [runtime recovery](../compute/runtime.md#limits-and-recovery) and [Metal operations](../operate/metal.md#vms-stop-when-metald-stops).
 :::
+
+## Host topology
+
+The host topology is the layout of the CPUs and memory of the host. metald reads it from sysfs (the `/sys` file system, where the kernel shows hardware facts) at each start, after the patches run. [CPU pinning](../compute/runtime.md#cpu-pinning) uses it.
+
+The topology has 4 levels:
+
+| Level | Meaning |
+| --- | --- |
+| NUMA node | A group of CPUs and the memory attached to them. Memory on another node is slower to reach. The topology records the total memory of each node, not its free memory. |
+| L3 cache group | The cores of one node that share one L3 cache, the largest CPU cache. |
+| Core | One physical core. |
+| CPU | One SMT sibling (hardware thread) of a core. A core has 2 CPUs when SMT is on and 1 CPU when SMT is off. |
+
+Offline CPUs are not in the topology. A node with memory and no CPUs, such as a CXL memory device, has its memory and no cache groups.
+
+The ID of a cache group is the kernel's L3 cache ID, the same ID that `lscpu -e=CPU,NODE,CORE,CACHE` shows last in its `CACHE` column. The ID is unique only in its node. With Sub-NUMA Clustering, a BIOS mode that splits one socket into 2 nodes, the 2 nodes share one L3 cache. Each node then has its own group, and the 2 groups have the same ID. Use the node ID and the cache ID together to identify a group.
+
+metald logs the topology on one line:
+
+```json
+{"level":"INFO","msg":"read the host topology","topology":{"nodes":[{"id":0,"memory_mib":31889,"cache_groups":[{"id":0,"cores":[{"cpus":[0,8]},{"cpus":[2,10]}]}]}]}}
+```
+
+A read fails when an online CPU is not in exactly one core of one node, or when a CPU has no L3 cache. A failed read gives no topology, not a partial one.
+
+After a failed read, metald logs `could not read the host topology; trying again` with the error and reads again after 1 second. When the second read also fails, metald logs `metald starts without the host topology` and continues to start.
 
 ## Find a listener or record
 

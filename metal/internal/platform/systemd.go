@@ -35,6 +35,13 @@ type UnitManager interface {
 	// a quota reports math.MaxInt.
 	CPUQuota(ctx context.Context, id string) (int, error)
 
+	// SetAllowedCPUs pins the unit to cpus, running or not, until the host reboots. Empty cpus
+	// removes the pin. A running unit moves at once.
+	SetAllowedCPUs(ctx context.Context, id string, cpus []int) error
+
+	// AllowedCPUs returns the unit's pin, empty when it has none.
+	AllowedCPUs(ctx context.Context, id string) ([]int, error)
+
 	GetUsage(ctx context.Context, id, diskDevice string) (SystemdUnitUsage, error)
 }
 

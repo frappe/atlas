@@ -75,9 +75,23 @@ type Runtime struct {
 	silentGuests          silentGuests
 	logger                *slog.Logger
 	telemetry             *telemetry.Registry
+
+	// cpuPinner is nil when CPU pinning is off.
+	cpuPinner CPUPinner
 }
 
 var _ vm.Runtime = (*Runtime)(nil)
+
+// CPUPinner chooses the CPUs of a VM right before its unit starts.
+type CPUPinner interface {
+	PinForStart(ctx context.Context, machine vm.RuntimeMachine) error
+}
+
+// SetCPUPinner turns on CPU pinning at every start. The VM manager is built after the runtime, so
+// metald sets it afterwards, before any VM starts.
+func (runtime *Runtime) SetCPUPinner(pinner CPUPinner) {
+	runtime.cpuPinner = pinner
+}
 
 // NewRuntime returns a Firecracker runtime.
 func NewRuntime(
@@ -274,6 +288,16 @@ func (runtime *Runtime) SetCPULimit(ctx context.Context, machine vm.RuntimeMachi
 		return fmt.Errorf("CPU limit of VM %s must be positive, got %d", machine.ID, millicores)
 	}
 	return runtime.units.SetLimits(ctx, machine.ID, platform.Limits{CPUMillicores: millicores})
+}
+
+// CPUPin returns the CPUs that the VM's unit is pinned to, empty when it has no pin.
+func (runtime *Runtime) CPUPin(ctx context.Context, identifier string) ([]int, error) {
+	return runtime.units.AllowedCPUs(ctx, identifier)
+}
+
+// SetCPUPin pins the VM's unit to cpus. A running VM moves at once. A stopped unit keeps its pin.
+func (runtime *Runtime) SetCPUPin(ctx context.Context, identifier string, cpus []int) error {
+	return runtime.units.SetAllowedCPUs(ctx, identifier, cpus)
 }
 
 // GetUsage reads CPU and disk use from the unit cgroup and memory from the
