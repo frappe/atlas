@@ -74,7 +74,7 @@ local function decode_address()
 	return address
 end
 
-local function replace_map(dict, desired, count_key)
+local function replace_map(dict, desired, count_key, on_delete)
 	local stale = {}
 	for _, key in ipairs(dict:get_keys(0)) do
 		if desired[key] == nil then
@@ -84,6 +84,9 @@ local function replace_map(dict, desired, count_key)
 	local function delete_stale()
 		for _, key in ipairs(stale) do
 			dict:delete(key)
+			if on_delete then
+				on_delete(key)
+			end
 		end
 		stale = {}
 	end
@@ -141,7 +144,7 @@ local function bridge_failure(detail)
 	return send_json(503, { error = "SNI bridge unavailable", detail = detail })
 end
 
-local function full_map(method, dict, store, error_message, bridge, count_key)
+local function full_map(method, dict, store, error_message, bridge, count_key, on_delete)
 	if method == "GET" then
 		return send(200, store.serialize(), "application/json")
 	end
@@ -163,7 +166,7 @@ local function full_map(method, dict, store, error_message, bridge, count_key)
 			return bridge_failure(bridge_error)
 		end
 	end
-	local entries, replace_error = replace_map(dict, desired, count_key)
+	local entries, replace_error = replace_map(dict, desired, count_key, on_delete)
 	if not entries then
 		return send_json(507, { error = "the map is full", detail = replace_error })
 	end
@@ -261,7 +264,7 @@ if uri == "/v1/dump" and method == "POST" then
 end
 
 if uri == "/v1/blocks" then
-	return full_map(method, blocked, abuse.blocks, "body must be a JSON object of client->reason strings", false, "blocks_count")
+	return full_map(method, blocked, abuse.blocks, "body must be a JSON object of client->reason strings", false, "blocks_count", abuse.forget)
 end
 if method == "GET" and uri == "/v1/abuse/buckets" then
 	return send_json(200, abuse.get_buckets())

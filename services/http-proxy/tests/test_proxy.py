@@ -403,6 +403,22 @@ def test_abuse_events_reach_a_bucket_and_a_block_rejects_the_client():
 		assert admin("DELETE", f"/v1/blocks/{client}")[0] == 204
 
 	assert "upstream=vm-a" in fetch("acme")[1]
+	assert client not in admin("GET", "/v1/abuse/buckets")[1]
+
+
+def test_a_block_removed_by_a_full_map_forgets_the_events_of_the_client():
+	"""A snapshot replaces the complete block map, and each removed client loses the events from before its block."""
+	set_site("acme", VM_A)
+	assert fetch("acme", "/.env")[0] == 200
+	time.sleep(11)  # one bucket tick
+	_, buckets = admin("GET", "/v1/abuse/buckets")
+	(client,) = {key for bucket in json.loads(buckets) for key in bucket["counts"].get("bot_scan", {})}
+
+	assert admin("PUT", "/v1/blocks", json.dumps({client: "bot_scan"}))[0] == 200
+	assert admin("PUT", "/v1/blocks", json.dumps({}))[0] == 200
+
+	assert client not in admin("GET", "/v1/abuse/buckets")[1]
+	assert fetch("acme")[0] == 200
 
 
 def test_a_throttled_client_is_delayed_and_then_refused_past_the_burst():

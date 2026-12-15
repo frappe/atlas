@@ -60,6 +60,33 @@ end
 
 function abuse.unblock(key)
 	blocked:delete(key)
+	abuse.forget(key)
+end
+
+-- Remove the events of a client from the counts and the buckets, so the control daemon does not block it again
+-- for events from before its block. An empty bucket stays, because the daemon replaces only the ticks it gets.
+function abuse.forget(key)
+	local suffix = "|" .. key
+	for _, count_key in ipairs(counts:get_keys(0)) do
+		if count_key:sub(-#suffix) == suffix then
+			counts:delete(count_key)
+		end
+	end
+
+	for _, tick in ipairs(buckets:get_keys(0)) do
+		local bucket = cjson.decode(buckets:get(tick) or "{}") or {}
+		local is_changed = false
+		for _, clients in pairs(bucket) do
+			if clients[key] then
+				clients[key] = nil
+				is_changed = true
+			end
+		end
+		local ttl = buckets:ttl(tick)
+		if is_changed and ttl and ttl > 0 then
+			buckets:set(tick, cjson.encode(bucket), ttl)
+		end
+	end
 end
 
 function abuse.is_throttled()
