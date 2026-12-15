@@ -37,6 +37,8 @@ metald needs the [host topology](../region/metald.md#host-topology) to pin. With
 
 A VM has dedicated CPUs when its `cpu_millicores` is whole CPUs, it is not burstable, and it has no idle sleep. It gets CPUs of its own. Every other VM has shared CPUs: it runs on the pool of its node, which holds every CPU of the node that no VM holds as dedicated. The host keeps `ceil(reserved_cpu_millicores / 1000)` CPUs that no VM gets as dedicated CPUs. These CPUs stay in a pool.
 
+A warm image build always runs in a pool, so it moves no other VM. metald counts it until the build ends, so its pool shrinks when another VM needs CPUs.
+
 metald sets the pin, the systemd `AllowedCPUs` of the VM unit, at these times:
 
 | When | What metald pins |
