@@ -37,6 +37,9 @@ func isRoutinePhase(phase string) bool {
 
 // Reconcile moves observed VM state toward the latest desired record.
 func (manager *Manager) Reconcile(ctx context.Context, identifier string) error {
+	if err := manager.importFirstBootImage(ctx, identifier); err != nil {
+		return err
+	}
 	return manager.reconcile(ctx, identifier, false)
 }
 
@@ -74,6 +77,28 @@ func (manager *Manager) reconcile(ctx context.Context, identifier string, remote
 		return nil
 	}
 	return manager.reconcileRecords(ctx, desired, observed)
+}
+
+// importFirstBootImage imports the image of a VM that has not booted yet,
+// before reconcile takes the VM operation lock. An import can take minutes,
+// and API writes such as SetNetwork wait for that lock.
+func (manager *Manager) importFirstBootImage(ctx context.Context, identifier string) error {
+	if manager.isMigrating(identifier) {
+		return nil
+	}
+
+	virtualMachine := manager.newVirtualMachine(identifier)
+	desired, observed, err := virtualMachine.records()
+	if virtualMachine.isRemoved(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if desired.State != StateRunning || observed.Generation != 0 {
+		return nil
+	}
+	return manager.storage.EnsureImage(ctx, desired.Specification.Image)
 }
 
 func (manager *Manager) reconcileRecords(ctx context.Context, desired DesiredRecord, observed ObservedRecord) error {
