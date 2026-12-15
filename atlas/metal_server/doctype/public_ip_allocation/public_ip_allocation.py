@@ -197,7 +197,7 @@ class PublicIPAllocation(Document):
 		frappe.enqueue_doc(
 			self.doctype,
 			self.name,
-			"reconcile",
+			"reconcile_and_record_failure",
 			queue="default",
 			job_id=f"atlas||public-ip-allocation||reconcile||{self.name}",
 			deduplicate=True,
@@ -212,9 +212,18 @@ class PublicIPAllocation(Document):
 		intent = current.intent()
 		if intent.status not in {"Attaching", "Detaching"}:
 			return
+		PublicIPService().apply_intent(current, intent)
+
+	def reconcile_and_record_failure(self) -> None:
+		"""Reconcile, and record a failure instead of raising it.
+
+		enqueue_pending_allocation_reconciliation retries the intent every 10 seconds.
+		"""
+		frappe.db.savepoint("public_ip_allocation_reconcile")
 		try:
-			PublicIPService().apply_intent(current, intent)
+			self.reconcile()
 		except Exception as error:
+			frappe.db.rollback(save_point="public_ip_allocation_reconcile")
 			frappe.db.set_value(
 				self.doctype,
 				self.name,
@@ -224,9 +233,8 @@ class PublicIPAllocation(Document):
 			)
 			frappe.log_error(
 				message=frappe.get_traceback(),
-				title=f"Public IP Allocation {self.name} intent {intent.version} failed",
+				title=f"Public IP Allocation {self.name} intent {self.intent_version} failed",
 			)
-			raise
 
 	def _validate_state(self, is_routed: bool) -> None:
 		owned = self.tenant_id != UNOWNED_TENANT_ID
