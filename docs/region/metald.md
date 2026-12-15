@@ -58,7 +58,7 @@ At startup, Metal compares running VM units with adopted console handles. If sys
 
 ## Host topology
 
-The host topology is the layout of the CPUs and memory of the host. metald reads it from sysfs (the `/sys` file system, where the kernel shows hardware facts) at each start, after the patches run. Nothing uses the topology yet.
+The host topology is the layout of the CPUs and memory of the host. metald reads it from sysfs (the `/sys` file system, where the kernel shows hardware facts) at each start, after the patches run. [CPU pinning](../compute/runtime.md#cpu-pinning) uses it.
 
 The topology has 4 levels:
 
