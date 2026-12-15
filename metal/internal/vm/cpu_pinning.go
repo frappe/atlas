@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/frappe/atlas/metal/internal/host/topology"
@@ -112,31 +113,58 @@ func (manager *Manager) cpuPinningRequest(ctx context.Context, starting *Runtime
 		request.VirtualMachines = append(request.VirtualMachines, pinningVirtualMachine(information, currentCPUs))
 	}
 
-	if starting != nil {
-		// A waking VM is still asleep in its records, and a warm image build has none, so the starting VM
-		// comes from its machine. Its last pin lets a woken VM go back to its pool.
-		currentCPUs, err := manager.runtime.CPUPin(ctx, starting.ID)
+	// A temporary VM, such as a warm image build, has no records and runs in a pool, so it moves no
+	// other VM. Each pass counts it until it stops, so its pool shrinks when another VM needs CPUs.
+	temporaryMachines := manager.temporaryMachinesCopy()
+	for _, identifier := range slices.Sorted(maps.Keys(temporaryMachines)) {
+		virtualMachine, err := manager.specificationPinningVirtualMachine(ctx, identifier, temporaryMachines[identifier])
 		if err != nil {
-			return pinning.Request{}, fmt.Errorf("read the CPU pin of VM %s: %w", starting.ID, err)
+			return pinning.Request{}, err
 		}
-		specification := starting.Specification
-		virtualMachine := pinningVirtualMachine(Information{
-			ID:                    starting.ID,
-			CPUMillicores:         specification.CPUMillicores,
-			MemoryMiB:             specification.MemoryMiB,
-			SleepAfterIdleSeconds: specification.SleepAfterIdleSeconds,
-			CPUBurst:              specification.CPUBurst,
-		}, currentCPUs)
-
-		// A VM without records, such as a warm image build, is short-lived and no later pass sees it, so it
-		// runs in a pool instead of taking dedicated CPUs and moving other VMs.
-		if !slices.Contains(identifiers, starting.ID) {
-			virtualMachine.HasDedicatedCPUs = false
-		}
+		virtualMachine.HasDedicatedCPUs = false
 		request.VirtualMachines = append(request.VirtualMachines, virtualMachine)
 	}
 
+	if starting == nil {
+		return request, nil
+	}
+	if _, isTemporary := temporaryMachines[starting.ID]; isTemporary {
+		return request, nil
+	}
+
+	// A waking VM is still asleep in its records, so the starting VM comes from its machine.
+	virtualMachine, err := manager.specificationPinningVirtualMachine(ctx, starting.ID, starting.Specification)
+	if err != nil {
+		return pinning.Request{}, err
+	}
+	request.VirtualMachines = append(request.VirtualMachines, virtualMachine)
+
 	return request, nil
+}
+
+// temporaryMachinesCopy returns the temporary VMs, read under allocationMutex.
+func (manager *Manager) temporaryMachinesCopy() map[string]Specification {
+	manager.allocationMutex.Lock()
+	defer manager.allocationMutex.Unlock()
+
+	return maps.Clone(manager.temporaryMachines)
+}
+
+// specificationPinningVirtualMachine builds a VM from its specification, not its records. Its last pin
+// lets a woken VM go back to its pool.
+func (manager *Manager) specificationPinningVirtualMachine(ctx context.Context, identifier string, specification Specification) (pinning.VirtualMachine, error) {
+	currentCPUs, err := manager.runtime.CPUPin(ctx, identifier)
+	if err != nil {
+		return pinning.VirtualMachine{}, fmt.Errorf("read the CPU pin of VM %s: %w", identifier, err)
+	}
+
+	return pinningVirtualMachine(Information{
+		ID:                    identifier,
+		CPUMillicores:         specification.CPUMillicores,
+		MemoryMiB:             specification.MemoryMiB,
+		SleepAfterIdleSeconds: specification.SleepAfterIdleSeconds,
+		CPUBurst:              specification.CPUBurst,
+	}, currentCPUs), nil
 }
 
 // pinningVirtualMachine is what a CPU allocation strategy needs to know about one VM.
