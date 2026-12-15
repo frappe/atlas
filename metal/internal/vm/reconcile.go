@@ -37,6 +37,9 @@ func isRoutinePhase(phase string) bool {
 
 // Reconcile moves observed VM state toward the latest desired record.
 func (manager *Manager) Reconcile(ctx context.Context, identifier string) error {
+	if err := manager.importFirstBootImage(ctx, identifier); err != nil {
+		return err
+	}
 	return manager.reconcile(ctx, identifier, false)
 }
 
@@ -74,6 +77,54 @@ func (manager *Manager) reconcile(ctx context.Context, identifier string, remote
 		return nil
 	}
 	return manager.reconcileRecords(ctx, desired, observed)
+}
+
+// importFirstBootImage imports the image of a VM that has not booted yet,
+// before reconcile takes the VM operation lock. An import can take minutes,
+// and API writes such as SetNetwork wait for that lock.
+func (manager *Manager) importFirstBootImage(ctx context.Context, identifier string) error {
+	if manager.isMigrating(identifier) {
+		return nil
+	}
+
+	virtualMachine := manager.newVirtualMachine(identifier)
+	desired, observed, err := virtualMachine.records()
+	if virtualMachine.isRemoved(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if desired.State != StateRunning || observed.Generation != 0 {
+		return nil
+	}
+	// A VM can have a disk before its first applied generation. A kernel change
+	// since then no longer matches the image manifest, so only a VM without a disk imports.
+	if hasDisk, err := manager.storage.HasDisk(ctx, identifier); err != nil || hasDisk {
+		return err
+	}
+	if err := manager.storage.EnsureImage(ctx, desired.Specification.Image); err != nil {
+		return manager.recordImportFailure(ctx, identifier, err)
+	}
+	return nil
+}
+
+// recordImportFailure stores a failed import in the observed record under the
+// VM operation lock, so status readers see it as they see other phase errors.
+func (manager *Manager) recordImportFailure(ctx context.Context, identifier string, importError error) error {
+	unlock, acquired := manager.operationLocks.TryLock(identifier)
+	if !acquired {
+		return importError
+	}
+	defer unlock()
+
+	observed, err := manager.store.readObserved(identifier)
+	if err != nil {
+		return errors.Join(importError, err)
+	}
+	return manager.runOperation(ctx, identifier, &observed, newOperationID(), phaseStorage, func() error {
+		return importError
+	})
 }
 
 func (manager *Manager) reconcileRecords(ctx context.Context, desired DesiredRecord, observed ObservedRecord) error {
