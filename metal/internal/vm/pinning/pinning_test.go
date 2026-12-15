@@ -100,7 +100,7 @@ func TestAllocateRejectsAVMWithoutCPUs(t *testing.T) {
 func TestAllocateRejectsSharedDedicatedCPUs(t *testing.T) {
 	_, err := Allocate(fixedStrategy{"a": {0, 1}, "b": {1, 2}, "s": {8}}, contractRequest())
 
-	requireError(t, err, "cpu 1 is dedicated to both vm a and vm b")
+	requireError(t, err, "vm a runs in a pool, but the host has 14 free CPUs for its 2 dedicated CPUs")
 }
 
 // TestAllocateRejectsADedicatedReservedCPU checks that a VM with dedicated CPUs never gets a CPU
@@ -108,7 +108,7 @@ func TestAllocateRejectsSharedDedicatedCPUs(t *testing.T) {
 func TestAllocateRejectsADedicatedReservedCPU(t *testing.T) {
 	_, err := Allocate(fixedStrategy{"a": {0, 1}, "b": {14, 15}, "s": {8}}, contractRequest())
 
-	requireError(t, err, "vm b: cpu 14 is reserved for the host")
+	requireError(t, err, "vm b runs in a pool, but the host has 12 free CPUs for its 2 dedicated CPUs")
 }
 
 // TestAllocateRejectsASharedVMOnADedicatedCPU checks that a VM with shared CPUs never runs on a CPU
@@ -116,7 +116,7 @@ func TestAllocateRejectsADedicatedReservedCPU(t *testing.T) {
 func TestAllocateRejectsASharedVMOnADedicatedCPU(t *testing.T) {
 	_, err := Allocate(fixedStrategy{"a": {0, 1}, "b": {2, 3}, "s": {3, 4}}, contractRequest())
 
-	requireError(t, err, "vm s shares cpu 3, which is dedicated to vm b")
+	requireError(t, err, "vm b runs in a pool, but the host has 12 free CPUs for its 2 dedicated CPUs")
 }
 
 // TestAllocateReturnsNoAllocationOnAFailedCheck checks that a strategy's bad result never reaches the

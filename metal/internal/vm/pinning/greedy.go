@@ -3,7 +3,6 @@ package pinning
 import (
 	"cmp"
 	"errors"
-	"fmt"
 	"slices"
 )
 
@@ -24,12 +23,9 @@ func (Greedy) Allocate(request Request) (Allocation, error) {
 		}
 	}
 
-	allocation, err := host.placeDedicated(dedicated)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := host.assignShared(shared, allocation); err != nil {
+	// A VM with dedicated CPUs that does not fit runs in a pool, so every VM stays pinned.
+	allocation, inPool := host.placeDedicated(dedicated)
+	if err := host.assignShared(append(shared, inPool...), allocation); err != nil {
 		return nil, err
 	}
 
@@ -115,8 +111,8 @@ func (host *hostState) freeCount(group cacheGroupState) int {
 	return count
 }
 
-// placeDedicated gives each VM with dedicated CPUs CPUs of its own.
-func (host *hostState) placeDedicated(virtualMachines []VirtualMachine) (Allocation, error) {
+// placeDedicated gives each VM with dedicated CPUs CPUs of its own, and returns the VMs that do not fit.
+func (host *hostState) placeDedicated(virtualMachines []VirtualMachine) (Allocation, []VirtualMachine) {
 	allocation := Allocation{}
 
 	// ID order makes the result repeatable: when 2 VMs claim the same CPUs, the lower ID keeps them.
@@ -138,16 +134,18 @@ func (host *hostState) placeDedicated(virtualMachines []VirtualMachine) (Allocat
 	slices.SortStableFunc(unplaced, func(first, second VirtualMachine) int {
 		return cmp.Compare(second.VirtualCPUCount, first.VirtualCPUCount)
 	})
+	var inPool []VirtualMachine
 	for _, virtualMachine := range unplaced {
-		cpus, err := host.takeDedicated(virtualMachine)
-		if err != nil {
-			return nil, err
+		cpus := host.takeDedicated(virtualMachine)
+		if cpus == nil {
+			inPool = append(inPool, virtualMachine)
+			continue
 		}
 		host.claim(virtualMachine, cpus)
 		allocation[virtualMachine.ID] = cpus
 	}
 
-	return allocation, nil
+	return allocation, inPool
 }
 
 // canKeep reports whether a VM's current CPUs are still free, distinct and on one node.
@@ -178,8 +176,9 @@ func (host *hostState) claim(virtualMachine VirtualMachine, cpus []int) {
 	}
 }
 
-// takeDedicated chooses free CPUs for one VM: one cache group, else one node, else the fewest nodes.
-func (host *hostState) takeDedicated(virtualMachine VirtualMachine) ([]int, error) {
+// takeDedicated chooses free CPUs for one VM: one cache group, else one node, else the fewest nodes. It
+// returns nil when the host has too few free CPUs.
+func (host *hostState) takeDedicated(virtualMachine VirtualMachine) []int {
 	need := virtualMachine.VirtualCPUCount
 
 	var fittingGroups []fitCandidate
@@ -190,7 +189,7 @@ func (host *hostState) takeDedicated(virtualMachine VirtualMachine) ([]int, erro
 	}
 	if len(fittingGroups) > 0 {
 		best := slices.MinFunc(fittingGroups, func(first, second fitCandidate) int { return host.compareFit(first, second, virtualMachine) })
-		return host.takeFromGroups([]int{best.order}, need), nil
+		return host.takeFromGroups([]int{best.order}, need)
 	}
 
 	nodeIDs := host.nodeIDs()
@@ -202,7 +201,7 @@ func (host *hostState) takeDedicated(virtualMachine VirtualMachine) ([]int, erro
 	}
 	if len(fittingNodes) > 0 {
 		best := slices.MinFunc(fittingNodes, func(first, second fitCandidate) int { return host.compareFit(first, second, virtualMachine) })
-		return host.takeFromGroups(host.groupIndexesByFreeCount([]int{best.nodeID}), need), nil
+		return host.takeFromGroups(host.groupIndexesByFreeCount([]int{best.nodeID}), need)
 	}
 
 	return host.takeAcrossNodes(virtualMachine, nodeIDs)
@@ -218,20 +217,20 @@ type fitCandidate struct {
 }
 
 // takeAcrossNodes takes CPUs from the nodes with the most free CPUs first, so the VM spans the fewest nodes.
-func (host *hostState) takeAcrossNodes(virtualMachine VirtualMachine, nodeIDs []int) ([]int, error) {
+func (host *hostState) takeAcrossNodes(virtualMachine VirtualMachine, nodeIDs []int) []int {
 	totalFree := 0
 	for _, nodeID := range nodeIDs {
 		totalFree += host.nodeFreeCount(nodeID)
 	}
 	if totalFree < virtualMachine.VirtualCPUCount {
-		return nil, fmt.Errorf("vm %s needs %d dedicated CPUs; the host has %d free", virtualMachine.ID, virtualMachine.VirtualCPUCount, totalFree)
+		return nil
 	}
 
 	slices.SortStableFunc(nodeIDs, func(first, second int) int {
 		return cmp.Compare(host.nodeFreeCount(second), host.nodeFreeCount(first))
 	})
 
-	return host.takeFromGroups(host.groupIndexesByFreeCount(nodeIDs), virtualMachine.VirtualCPUCount), nil
+	return host.takeFromGroups(host.groupIndexesByFreeCount(nodeIDs), virtualMachine.VirtualCPUCount)
 }
 
 // compareFit orders 2 candidates for a VM: memory fits, then already has dedicated CPUs, then leftmost.

@@ -122,14 +122,14 @@ func TestDedicatedVMsNeverTakeReservedCPUs(t *testing.T) {
 	requireCPUs(t, allocation, "b", 8, 9, 10, 11, 12, 13)
 }
 
-// TestAllocateFailsWhenDedicatedVMsDoNotFit checks that a VM with dedicated CPUs that cannot get them
-// is an error, never a place in a shared pool.
-func TestAllocateFailsWhenDedicatedVMsDoNotFit(t *testing.T) {
-	request := Request{Topology: twoNodeHost(), ReservedCPUCount: 2, VirtualMachines: []VirtualMachine{dedicatedVM("a", 8), dedicatedVM("b", 8)}}
+// TestDedicatedVMThatDoesNotFitRunsInAPool checks that a VM with dedicated CPUs that cannot get them
+// runs in a pool beside the VMs with shared CPUs, so every VM stays pinned.
+func TestDedicatedVMThatDoesNotFitRunsInAPool(t *testing.T) {
+	allocation := mustAllocate(t, twoNodeHost(), 2, dedicatedVM("a", 8), dedicatedVM("b", 8), sharedVM("s", 1, 500))
 
-	_, err := Allocate(Greedy{}, request)
-
-	requireError(t, err, "vm b needs 8 dedicated CPUs; the host has 6 free")
+	requireCPUs(t, allocation, "a", 0, 1, 2, 3, 4, 5, 6, 7)
+	requireCPUs(t, allocation, "b", 8, 9, 10, 11, 12, 13, 14, 15)
+	requireCPUs(t, allocation, "s", 8, 9, 10, 11, 12, 13, 14, 15)
 }
 
 // TestPoolsShrinkForDedicatedCPUs checks that VMs with dedicated CPUs always get them: the pool shrinks
