@@ -37,7 +37,7 @@ nginx/
   setup.sh                  Install the proxy on Ubuntu.
   nginx.conf                Main OpenResty configuration.
   lua/persist.lua           Save a shared dictionary to a JSON file and load it at start.
-  lua/http/                 HTTP routes, maps, and map storage.
+  lua/http/                 HTTP routes, maps, map storage, and abuse protection.
   lua/stream/               TLS SNI routes and the SNI bridge.
   logrotate/                Log rotation for /var/log/nginx.
   pages/                    HTML error pages.
