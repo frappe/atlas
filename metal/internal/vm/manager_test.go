@@ -299,6 +299,7 @@ type fakeStorage struct {
 	onDiskUsage  func()
 	imports      int
 	onImport     func()
+	importError  error
 }
 
 func (storage *fakeStorage) HasDisk(context.Context, string) (bool, error) {
@@ -310,7 +311,7 @@ func (storage *fakeStorage) EnsureImage(context.Context, Image) error {
 	if storage.onImport != nil {
 		storage.onImport()
 	}
-	return nil
+	return storage.importError
 }
 
 func (storage *fakeStorage) DiskUsage(context.Context, string) (DiskUsage, error) {

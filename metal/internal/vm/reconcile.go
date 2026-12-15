@@ -98,7 +98,33 @@ func (manager *Manager) importFirstBootImage(ctx context.Context, identifier str
 	if desired.State != StateRunning || observed.Generation != 0 {
 		return nil
 	}
-	return manager.storage.EnsureImage(ctx, desired.Specification.Image)
+	// A VM can have a disk before its first applied generation. A kernel change
+	// since then no longer matches the image manifest, so only a VM without a disk imports.
+	if hasDisk, err := manager.storage.HasDisk(ctx, identifier); err != nil || hasDisk {
+		return err
+	}
+	if err := manager.storage.EnsureImage(ctx, desired.Specification.Image); err != nil {
+		return manager.recordImportFailure(ctx, identifier, err)
+	}
+	return nil
+}
+
+// recordImportFailure stores a failed import in the observed record under the
+// VM operation lock, so status readers see it as they see other phase errors.
+func (manager *Manager) recordImportFailure(ctx context.Context, identifier string, importError error) error {
+	unlock, acquired := manager.operationLocks.TryLock(identifier)
+	if !acquired {
+		return importError
+	}
+	defer unlock()
+
+	observed, err := manager.store.readObserved(identifier)
+	if err != nil {
+		return errors.Join(importError, err)
+	}
+	return manager.runOperation(ctx, identifier, &observed, newOperationID(), phaseStorage, func() error {
+		return importError
+	})
 }
 
 func (manager *Manager) reconcileRecords(ctx context.Context, desired DesiredRecord, observed ObservedRecord) error {
