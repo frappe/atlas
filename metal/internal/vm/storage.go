@@ -11,6 +11,8 @@ type Storage interface {
 	DiskUsage(context.Context, string) (DiskUsage, error)
 	ResizeDisk(context.Context, string, int) error
 	Release(context.Context, string) error
+	// EnsureImage imports an image that the host does not have yet.
+	EnsureImage(context.Context, Image) error
 }
 
 // DiskUsage contains disk size and allocation values.
