@@ -55,7 +55,7 @@ Each successful route change returns `X-Atlas-Proxy-Generation`. `GET /v1/cluste
 
 The daemon reads the abuse counts of its local OpenResty and decides which clients to block or throttle. See [abuse protection](openresty.md#abuse-protection) for the events and limits.
 
-A block is a cluster change, like a route change. The leader sends the client and the abuse kind to every node, and each node adds the block to its OpenResty. A node that was unavailable gets the block from the leader snapshot. If the cluster has no leader, the daemon blocks the client on its own node and sends the block to the cluster again at its next read, 65 seconds later.
+A block is a cluster change, like a route change. The leader sends the client and the abuse kind to every node, and each node adds the block to its OpenResty. A node that was unavailable gets the block from the leader snapshot. If the cluster has no leader, the daemon blocks the client on its own node. At each read, 65 seconds apart, it applies the block again and sends it to the cluster. It keeps these waiting blocks in `/var/lib/nginx/abuse-waiting-blocks.json`, so a restart does not lose them. When the cluster removes a block, each node also stops sending its waiting block.
 
 A throttle applies only to the node that found the client.
 

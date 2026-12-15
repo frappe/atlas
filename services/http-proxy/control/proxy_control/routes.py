@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,8 @@ class RouteState:
 		self.map_files = map_files
 		self.state: dict[str, Any] = {}
 		self.changed_kinds: set[str] = set()
+		# The abuse monitor stops sending a waiting block that the cluster removed.
+		self.on_block_deleted: Callable[[str], None] | None = None
 
 	async def initial_state(self) -> dict[str, Any]:
 		return {**{kind: await self.mappings.get(kind) for kind in ROUTE_KINDS}, "blocks": {}}
@@ -68,6 +71,8 @@ class RouteState:
 
 			await self.mappings.delete(mutation.kind, mutation.key)
 			state.setdefault(mutation.kind, {}).pop(mutation.key, None)
+			if mutation.kind == "blocks" and self.on_block_deleted:
+				self.on_block_deleted(mutation.key)
 			return {}
 		finally:
 			# Mark the map after it changes: the file writer can run while OpenResty answers.

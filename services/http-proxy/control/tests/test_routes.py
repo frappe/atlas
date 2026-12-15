@@ -110,6 +110,23 @@ def test_blocks_reach_openresty_and_the_file_that_it_loads(tmp_path):
 	assert json.loads((tmp_path / "blocked.json").read_text()) == {"203.0.113.7": "bot_scan"}
 
 
+def test_a_deleted_block_is_reported_to_the_abuse_monitor():
+	routes = RouteState(_MemoryMappings(), {})
+	deleted = []
+	routes.on_block_deleted = deleted.append
+
+	async def run():
+		state = {}
+		await routes.apply(
+			state, Mutation(kind="blocks", action="update", key="203.0.113.7", value="bot_scan")
+		)
+		await routes.apply(state, Mutation(kind="sites", action="delete", key="erp"))
+		await routes.apply(state, Mutation(kind="blocks", action="delete", key="203.0.113.7"))
+
+	asyncio.run(run())
+	assert deleted == ["203.0.113.7"]
+
+
 def test_a_restore_replaces_the_blocks_in_openresty():
 	mappings = _MemoryMappings()
 	mappings.values["blocks"] = {"203.0.113.9": "bot_scan"}

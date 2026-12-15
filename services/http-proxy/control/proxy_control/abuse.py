@@ -1,7 +1,10 @@
 import asyncio
 import ipaddress
+import json
 import logging
+import os
 from collections import Counter
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -22,6 +25,8 @@ TICKS_TO_KEEP = 12
 LIMITS = {"bot_scan": 30, "4xx": 600, "5xx": 1200, "2xx": 6000}
 # A busy client of these kinds is slowed down by OpenResty for 10 minutes, not blocked.
 THROTTLED_KINDS = {"2xx"}
+# Blocks that wait for the cluster. The file keeps them when the daemon restarts.
+WAITING_BLOCKS_PATH = Path("/var/lib/nginx/abuse-waiting-blocks.json")
 
 logger = logging.getLogger(__name__)
 
@@ -30,14 +35,17 @@ class AbuseMonitor:
 	"""Block or throttle a client whose events of one kind pass the limit of that kind in any 6 consecutive ticks.
 
 	A block goes through the cluster to every node. Without a leader, the block applies to this node only and
-	the next poll sends it to the cluster again."""
+	waits in a file, and each poll applies it again and sends it to the cluster. A removed block stops waiting."""
 
-	def __init__(self, proxy: ProxyClient, cluster: ClusterManager):
+	def __init__(
+		self, proxy: ProxyClient, cluster: ClusterManager, waiting_blocks_path: Path = WAITING_BLOCKS_PATH
+	):
 		self.proxy = proxy
 		self.cluster = cluster
 		self.buckets: dict[int, dict[str, dict[str, int]]] = {}
 		self.last_checked_tick = 0
-		self.waiting_blocks: dict[str, str] = {}
+		self.waiting_blocks_path = waiting_blocks_path
+		self.waiting_blocks: dict[str, str] = self._read_waiting_blocks()
 
 	async def run(self) -> None:
 		while True:
@@ -53,11 +61,15 @@ class AbuseMonitor:
 			logger.error("OpenResty returned %s for the abuse buckets", status)
 			return
 
+		new_blocks = {}
 		for client, kind in sorted(self.get_clients_over_limit(buckets)):
 			if kind in THROTTLED_KINDS:
 				await self.throttle(client, kind)
 			else:
-				self.waiting_blocks[client] = kind
+				new_blocks[client] = kind
+		if new_blocks:
+			self.waiting_blocks.update(new_blocks)
+			self._write_waiting_blocks()
 
 		for client, kind in sorted(self.waiting_blocks.items()):
 			await self.block(client, kind)
@@ -81,8 +93,25 @@ class AbuseMonitor:
 			await self.proxy.request("PUT", f"/v1/blocks/{client}", {"reason": kind})
 			return
 
-		del self.waiting_blocks[client]
+		self.waiting_blocks.pop(client, None)
+		self._write_waiting_blocks()
 		logger.warning("Blocked %s for %s", client, kind)
+
+	def cancel_block(self, client: str) -> None:
+		"""Stop sending a waiting block, because the cluster removed the block of the client."""
+		if self.waiting_blocks.pop(client, None):
+			self._write_waiting_blocks()
+
+	def _read_waiting_blocks(self) -> dict[str, str]:
+		try:
+			return json.loads(self.waiting_blocks_path.read_text())
+		except FileNotFoundError:
+			return {}
+
+	def _write_waiting_blocks(self) -> None:
+		temporary = self.waiting_blocks_path.with_suffix(".tmp")
+		temporary.write_text(json.dumps(self.waiting_blocks, sort_keys=True))
+		os.replace(temporary, self.waiting_blocks_path)
 
 	def get_clients_over_limit(self, buckets: list[dict[str, Any]]) -> set[tuple[str, str]]:
 		"""Return (client, kind) for each client over a limit in a window that ends at a new tick.

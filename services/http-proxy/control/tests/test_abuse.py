@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import pytest
 from fastapi import HTTPException
@@ -91,20 +92,20 @@ class _RecordingCluster:
 		self.mutations.append((mutation.kind, mutation.action, mutation.key, mutation.value))
 
 
-def test_a_block_goes_to_the_cluster():
+def test_a_block_goes_to_the_cluster(tmp_path):
 	client = _RecordingClient(_buckets(100, [10, 10, 10, 10, 20, 10]))
 	cluster = _RecordingCluster()
 
-	asyncio.run(AbuseMonitor(client, cluster).check())
+	asyncio.run(AbuseMonitor(client, cluster, tmp_path / "waiting.json").check())
 
 	assert cluster.mutations == [("blocks", "update", CLIENT, "bot_scan")]
 	assert client.requests == []
 
 
-def test_without_a_leader_a_block_applies_here_and_goes_to_the_cluster_in_the_next_poll():
+def test_without_a_leader_a_block_applies_here_and_goes_to_the_cluster_in_the_next_poll(tmp_path):
 	client = _RecordingClient(_buckets(100, [10, 10, 10, 10, 20, 10]))
 	cluster = _RecordingCluster(has_leader=False)
-	monitor = AbuseMonitor(client, cluster)
+	monitor = AbuseMonitor(client, cluster, tmp_path / "waiting.json")
 
 	asyncio.run(monitor.check())
 	assert client.requests == [("PUT", f"/v1/blocks/{CLIENT}", {"reason": "bot_scan"})]
@@ -116,11 +117,40 @@ def test_without_a_leader_a_block_applies_here_and_goes_to_the_cluster_in_the_ne
 	assert cluster.mutations == [("blocks", "update", CLIENT, "bot_scan")]
 
 
-def test_a_busy_client_is_throttled_on_this_node_and_not_blocked():
+def test_a_waiting_block_survives_a_restart_of_the_daemon(tmp_path):
+	path = tmp_path / "waiting.json"
+	cluster = _RecordingCluster(has_leader=False)
+	asyncio.run(
+		AbuseMonitor(_RecordingClient(_buckets(100, [10, 10, 10, 10, 20, 10])), cluster, path).check()
+	)
+
+	cluster.has_leader = True
+	asyncio.run(AbuseMonitor(_RecordingClient([]), cluster, path).check())
+
+	assert cluster.mutations == [("blocks", "update", CLIENT, "bot_scan")]
+	assert json.loads(path.read_text()) == {}
+
+
+def test_a_removed_block_stops_waiting_for_the_cluster(tmp_path):
+	path = tmp_path / "waiting.json"
+	cluster = _RecordingCluster(has_leader=False)
+	monitor = AbuseMonitor(_RecordingClient(_buckets(100, [10, 10, 10, 10, 20, 10])), cluster, path)
+	asyncio.run(monitor.check())
+
+	monitor.cancel_block(CLIENT)
+	cluster.has_leader = True
+	monitor.proxy.buckets = []
+	asyncio.run(monitor.check())
+
+	assert cluster.mutations == []
+	assert json.loads(path.read_text()) == {}
+
+
+def test_a_busy_client_is_throttled_on_this_node_and_not_blocked(tmp_path):
 	client = _RecordingClient(_buckets(100, [1001] * 6, "2xx"))
 	cluster = _RecordingCluster()
 
-	asyncio.run(AbuseMonitor(client, cluster).check())
+	asyncio.run(AbuseMonitor(client, cluster, tmp_path / "waiting.json").check())
 
 	assert client.requests == [("PUT", f"/v1/throttles/{CLIENT}", None)]
 	assert cluster.mutations == []
