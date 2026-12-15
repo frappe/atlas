@@ -276,6 +276,18 @@ if block_key and method == "DELETE" then
 	abuse.unblock(block_key)
 	return send(204)
 end
+if method == "GET" and uri == "/v1/throttles" then
+	return send_json(200, abuse.get_throttles())
+end
+local throttle_key = uri:match("^/v1/throttles/(.+)$")
+if throttle_key and method == "PUT" then
+	local ok, err = abuse.throttle(throttle_key)
+	return ok and send(204) or send_json(500, { error = err })
+end
+if throttle_key and method == "DELETE" then
+	abuse.unthrottle(throttle_key)
+	return send(204)
+end
 
 -- Lua patterns have no alternation, so match the collection as a word and compare
 -- it against the known names.
