@@ -66,6 +66,38 @@ func (manager *Manager) PinCPUs(ctx context.Context) error {
 	return manager.applyCPUPins(ctx, request, allocation, "")
 }
 
+// ClearCPUPins moves every pinned VM with records to the host's online CPUs, so VMs pinned before CPU
+// pinning was turned off run on every CPU again. It writes every CPU, not an empty pin: when the last
+// pinned unit drops its cpuset, the kernel leaves its process on its old CPUs. A VM without a pin, or
+// already on every CPU, gets no write.
+func (manager *Manager) ClearCPUPins(ctx context.Context, onlineCPUs []int) error {
+	onlineCPUs = slices.Sorted(slices.Values(onlineCPUs))
+	identifiers, err := manager.store.listIDs()
+	if err != nil {
+		return err
+	}
+
+	var errs []error
+	for _, identifier := range identifiers {
+		cpus, err := manager.runtime.CPUPin(ctx, identifier)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("read the CPU pin of VM %s: %w", identifier, err))
+			continue
+		}
+		if len(cpus) == 0 || slices.Equal(cpus, onlineCPUs) {
+			continue
+		}
+
+		if err := manager.runtime.SetCPUPin(ctx, identifier, onlineCPUs); err != nil {
+			errs = append(errs, fmt.Errorf("clear the CPU pin of VM %s: %w", identifier, err))
+			continue
+		}
+		manager.logger.InfoContext(ctx, "cleared VM CPU pin", "virtual_machine_id", identifier, "cpus", cpus)
+	}
+
+	return errors.Join(errs...)
+}
+
 // allocateCPUs builds the request and runs the strategy. starting is nil for a pass without a start.
 func (manager *Manager) allocateCPUs(ctx context.Context, starting *RuntimeMachine) (pinning.Request, pinning.Allocation, error) {
 	request, err := manager.cpuPinningRequest(ctx, starting)
