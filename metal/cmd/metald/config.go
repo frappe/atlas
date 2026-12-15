@@ -31,6 +31,7 @@ type options struct {
 	telemetry             telemetryOptions
 	coordinationListen    string
 	isCPUTemplateDisabled bool
+	isCPUPinningEnabled   bool
 }
 
 // telemetryOptions configures the metric push to Datum. Atlas writes datum_url
@@ -154,6 +155,7 @@ type firecrackerFile struct {
 	SocketsDir          string `toml:"sockets_dir"`
 	CPUTemplateFile     string `toml:"cpu_template_file"`
 	CPUTemplateDisabled bool   `toml:"cpu_template_disabled"`
+	CPUPinningEnabled   bool   `toml:"cpu_pinning_enabled"`
 }
 
 type jailerFile struct {
@@ -237,6 +239,7 @@ func applyFile(resolvedOptions *options, path string) error {
 		return errors.New("set firecracker.cpu_template_disabled or firecracker.cpu_template_file, not both")
 	}
 	resolvedOptions.isCPUTemplateDisabled = fc.Firecracker.CPUTemplateDisabled
+	resolvedOptions.isCPUPinningEnabled = fc.Firecracker.CPUPinningEnabled
 	if fc.Firecracker.CPUTemplateFile != "" {
 		template, err := os.ReadFile(fc.Firecracker.CPUTemplateFile)
 		if err != nil {

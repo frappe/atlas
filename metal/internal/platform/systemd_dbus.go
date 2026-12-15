@@ -225,6 +225,59 @@ func (d *DBus) CPUQuota(ctx context.Context, id string) (int, error) {
 	return int(quota / microsecondsPerCPUMillicore), nil
 }
 
+// SetAllowedCPUs writes the unit's AllowedCPUs as a runtime property. systemd keeps it in a drop-in
+// under /run, so it survives unit and metald restarts but not a reboot, and it applies to a stopped
+// unit at its next start.
+func (d *DBus) SetAllowedCPUs(ctx context.Context, id string, cpus []int) error {
+	property := systemd.Property{Name: "AllowedCPUs", Value: dbus.MakeVariant(cpuMask(cpus))}
+
+	return d.connection.SetUnitPropertiesContext(ctx, unitName(id), true, property)
+}
+
+// AllowedCPUs reads the unit's AllowedCPUs. It reads AllowedCPUs, not EffectiveCPUs, because
+// systemd reports EffectiveCPUs only while the unit runs and its cpuset controller is on.
+func (d *DBus) AllowedCPUs(ctx context.Context, id string) ([]int, error) {
+	property, err := d.connection.GetUnitTypePropertyContext(ctx, unitName(id), "Service", "AllowedCPUs")
+	if err != nil {
+		return nil, err
+	}
+
+	mask, isMask := property.Value.Value().([]byte)
+	if !isMask {
+		return nil, fmt.Errorf("unit %s AllowedCPUs is %T, want []byte", unitName(id), property.Value.Value())
+	}
+
+	return cpusOfMask(mask), nil
+}
+
+// cpuMask encodes CPUs as systemd's bitmask: bit N%8 of byte N/8 is CPU N. No CPUs gives an empty
+// mask, which removes the pin.
+func cpuMask(cpus []int) []byte {
+	var mask []byte
+	for _, cpu := range cpus {
+		for len(mask) <= cpu/8 {
+			mask = append(mask, 0)
+		}
+		mask[cpu/8] |= 1 << (cpu % 8)
+	}
+
+	return mask
+}
+
+// cpusOfMask decodes a systemd CPU bitmask into sorted CPUs. An empty mask is no pin.
+func cpusOfMask(mask []byte) []int {
+	var cpus []int
+	for index, bits := range mask {
+		for bit := range 8 {
+			if bits&(1<<bit) != 0 {
+				cpus = append(cpus, index*8+bit)
+			}
+		}
+	}
+
+	return cpus
+}
+
 // GetUsage reads the unit's current cgroup CPU, memory, and root disk use. An absent
 // unit reads as a zero SystemdUnitUsage.
 func (d *DBus) GetUsage(ctx context.Context, id, diskDevice string) (SystemdUnitUsage, error) {

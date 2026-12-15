@@ -33,6 +33,15 @@ false) cpu_template_line="" ;;
 	exit 1
 	;;
 esac
+# An Atlas build from before the setting does not send it.
+case "${CPU_PINNING_ENABLED:-false}" in
+true) cpu_pinning_line="cpu_pinning_enabled = true" ;;
+false) cpu_pinning_line="" ;;
+*)
+	echo "CPU_PINNING_ENABLED must be true or false" >&2
+	exit 1
+	;;
+esac
 # An Atlas build from before the setting does not send it, so metald keeps its default.
 case "${VM_MESH_MTU:-}" in
 "") vm_mtu_line="" ;;
@@ -280,6 +289,7 @@ EOF
 fi
 # Atlas owns these lines: metald boots every VM without a CPU template while it is present.
 set_config_line firecracker cpu_template_disabled "$cpu_template_line"
+set_config_line firecracker cpu_pinning_enabled "$cpu_pinning_line"
 set_config_line wg_mesh vm_mtu "$vm_mtu_line"
 # The ZFS ARC maximum, the host system, and the Atlas VM on the host that runs it.
 reserved_memory_mib=18432

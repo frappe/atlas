@@ -160,7 +160,7 @@ func (manager *Manager) RunTemporary(
 		return ErrConflict
 	}
 
-	userID, err := manager.reserveTemporary(identifier)
+	userID, err := manager.reserveTemporary(identifier, specification)
 	if err != nil {
 		return err
 	}
@@ -198,11 +198,11 @@ func (manager *Manager) RunTemporary(
 }
 
 // reserveTemporary claims an identifier and host user ID in memory.
-func (manager *Manager) reserveTemporary(identifier string) (uint32, error) {
+func (manager *Manager) reserveTemporary(identifier string, specification Specification) (uint32, error) {
 	manager.allocationMutex.Lock()
 	defer manager.allocationMutex.Unlock()
 
-	if manager.temporaryIdentifiers[identifier] {
+	if _, isTemporary := manager.temporaryMachines[identifier]; isTemporary {
 		return 0, ErrConflict
 	}
 	if _, err := manager.store.readDesired(identifier); err == nil {
@@ -216,7 +216,7 @@ func (manager *Manager) reserveTemporary(identifier string) (uint32, error) {
 		return 0, err
 	}
 	manager.temporaryUserIDs[userID] = true
-	manager.temporaryIdentifiers[identifier] = true
+	manager.temporaryMachines[identifier] = specification
 
 	return userID, nil
 }
@@ -227,5 +227,5 @@ func (manager *Manager) releaseTemporary(identifier string, userID uint32) {
 	defer manager.allocationMutex.Unlock()
 
 	delete(manager.temporaryUserIDs, userID)
-	delete(manager.temporaryIdentifiers, identifier)
+	delete(manager.temporaryMachines, identifier)
 }

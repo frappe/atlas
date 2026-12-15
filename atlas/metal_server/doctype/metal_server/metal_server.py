@@ -66,6 +66,7 @@ class MetalServer(Document):
 		bmc_username: DF.Data | None
 		disks: DF.Table[MetalServerDisk]
 		host_compatibility_report: DF.Code | None
+		is_cpu_pinning_enabled: DF.Check
 		is_cpu_template_disabled: DF.Check
 		is_in_maintenance: DF.Check
 		is_provisioning_completed: DF.Check
@@ -533,6 +534,13 @@ class MetalServer(Document):
 	def toggle_cpu_template(self) -> None:
 		"""Flip Disable CPU Template and queue Upgrade Metald to apply it."""
 		self.is_cpu_template_disabled = int(not self.is_cpu_template_disabled)
+		self.save()
+		self.upgrade_metald()
+
+	@frappe.whitelist(methods=["POST"])
+	def toggle_cpu_pinning(self) -> None:
+		"""Flip Enable CPU Pinning and queue Upgrade Metald to apply it."""
+		self.is_cpu_pinning_enabled = int(not self.is_cpu_pinning_enabled)
 		self.save()
 		self.upgrade_metald()
 
