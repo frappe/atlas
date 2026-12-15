@@ -14,6 +14,7 @@ from fastapi import Body, Depends, FastAPI, Path, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from .abuse import AbuseMonitor
 from .client import ProxyClient
 from .config import ConfigError, load, load_auth
 from .mappings import MappingStore
@@ -77,15 +78,18 @@ maps = MappingStore(
 )
 route_state = RouteState(maps)
 cluster = ClusterManager(_config.cluster, route_state)
+abuse = AbuseMonitor(proxy, cluster)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
 	await cluster.start()
 	map_file_writer = asyncio.create_task(route_state.write_map_files())
+	abuse_task = asyncio.create_task(abuse.run())
 	try:
 		yield
 	finally:
+		abuse_task.cancel()
 		map_file_writer.cancel()
 		await cluster.close()
 		await proxy.close()

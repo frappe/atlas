@@ -1,6 +1,129 @@
-import pytest
+import asyncio
 
-from proxy_control.abuse import is_client_key
+import pytest
+from fastapi import HTTPException
+
+from proxy_control.abuse import AbuseMonitor, is_client_key
+
+CLIENT = "203.0.113.7"
+
+
+def _buckets(first_tick: int, counts: list[int], kind: str = "bot_scan") -> list[dict]:
+	return [
+		{"tick": first_tick + index, "counts": {kind: {CLIENT: count}} if count else {}}
+		for index, count in enumerate(counts)
+	]
+
+
+def test_the_first_poll_sums_its_six_ticks():
+	assert (
+		AbuseMonitor(proxy=None, cluster=None).get_clients_over_limit(_buckets(100, [5, 5, 5, 5, 5, 5]))
+		== set()
+	)
+	assert AbuseMonitor(proxy=None, cluster=None).get_clients_over_limit(
+		_buckets(100, [5, 5, 5, 5, 5, 6])
+	) == {(CLIENT, "bot_scan")}
+
+
+def test_a_burst_across_two_polls_is_caught_by_an_overlapping_window():
+	monitor = AbuseMonitor(proxy=None, cluster=None)
+	monitor.get_clients_over_limit(_buckets(100, [0, 0, 0, 0, 0, 20]))
+
+	assert monitor.get_clients_over_limit(_buckets(106, [15, 0, 0, 0, 0, 0])) == {(CLIENT, "bot_scan")}
+
+
+def test_hits_more_than_six_ticks_apart_never_share_a_window():
+	monitor = AbuseMonitor(proxy=None, cluster=None)
+	monitor.get_clients_over_limit(_buckets(100, [16, 0, 0, 0, 0, 0]))
+
+	assert monitor.get_clients_over_limit(_buckets(106, [0, 15, 0, 0, 0, 0])) == set()
+
+
+def test_a_bucket_seen_in_two_polls_counts_once():
+	monitor = AbuseMonitor(proxy=None, cluster=None)
+	monitor.get_clients_over_limit(_buckets(100, [0, 0, 0, 0, 0, 20]))
+
+	assert monitor.get_clients_over_limit(_buckets(105, [20, 0, 0, 0, 0, 0])) == set()
+
+
+def test_each_kind_has_its_own_limit():
+	assert (
+		AbuseMonitor(proxy=None, cluster=None).get_clients_over_limit(_buckets(100, [100] * 6, "4xx"))
+		== set()
+	)
+	assert AbuseMonitor(proxy=None, cluster=None).get_clients_over_limit(_buckets(100, [101] * 6, "4xx")) == {
+		(CLIENT, "4xx")
+	}
+	assert (
+		AbuseMonitor(proxy=None, cluster=None).get_clients_over_limit(_buckets(100, [200] * 6, "5xx"))
+		== set()
+	)
+	assert (
+		AbuseMonitor(proxy=None, cluster=None).get_clients_over_limit(_buckets(100, [1000] * 6, "2xx"))
+		== set()
+	)
+
+
+class _RecordingClient:
+	"""Answer the bucket request and record the other requests."""
+
+	def __init__(self, buckets: list[dict]):
+		self.buckets = buckets
+		self.requests = []
+
+	async def request(self, method, path, body=None):
+		if path == "/v1/abuse/buckets":
+			return 200, self.buckets
+		self.requests.append((method, path, body))
+		return 204, None
+
+
+class _RecordingCluster:
+	"""Record the mutations, or refuse them like a cluster without a leader."""
+
+	def __init__(self, has_leader: bool = True):
+		self.has_leader = has_leader
+		self.mutations = []
+
+	async def mutate(self, mutation):
+		if not self.has_leader:
+			raise HTTPException(status_code=503, detail={"error": "leader unavailable"})
+		self.mutations.append((mutation.kind, mutation.action, mutation.key, mutation.value))
+
+
+def test_a_block_goes_to_the_cluster():
+	client = _RecordingClient(_buckets(100, [10, 10, 10, 10, 20, 10]))
+	cluster = _RecordingCluster()
+
+	asyncio.run(AbuseMonitor(client, cluster).check())
+
+	assert cluster.mutations == [("blocks", "update", CLIENT, "bot_scan")]
+	assert client.requests == []
+
+
+def test_without_a_leader_a_block_applies_here_and_goes_to_the_cluster_in_the_next_poll():
+	client = _RecordingClient(_buckets(100, [10, 10, 10, 10, 20, 10]))
+	cluster = _RecordingCluster(has_leader=False)
+	monitor = AbuseMonitor(client, cluster)
+
+	asyncio.run(monitor.check())
+	assert client.requests == [("PUT", f"/v1/blocks/{CLIENT}", {"reason": "bot_scan"})]
+
+	cluster.has_leader = True
+	client.buckets = []
+	asyncio.run(monitor.check())
+	asyncio.run(monitor.check())
+	assert cluster.mutations == [("blocks", "update", CLIENT, "bot_scan")]
+
+
+def test_a_busy_client_is_throttled_on_this_node_and_not_blocked():
+	client = _RecordingClient(_buckets(100, [1001] * 6, "2xx"))
+	cluster = _RecordingCluster()
+
+	asyncio.run(AbuseMonitor(client, cluster).check())
+
+	assert client.requests == [("PUT", f"/v1/throttles/{CLIENT}", None)]
+	assert cluster.mutations == []
 
 
 @pytest.mark.parametrize(
