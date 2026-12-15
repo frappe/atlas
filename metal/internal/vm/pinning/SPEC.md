@@ -24,9 +24,8 @@ Package `pinning` chooses the CPUs of every VM on the host. A `Strategy` makes t
 `Allocation.Validate` checks these rules. `Allocate` returns no allocation when one fails.
 
 - Every VM in the request has a non-empty set of online CPUs, and the allocation has no other VMs.
-- A VM with dedicated CPUs has exactly its vCPU count of CPUs, shared with no other VM.
-- No dedicated CPU is a reserved CPU.
-- No VM with shared CPUs runs on a dedicated CPU.
+- A VM with dedicated CPUs owns exactly its vCPU count of CPUs: no other VM and not the host holds one. `Allocation.DedicatedCPUOwners` returns these CPUs.
+- A VM with dedicated CPUs runs in a pool only when the CPUs outside the reserve cannot hold it beside the VMs that own their CPUs.
 
 ## Add a strategy
 
@@ -37,7 +36,7 @@ Add a type in a new file that implements `Strategy`, and its tests. To use it, s
 `Greedy` is for testing. It keeps the hard rules but is not optimal.
 
 1. A VM with dedicated CPUs keeps its current pin when the CPUs are still free, distinct and on one node. When 2 VMs claim the same CPUs, the lower ID keeps them.
-2. The other VMs with dedicated CPUs go largest first. Each takes one cache group, else one node, else the fewest nodes. Between candidates, it prefers a node where its memory fits, then a group or node that already has dedicated CPUs, then the leftmost.
+2. The other VMs with dedicated CPUs go largest first. Each takes one cache group, else one node, else the fewest nodes. Between candidates, it prefers a node where its memory fits, then a group or node that already has dedicated CPUs, then the leftmost. A VM that does not fit in the free CPUs runs in a pool, as a VM with shared CPUs.
 3. Inside a group, a VM takes whole cores from the left. An odd last CPU takes the free half of a split core first.
 4. Each node has one pool: every CPU of the node that no VM holds as dedicated, including the reserved CPUs.
 5. Each VM with shared CPUs, largest guaranteed load first, joins the pool where its memory fits, then where it has a CPU for each vCPU, then with the lowest guaranteed and then burst load per CPU, then its current pool, then the rightmost. A VM wider than every pool gets all pools.

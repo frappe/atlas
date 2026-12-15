@@ -55,7 +55,7 @@ machines/<id>/metrics/     seven days of daily VM usage files
 - `PinCPUs` runs every minute from the [reconciler](../reconciler/SPEC.md) and writes only changed pins.
 - Both methods count each VM of `RunTemporary`, such as a warm image build, from its specification. It runs in a pool until `RunTemporary` returns.
 - One mutex covers every allocation and pin write. Neither method takes a VM lock, and no code takes a VM lock while it holds the mutex. The mutex comes before `allocationMutex`, which guards the temporary VMs.
-- Pins of VMs with shared CPUs are written before pins of VMs with dedicated CPUs, so pools shrink first.
+- Pins of VMs in a pool are written before pins of VMs that own their CPUs, so pools shrink first.
 - The strategy and the hard rules are in [vm/pinning](pinning/SPEC.md).
 
 ## Reconciliation

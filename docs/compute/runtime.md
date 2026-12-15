@@ -37,6 +37,8 @@ metald needs the [host topology](../region/metald.md#host-topology) to pin. With
 
 A VM has dedicated CPUs when its `cpu_millicores` is whole CPUs, it is not burstable, and it has no idle sleep. It gets CPUs of its own. Every other VM has shared CPUs: it runs on the pool of its node, which holds every CPU of the node that no VM holds as dedicated. The host keeps `ceil(reserved_cpu_millicores / 1000)` CPUs that no VM gets as dedicated CPUs. These CPUs stay in a pool.
 
+Atlas can place more dedicated vCPUs on a host than it has CPUs outside the reserve. A VM with dedicated CPUs that does not fit then runs in a pool. VMs that already hold their CPUs keep them, so a VM that starts is usually the one that runs in a pool. This is the worst case since this shouldn't happen as the placement algorithm should ensure there are enough CPUs before placement.
+
 A warm image build always runs in a pool, so it moves no other VM. metald counts it until the build ends, so its pool shrinks when another VM needs CPUs.
 
 metald sets the pin, the systemd `AllowedCPUs` of the VM unit, at these times:
@@ -46,7 +48,7 @@ metald sets the pin, the systemd `AllowedCPUs` of the VM unit, at these times:
 | Right before a unit starts: a boot, a wake, a restore or an incoming migration | Every VM, with the starting VM counted. The starting VM gets its pin last, while its unit is still stopped, so its memory lands on the node of its CPUs. |
 | Every minute | Every VM that runs, pauses or boots. metald writes only the pins that changed. |
 
-When the starting VM gets no pin, for example because VMs with dedicated CPUs do not fit, metald logs `VM starts unpinned`, clears the last pin of the unit, and starts the VM on every CPU. A pass with too many dedicated vCPUs logs `CPU pinning failed` and changes no pin.
+When the starting VM gets no pin, for example because VMs with shared CPUs have no pool left, metald logs `VM starts unpinned`, clears the last pin of the unit, and starts the VM on every CPU. A pass that cannot pin every VM logs `CPU pinning failed` and changes no pin.
 
 A pin is a runtime property of the unit. It survives a unit restart and a metald restart, and a reboot clears it. A stopped unit keeps its last pin, which metald replaces before the next start. A unit that a person starts with `systemctl` uses its last pin until the next pass.
 
