@@ -45,6 +45,8 @@ def test_the_schema_lists_the_mapping_routes(tmp_path: Path, monkeypatch: pytest
 	assert sorted(paths["/v1/domains"]) == ["get", "put"]
 	assert sorted(paths["/v1/sites/{name}"]) == ["delete", "patch"]
 	assert sorted(paths["/v1/domains/{domain}"]) == ["delete", "patch"]
+	assert sorted(paths["/v1/blocks"]) == ["get"]
+	assert sorted(paths["/v1/blocks/{client}"]) == ["delete"]
 	assert "/v1/state" not in paths
 	assert "/docs" not in paths
 	assert schema["components"]["securitySchemes"]["BearerAuth"]["scheme"] == "bearer"
