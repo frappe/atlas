@@ -1,5 +1,5 @@
--- No site serves these paths on purpose. WordPress paths are not here because a VM can run WordPress.
 local SCANNER_PATHS = {
+	-- WordPress paths are not here, because a VM can run WordPress.
 	"/admin",
 	"/.env",
 	"/.git/",
