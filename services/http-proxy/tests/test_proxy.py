@@ -430,7 +430,7 @@ def test_a_gateway_error_does_not_count_as_a_5xx_of_the_site():
 	assert fetch("acme")[0] == 200
 	set_site("badheader", VM_BAD)
 	status = fetch("badheader", extra=["--max-time", "8"])[0]
-	assert status == 0 or status >= 500, status
+	assert status >= 500, status
 	time.sleep(21)  # OpenResty writes the bucket of a tick 2 ticks later
 
 	_, buckets = admin("GET", "/v1/abuse/buckets")
