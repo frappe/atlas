@@ -146,6 +146,16 @@ def test_a_removed_block_stops_waiting_for_the_cluster(tmp_path):
 	assert json.loads(path.read_text()) == {}
 
 
+def test_a_failed_save_of_the_waiting_blocks_does_not_stop_the_check(tmp_path):
+	client = _RecordingClient(_buckets(100, [10, 10, 10, 10, 20, 10]))
+	monitor = AbuseMonitor(client, _RecordingCluster(has_leader=False), tmp_path / "missing" / "waiting.json")
+
+	asyncio.run(monitor.check())
+
+	assert client.requests == [("PUT", f"/v1/blocks/{CLIENT}", {"reason": "bot_scan"})]
+	assert monitor.waiting_blocks == {CLIENT: "bot_scan"}
+
+
 def test_a_busy_client_is_throttled_on_this_node_and_not_blocked(tmp_path):
 	client = _RecordingClient(_buckets(100, [1001] * 6, "2xx"))
 	cluster = _RecordingCluster()

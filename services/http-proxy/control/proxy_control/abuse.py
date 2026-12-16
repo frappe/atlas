@@ -109,9 +109,13 @@ class AbuseMonitor:
 			return {}
 
 	def _write_waiting_blocks(self) -> None:
+		"""Save the waiting blocks. On a failure they stay in memory, and the next change saves them again."""
 		temporary = self.waiting_blocks_path.with_suffix(".tmp")
-		temporary.write_text(json.dumps(self.waiting_blocks, sort_keys=True))
-		os.replace(temporary, self.waiting_blocks_path)
+		try:
+			temporary.write_text(json.dumps(self.waiting_blocks, sort_keys=True))
+			os.replace(temporary, self.waiting_blocks_path)
+		except OSError as error:
+			logger.error("Cannot save the waiting blocks to %s: %s", self.waiting_blocks_path, error)
 
 	def get_clients_over_limit(self, buckets: list[dict[str, Any]]) -> set[tuple[str, str]]:
 		"""Return (client, kind) for each client over a limit in a window that ends at a new tick.
