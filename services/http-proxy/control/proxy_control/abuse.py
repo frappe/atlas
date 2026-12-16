@@ -12,7 +12,7 @@ from atlas_control.cluster import ClusterManager
 from atlas_control.messages import Mutation
 from fastapi import HTTPException
 
-from .client import ProxyClient
+from proxy_control.client import ProxyClient
 
 # OpenResty keeps 2 minutes of 10 second buckets, so a poll every 60 seconds plus a grace period finds every tick.
 POLL_INTERVAL_SECONDS = 65
@@ -34,8 +34,7 @@ logger = logging.getLogger(__name__)
 class AbuseMonitor:
 	"""Block or throttle a client whose events of one kind pass the limit of that kind in any 6 consecutive ticks.
 
-	A block goes through the cluster to every node. Without a leader, the block applies to this node only and
-	waits in a file, and each poll applies it again and sends it to the cluster. A removed block stops waiting."""
+	A block goes through the cluster to every node. Without a leader, the block applies to this node only and waits in a file, and each poll applies it again and sends it to the cluster. A removed block stops waiting."""
 
 	def __init__(
 		self, proxy: ProxyClient, cluster: ClusterManager, waiting_blocks_path: Path = WAITING_BLOCKS_PATH

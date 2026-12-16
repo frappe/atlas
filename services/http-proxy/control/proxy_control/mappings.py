@@ -3,7 +3,8 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from .abuse import is_client_key
+from proxy_control.abuse import is_client_key
+
 from .client import REQUEST_TIMEOUT_SECONDS, ProxyClient
 
 # OpenResty took 5.6 s to replace 1,000,000 routes under traffic. A leader snapshot

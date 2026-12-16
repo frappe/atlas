@@ -14,7 +14,8 @@ from fastapi import Body, Depends, FastAPI, Path, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from .abuse import AbuseMonitor
+from proxy_control.abuse import AbuseMonitor
+
 from .client import ProxyClient
 from .config import ConfigError, load, load_auth
 from .mappings import MappingStore
