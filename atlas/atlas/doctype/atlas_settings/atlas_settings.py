@@ -375,7 +375,7 @@ class AtlasSettings(Document):
 			"disk_encryption_secret_access_key",
 		)
 		# The mandatory check of the save reports a missing value.
-		key_arn, public_key, access_key_id, secret = map(self.get, fieldnames)
+		key_arn, public_key, access_key_id, secret = (self.get(fieldname) for fieldname in fieldnames)
 		if not all((key_arn, public_key, access_key_id, secret)):
 			return
 

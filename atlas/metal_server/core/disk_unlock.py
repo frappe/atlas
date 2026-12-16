@@ -45,6 +45,7 @@ class DiskUnlock:
 			at_front=True,
 			job_id=f"atlas||disk-unlock||{self.server.name}",
 			deduplicate=True,
+			enqueue_after_commit=True,
 		)
 
 	def run(self) -> None:
@@ -116,7 +117,9 @@ class KMSKey:
 			)
 			self.decrypt(ciphertext)
 		except (ValueError, AttributeError, BotoCoreError, ClientError) as error:
-			frappe.throw(_("KMS could not decrypt a test value with {0}: {1}").format(self.key_arn, error))
+			frappe.throw(
+				_("KMS could not decrypt a test value with {0}: {1}").format(self.key_arn, str(error))
+			)
 
 	def decrypt(self, ciphertext: bytes) -> bytes:
 		client = boto3.client(
