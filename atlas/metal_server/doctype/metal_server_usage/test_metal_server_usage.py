@@ -45,7 +45,7 @@ class TestServerUsage(UnitTestCase):
 			"tsc_khz": 2_500_000,
 			"tsc_scaling": True,
 		}
-		stored = frappe.as_json({**report, "default_cpu_template_error": ""})
+		stored = frappe.as_json({**report, "default_cpu_template_error": "", "has_tpm": False})
 		for compatibility, previous, changed in (
 			(report, None, True),
 			(report, stored, False),
@@ -104,7 +104,7 @@ class TestServerUsage(UnitTestCase):
 			with self.subTest(is_disabled=is_disabled):
 				server = Mock(
 					private_network_mac_address=None,
-					host_compatibility_report=frappe.as_json(report),
+					host_compatibility_report=frappe.as_json({**report, "has_tpm": False}),
 					tsc_scaling_supported=0,
 					is_cpu_template_disabled=is_disabled,
 				)
@@ -151,6 +151,25 @@ class TestServerUsage(UnitTestCase):
 		# The repeated failure is logged once, and the failure after a recovery again.
 		self.assertEqual(log_error.call_count, 2)
 		self.assertEqual(log_error.call_args.args[1], "Metal synchronization failed for Server server-1")
+
+	def test_sync_of_a_locked_host_queues_the_unlock_and_stores_no_sample(self) -> None:
+		server = Mock()
+		server.name = "server-1"
+		client = Mock()
+		client.sync.side_effect = MetalClientError("locked", status=503, code="disk_locked")
+
+		with (
+			patch("atlas.metal_server.usage.frappe.get_doc", return_value=server),
+			patch("atlas.metal_server.usage.MetalClient", return_value=client),
+			patch("atlas.metal_server.usage.get_desired_images", return_value=[]),
+			patch("atlas.metal_server.usage.enqueue_disk_unlock") as enqueue_disk_unlock,
+			patch("atlas.metal_server.usage.frappe.log_error") as log_error,
+		):
+			sync_server("server-1", [], [], False)
+
+		enqueue_disk_unlock.assert_called_once_with("server-1")
+		server.insert.assert_not_called()
+		log_error.assert_not_called()
 
 	def test_sync_logs_an_invalid_capacity_response(self) -> None:
 		server = SimpleNamespace(name="server-1", storage_overcommit_factor=1.0)
