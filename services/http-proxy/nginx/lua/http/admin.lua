@@ -5,7 +5,6 @@ local abuse = require("abuse")
 
 local sites = ngx.shared.sites
 local domains_http = ngx.shared.domains_http
-local blocked = ngx.shared.abuse_blocked
 local meta = ngx.shared.meta
 local SNI_SOCKET = "unix:/run/nginx/sni-bridge.sock"
 
@@ -74,7 +73,7 @@ local function decode_address()
 	return address
 end
 
-local function replace_map(dict, desired, count_key, on_delete)
+local function replace_map(dict, desired, count_key)
 	local stale = {}
 	for _, key in ipairs(dict:get_keys(0)) do
 		if desired[key] == nil then
@@ -84,9 +83,6 @@ local function replace_map(dict, desired, count_key, on_delete)
 	local function delete_stale()
 		for _, key in ipairs(stale) do
 			dict:delete(key)
-			if on_delete then
-				on_delete(key)
-			end
 		end
 		stale = {}
 	end
@@ -144,7 +140,7 @@ local function bridge_failure(detail)
 	return send_json(503, { error = "SNI bridge unavailable", detail = detail })
 end
 
-local function full_map(method, dict, store, error_message, bridge, count_key, on_delete)
+local function full_map(method, dict, store, error_message, bridge, count_key)
 	if method == "GET" then
 		return send(200, store.serialize(), "application/json")
 	end
@@ -166,7 +162,7 @@ local function full_map(method, dict, store, error_message, bridge, count_key, o
 			return bridge_failure(bridge_error)
 		end
 	end
-	local entries, replace_error = replace_map(dict, desired, count_key, on_delete)
+	local entries, replace_error = replace_map(dict, desired, count_key)
 	if not entries then
 		return send_json(507, { error = "the map is full", detail = replace_error })
 	end
@@ -264,7 +260,21 @@ if uri == "/v1/dump" and method == "POST" then
 end
 
 if uri == "/v1/blocks" then
-	return full_map(method, blocked, abuse.blocks, "body must be a JSON object of client->reason strings", false, "blocks_count", abuse.forget)
+	if method == "GET" then
+		return send(200, abuse.blocks.serialize(), "application/json")
+	end
+	if method ~= "PUT" then
+		return send_json(405, { error = "method not allowed" })
+	end
+	local desired, err = decode_object(read_body(), "body must be a JSON object of client->reason strings")
+	if not desired then
+		return send_json(400, { error = err })
+	end
+	local ok, block_error = abuse.replace_blocks(desired)
+	if not ok then
+		return send_json(500, { error = block_error })
+	end
+	return send_json(200, { synced = true, entries = table_size(desired) })
 end
 if method == "GET" and uri == "/v1/abuse/buckets" then
 	return send_json(200, abuse.get_buckets())

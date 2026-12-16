@@ -65,6 +65,23 @@ function abuse.unblock(key)
 	abuse.forget(key)
 end
 
+-- Replace all blocks with a cluster snapshot. A full dictionary drops the oldest blocks, like a new block does,
+-- so a snapshot that is larger than the dictionary still installs.
+function abuse.replace_blocks(desired)
+	for _, key in ipairs(blocked:get_keys(0)) do
+		if desired[key] == nil then
+			abuse.unblock(key)
+		end
+	end
+	for key, reason in pairs(desired) do
+		local ok, err = abuse.block(key, reason)
+		if not ok then
+			return false, err
+		end
+	end
+	return true
+end
+
 -- Remove the events of a client from the counts and the buckets, so the control daemon does not block it again
 -- for events from before its block. An empty bucket stays, because the daemon replaces only the ticks it gets.
 function abuse.forget(key)

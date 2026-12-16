@@ -131,7 +131,7 @@ The counts move through these steps:
 
 Every node holds the same blocks. Each node keeps its own throttles. [Control daemon abuse protection](control-daemon.md#abuse-protection) explains how a block reaches every node and how to remove it.
 
-When the `abuse_blocked` dictionary is full, a new block removes the least recently used block and OpenResty logs a warning.
+When the `abuse_blocked` dictionary is full, a new block removes the least recently used block and OpenResty logs a warning. A cluster snapshot with more blocks than the dictionary holds installs the same way.
 
 To find and remove a throttle on a node:
 
