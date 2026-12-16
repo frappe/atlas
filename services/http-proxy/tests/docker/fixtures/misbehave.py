@@ -11,6 +11,7 @@ never crash, wedge, or pass the garbage through as a 200.
 	*garbage*      data that is not HTTP, then close. nginx gives a 502.
 	*truncated*    Content-Length: 100 but 3 bytes, then close. The client read
 	               fails.
+	*badheader*    a status line, then a header name with a space. nginx gives a 502.
 	anything else  the same as garbage.
 """
 
@@ -28,6 +29,8 @@ def handle(conn: socket.socket) -> None:
 				break
 		if "truncated" in host:
 			conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nABC")
+		elif "badheader" in host:
+			conn.sendall(b"HTTP/1.1 200 OK\r\nbad header: 1\r\n\r\n")
 		else:
 			conn.sendall(b"GARBAGE NOT HTTP\r\n\r\nstill garbage")
 	except OSError:

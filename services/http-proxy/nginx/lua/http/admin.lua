@@ -1,6 +1,7 @@
 local cjson = require("cjson.safe")
-local persist = require("persist")
+local sites_persist = require("sites_persist")
 local domains_http_persist = require("domains_http_persist")
+local abuse = require("abuse")
 
 local sites = ngx.shared.sites
 local domains_http = ngx.shared.domains_http
@@ -223,8 +224,8 @@ local function health()
 		entries = site_count,
 		sites = site_count,
 		domains = meta:get("domains_http_count") or 0,
-		last_dump = persist.last_dump(),
-		last_sites_dump = persist.last_dump(),
+		last_dump = sites_persist.last_dump(),
+		last_sites_dump = sites_persist.last_dump(),
 		last_domains_dump = domains_http_persist.last_dump(),
 	})
 end
@@ -236,7 +237,7 @@ if method == "GET" and uri == "/v1/healthz" then
 	return health()
 end
 if uri == "/v1/sites" then
-	return full_map(method, sites, persist, "body must be a JSON object of subdomain->address strings", false, "sites_count")
+	return full_map(method, sites, sites_persist, "body must be a JSON object of subdomain->address strings", false, "sites_count")
 end
 if uri == "/v1/domains" then
 	return full_map(method, domains_http, domains_http_persist, "body must be a JSON object of domain->address strings", true, "domains_http_count")
@@ -245,7 +246,7 @@ if uri == "/v1/sites/sync" then
 	if method ~= "POST" then
 		return send_json(405, { error = "method not allowed" })
 	end
-	return full_map("PUT", sites, persist, "body must be a JSON object of subdomain->address strings", false, "sites_count")
+	return full_map("PUT", sites, sites_persist, "body must be a JSON object of subdomain->address strings", false, "sites_count")
 end
 if uri == "/v1/domains/sync" then
 	if method ~= "POST" then
@@ -254,8 +255,54 @@ if uri == "/v1/domains/sync" then
 	return full_map("PUT", domains_http, domains_http_persist, "body must be a JSON object of domain->address strings", true, "domains_http_count")
 end
 if uri == "/v1/dump" and method == "POST" then
-	local dumped = persist.dump()
+	local dumped = sites_persist.dump()
 	return send_json(dumped and 200 or 500, { dumped = dumped })
+end
+
+if uri == "/v1/blocks" then
+	if method == "GET" then
+		return send(200, abuse.blocks.serialize(), "application/json")
+	end
+	if method ~= "PUT" then
+		return send_json(405, { error = "method not allowed" })
+	end
+	local desired, err = decode_object(read_body(), "body must be a JSON object of client->reason strings")
+	if not desired then
+		return send_json(400, { error = err })
+	end
+	local ok, block_error = abuse.replace_blocks(desired)
+	if not ok then
+		return send_json(500, { error = block_error })
+	end
+	return send_json(200, { synced = true, entries = table_size(desired) })
+end
+if method == "GET" and uri == "/v1/abuse/buckets" then
+	return send_json(200, abuse.get_buckets())
+end
+local block_key = uri:match("^/v1/blocks/(.+)$")
+if block_key and method == "PUT" then
+	local body = cjson.decode(read_body())
+	if type(body) ~= "table" or type(body.reason) ~= "string" then
+		return send_json(400, { error = "body must be {\"reason\":\"...\"}" })
+	end
+	local ok, err = abuse.block(block_key, body.reason)
+	return ok and send(204) or send_json(500, { error = err })
+end
+if block_key and method == "DELETE" then
+	abuse.unblock(block_key)
+	return send(204)
+end
+if method == "GET" and uri == "/v1/throttles" then
+	return send_json(200, abuse.get_throttles())
+end
+local throttle_key = uri:match("^/v1/throttles/(.+)$")
+if throttle_key and method == "PUT" then
+	local ok, err = abuse.throttle(throttle_key)
+	return ok and send(204) or send_json(500, { error = err })
+end
+if throttle_key and method == "DELETE" then
+	abuse.unthrottle(throttle_key)
+	return send(204)
 end
 
 -- Lua patterns have no alternation, so match the collection as a word and compare
@@ -263,7 +310,7 @@ end
 local collection, key = uri:match("^/v1/(%a+)/(.+)$")
 if key and (collection == "sites" or collection == "domains") then
 	if collection == "sites" then
-		return one_mapping(method, sites, persist, key, "site", false, "sites_count")
+		return one_mapping(method, sites, sites_persist, key, "site", false, "sites_count")
 	end
 	return one_mapping(method, domains_http, domains_http_persist, key, "domain", true, "domains_http_count")
 end

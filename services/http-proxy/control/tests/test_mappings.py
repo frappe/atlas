@@ -180,3 +180,21 @@ def test_a_custom_domain_cannot_redirect():
 
 	assert raised.value.status_code == 422
 	assert client.requests == []
+
+
+def test_a_block_sends_its_reason_to_openresty():
+	store, client = _store()
+
+	asyncio.run(store.update("blocks", "2001:db8:0:1::/64", "bot_scan"))
+
+	assert client.requests == [("PUT", "/v1/blocks/2001:db8:0:1::/64", {"reason": "bot_scan"})]
+
+
+def test_a_block_key_that_openresty_never_writes_is_refused():
+	store, client = _store()
+
+	with pytest.raises(HTTPException) as raised:
+		asyncio.run(store.delete("blocks", "2001:db8::/64"))
+
+	assert raised.value.status_code == 422
+	assert client.requests == []

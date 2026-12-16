@@ -14,7 +14,7 @@ Route 53 normally removes an unhealthy node from its answers. If all nodes are u
 
 ## State
 
-Each node stores the site map, domain map, election term, last vote, last operation ID, and generation. The file is `/var/lib/nginx/cluster-state.json`.
+Each node stores the site map, domain map, blocked clients, election term, last vote, last operation ID, and generation. The file is `/var/lib/nginx/cluster-state.json`.
 
 A node appends each change and each vote to a log file next to the snapshot, such as `cluster-state.json.42-<operation ID>.log`. After 10,000 log records, or after a full map replacement, the node writes a new snapshot and starts an empty log. At start, the node loads the snapshot and then applies the log.
 
