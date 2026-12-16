@@ -103,6 +103,45 @@ A VM can stop without closing its connections, for example after a host crash. I
 | `client_header_timeout` | `10s` | The request headers from a client. |
 | `proxy_read_timeout` | `600s` | The response from a VM, `3600s` for `/socket.io`. |
 
+## Abuse protection
+
+OpenResty counts abuse events for each client, and the control daemon decides which clients to block or throttle. A blocked client gets `403` with `Blocked. Contact support.` for every host, until an operator removes the block. The block stays after a restart.
+
+A throttled client goes through a leaky bucket of 20 requests a second with a burst of 40. OpenResty delays a request inside the burst and sends `429` with `Retry-After: 1` for a request past it. The throttle ends after 10 minutes. A restart removes all throttles.
+
+A client is one IPv4 address or one IPv6 `/64` prefix. The daemon acts on a client when its events of one kind pass the limit of that kind in any 60 seconds:
+
+| Kind | Event | Limit | Action |
+| --- | --- | --- | --- |
+| `bot_scan` | A `4xx` response for a path that contains `/admin`, `/.env`, `/.git/`, `/.svn/`, `/.hg/`, `/.aws/`, `/.ssh/`, `/.docker/`, `/.vscode/sftp.json`, `/vendor/phpunit/`, `/phpinfo.php`, `/cgi-bin/` or `/xmlrpc.php`. A site that serves the path does not count. A browser request that a page sent does not count, because any page can make a browser request these paths. | 30 | Block |
+| `4xx` | A response with a `4xx` status. The `429` of the throttle does not count. | 600 | Block |
+| `5xx` | A `5xx` response that the site VM sent. A gateway error, a timeout of the VM and the waking page of the proxy do not count. | 1200 | Block |
+| `2xx` | A response with a `2xx` status. | 6000 | Throttle |
+
+WordPress paths are not scanner paths because a VM can run WordPress. The error limits are high so that an office behind one address is not blocked. A `5xx` is often a fault of the site, so its limit is the highest.
+
+The `2xx` limit is 100 requests a second for a complete minute. A throttled client gets at most 1200 requests a minute, which is below the limit, so the throttle always ends after 10 minutes. If the client passes the limit again, the daemon throttles it again in the next 2 minutes.
+
+The counts move through these steps:
+
+1. OpenResty adds 1 to the count of the client for each event.
+2. Every 10 seconds, one worker moves the counts of the tick before the last one into a bucket for that 10 second tick. No worker counts into that tick any more. A bucket expires after 2 minutes.
+3. Every 65 seconds, the control daemon reads the buckets from `GET /v1/abuse/buckets` on the admin socket. It keeps the last 12 ticks and adds each window of 6 consecutive ticks that it did not check before. The first read checks only its newest window.
+4. For each client above a block limit in a window, the daemon sends a block to every node of the cluster. For a client above the throttle limit, it calls `PUT /v1/throttles/<client>` on its local OpenResty.
+
+Every node holds the same blocks. Each node keeps its own throttles. [Control daemon abuse protection](control-daemon.md#abuse-protection) explains how a block reaches every node and how to remove it.
+
+When the `abuse_blocked` dictionary is full, a new block removes the least recently used block and OpenResty logs a warning. A cluster snapshot with more blocks than the dictionary holds installs the same way.
+
+To find and remove a throttle on a node:
+
+```sh
+sudo curl --unix-socket /run/nginx/admin.sock http://localhost/v1/throttles
+sudo curl --unix-socket /run/nginx/admin.sock -X DELETE http://localhost/v1/throttles/203.0.113.7
+```
+
+`GET /v1/throttles` returns the time at which each throttle ends.
+
 ## Route state
 
 The control daemon writes the maps below `/var/lib/nginx` at most once each second after a change. OpenResty loads them once at start, so a restart does not wait for the control daemon. OpenResty does not write these files itself, because a read of a large map from shared memory stops traffic in that worker.
@@ -113,8 +152,9 @@ The control daemon writes the maps below `/var/lib/nginx` at most once each seco
 | `domains-http-map.json` | Custom-domain HTTP map. |
 | `sni-map.json` | Custom-domain TLS map. |
 | `auto-proxy` | Address and host prefixes for static routes. The control daemon writes it. |
+| `blocked.json` | Blocked abuse clients. |
 
-The control daemon also stores the complete cluster snapshot in `/var/lib/nginx/cluster-state.json`. This snapshot contains both maps and their generation. At daemon startup, the control daemon installs its saved snapshot into OpenResty. It then replaces it with a newer peer snapshot when one is available.
+The control daemon also stores the complete cluster snapshot in `/var/lib/nginx/cluster-state.json`. This snapshot contains both maps, the blocks and their generation. At daemon startup, the control daemon installs its saved snapshot into OpenResty. It then replaces it with a newer peer snapshot when one is available.
 
 Do not edit these files while the services run.
 
@@ -128,7 +168,7 @@ The apply command validates and installs the active wildcard certificate below `
 
 | Path | Use |
 | --- | --- |
-| `/run/nginx/admin.sock` | Map API for the local control daemon. |
+| `/run/nginx/admin.sock` | Map API for the local control daemon, and the abuse counts, blocks and throttles. |
 | `/run/nginx/sni-bridge.sock` | Map bridge between HTTP and stream workers. The owner is `root:nginx`. |
 | `/var/lib/nginx/acme` | ACME challenge files for the wildcard certificate. |
 
