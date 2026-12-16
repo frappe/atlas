@@ -32,6 +32,8 @@ AUTO_ALLOCATION = "auto"
 ALLOCATION_BATCH_SIZE = 1_000
 ALLOCATION_REPLENISH_THRESHOLD = ALLOCATION_BATCH_SIZE // 5
 CLAIM_CANDIDATES = 8
+# Longer than one Metal request, so the IPv4 and IPv6 attach jobs of one VM do not fail each other.
+ATTACH_CHANGE_LOCK_TIMEOUT_SECONDS = 90
 
 
 class PublicIPError(AtlasUserError):
@@ -327,7 +329,7 @@ class PublicIPService:
 		from atlas.vm.core.vm_service import VirtualMachineService
 
 		service = VirtualMachineService(virtual_machine)
-		with service.change_lock("network"):
+		with service.change_lock("network", ATTACH_CHANGE_LOCK_TIMEOUT_SECONDS):
 			if pool.is_routed:
 				router = frappe.get_doc("IPv6 Router Server", pool.gateway)
 				route = Route(IPV6_INTERNET_DESTINATION, router.wireguard_mesh_ipv6)
