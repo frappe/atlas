@@ -113,6 +113,8 @@ type Server struct {
 	wakeReconciler        func()
 	hostService           HostService
 	serialBroker          SerialBroker
+	diskKeystore          DiskKeystore // set only on a locked host
+	diskUnlocked          func()       // set only on a locked host
 	logger                *slog.Logger
 	telemetry             *telemetry.Registry
 	versions              Versions
