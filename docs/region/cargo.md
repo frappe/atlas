@@ -13,6 +13,8 @@ flowchart LR
 
 Use the **Provision** action on Cargo Server. Select an Available System image. Cargo needs no public IPv4 address. An Active HTTP proxy must already exist because Cargo's public routes go through it.
 
+Cargo creates its telemetry server, Datum, from an Ubuntu 26.04 base image that is not minimal. Make sure that this System image is Available before you provision. `atlas-vm setup` builds it by default.
+
 | Resource | Provision form default |
 | --- | --- |
 | Cargo VM | 2000 CPU millicores, 4096 MiB memory, 16384 MiB disk. |
@@ -31,7 +33,7 @@ Atlas waits for the VM to leave draft state. A job then runs these steps:
 4. Call Cargo's ping endpoint through the regional proxy and expect `pong`.
 5. Set Cargo Server to `Active` and queue the Atlas bucket request.
 
-The installer receives Atlas and proxy tokens, the [combined JWKS URL](../interfaces/signing-keys.md), region values, and Garage cluster settings. See [Cargo token values](../interfaces/signing-keys.md#what-atlas-issues-for-cargo) for scopes and lifetimes.
+The installer receives Atlas and proxy tokens, the [combined JWKS URL](../interfaces/signing-keys.md), region values, the Let's Encrypt email from Atlas Settings, and Garage cluster settings. See [Cargo token values](../interfaces/signing-keys.md#what-atlas-issues-for-cargo) for scopes and lifetimes.
 
 ::: info What Active means
 `Active` proves that Cargo answered its ping through the proxy. It does not mean Garage is healthy or the Atlas bucket exists. Check Atlas Settings for object-storage credentials before you depend on image uploads.
