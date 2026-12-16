@@ -5,6 +5,7 @@ from frappe.tests import UnitTestCase
 
 import atlas.metal_server.core.public_ip_service as service_module
 from atlas.metal_server.core.public_ip_service import PublicIPService
+from atlas.vm.core.metal_client import MetalClient
 from atlas.vm.core.models import Route
 from atlas.vm.core.vm_service import VirtualMachineService
 
@@ -189,6 +190,12 @@ class TestRouteAttachment(UnitTestCase):
 		):
 			PublicIPService()._apply_detach(public_pool, SimpleNamespace(name="vm-1", is_terminating=0))
 		return update_network
+
+	def test_attach_waits_out_a_metal_request_of_another_network_change(self) -> None:
+		with patch("atlas.vm.core.vm_service.filelock") as filelock:
+			self.attach(direct_pool("6"), "2001:db8::1/128", [])
+
+		self.assertGreater(filelock.call_args.kwargs["timeout"], MetalClient.timeout_seconds[1])
 
 	def test_routed_attach_replaces_the_internet_route_and_keeps_other_routes(self) -> None:
 		update_network = self.attach(
