@@ -1,4 +1,12 @@
 
+local abuse = require("abuse")
+if abuse.is_blocked() then
+	return abuse.reject()
+end
+if abuse.is_throttled() then
+	abuse.limit()
+end
+
 local pages = require("pages")
 local auto_proxy = require("auto_proxy")
 
