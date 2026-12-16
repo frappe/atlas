@@ -113,7 +113,7 @@ A client is one IPv4 address or one IPv6 `/64` prefix. The daemon acts on a clie
 
 | Kind | Event | Limit | Action |
 | --- | --- | --- | --- |
-| `bot_scan` | A `4xx` response for a path that contains `/admin`, `/.env`, `/.git/`, `/.svn/`, `/.hg/`, `/.aws/`, `/.ssh/`, `/.docker/`, `/.vscode/sftp.json`, `/vendor/phpunit/`, `/phpinfo.php`, `/cgi-bin/` or `/xmlrpc.php`. A site that serves the path does not count. | 30 | Block |
+| `bot_scan` | A `4xx` response for a path that contains `/admin`, `/.env`, `/.git/`, `/.svn/`, `/.hg/`, `/.aws/`, `/.ssh/`, `/.docker/`, `/.vscode/sftp.json`, `/vendor/phpunit/`, `/phpinfo.php`, `/cgi-bin/` or `/xmlrpc.php`. A site that serves the path does not count. A browser request that a page sent does not count, because any page can make a browser request these paths. | 30 | Block |
 | `4xx` | A response with a `4xx` status. The `429` of the throttle does not count. | 600 | Block |
 | `5xx` | A `5xx` response that the site VM sent. A gateway error, a timeout of the VM and the waking page of the proxy do not count. | 1200 | Block |
 | `2xx` | A response with a `2xx` status. | 6000 | Throttle |
