@@ -478,14 +478,15 @@ class VirtualMachineService:
 		return self.get_routes_without(IPV4_INTERNET_DESTINATION)
 
 	@contextmanager
-	def change_lock(self, kind: str) -> Iterator[None]:
+	def change_lock(self, kind: str, timeout_seconds: float | None = None) -> Iterator[None]:
 		"""Serialize one kind of change, such as "network" or "compute", that reads and replaces a complete Metal value.
 
 		A file lock, not a row lock, so no database lock waits on the Metal calls.
 		"""
 		try:
 			with filelock(
-				f"atlas:vm-{kind}:{self.virtual_machine.name}", timeout=CHANGE_LOCK_TIMEOUT_SECONDS
+				f"atlas:vm-{kind}:{self.virtual_machine.name}",
+				timeout=CHANGE_LOCK_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds,
 			):
 				yield
 		except LockTimeoutError:
