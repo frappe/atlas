@@ -425,6 +425,8 @@ def test_a_block_removed_by_a_full_map_forgets_the_events_of_the_client():
 
 def test_a_gateway_error_does_not_count_as_a_5xx_of_the_site():
 	"""vm-bad sends data that is not HTTP, so the 502 comes from nginx and not from the site."""
+	set_site("acme", VM_A)
+	assert fetch("acme")[0] == 200
 	set_site("garbage", VM_BAD)
 	assert fetch("garbage", extra=["--max-time", "8"])[0] >= 500
 	time.sleep(21)  # OpenResty writes the bucket of a tick 2 ticks later
