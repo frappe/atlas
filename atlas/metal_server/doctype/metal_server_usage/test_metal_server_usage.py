@@ -162,12 +162,11 @@ class TestServerUsage(UnitTestCase):
 			patch("atlas.metal_server.usage.frappe.get_doc", return_value=server),
 			patch("atlas.metal_server.usage.MetalClient", return_value=client),
 			patch("atlas.metal_server.usage.get_desired_images", return_value=[]),
-			patch("atlas.metal_server.usage.enqueue_disk_unlock") as enqueue_disk_unlock,
 			patch("atlas.metal_server.usage.frappe.log_error") as log_error,
 		):
 			sync_server("server-1", [], [], False)
 
-		enqueue_disk_unlock.assert_called_once_with("server-1")
+		server.enqueue_disk_unlock.assert_called_once_with()
 		server.insert.assert_not_called()
 		log_error.assert_not_called()
 

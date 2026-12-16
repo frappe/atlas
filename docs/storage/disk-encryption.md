@@ -90,6 +90,6 @@ Check the state of a host with `zfs get -r keystatus <pool>` and `journalctl -u 
 - [Host setup](../../atlas/scripts/install-metal-storage.sh) creates the key, the copies and the encrypted datasets.
 - [Encryption package](../../metal/internal/storage/encryption/keystore.go) reads the key status, unseals the TPM copy and checks the envelope. [Keystore tests](../../metal/internal/storage/encryption/keystore_test.go) check each path.
 - [Locked start](../../metal/cmd/metald/disk_encryption.go) and the [disk encryption API](../../metal/internal/api/disk_encryption.go) serve a locked host. [API tests](../../metal/internal/api/disk_encryption_test.go) check the 503 and the unlock.
-- [Atlas unlock job](../../atlas/metal_server/disk_encryption.py) calls KMS. [Unlock tests](../../atlas/metal_server/test_disk_encryption.py) check the retired-server rules and the retry delay.
+- [Atlas unlock job](../../atlas/metal_server/core/disk_unlock.py) calls KMS. [Unlock tests](../../atlas/metal_server/core/test_disk_unlock.py) check the retired-server rules and the retry delay.
 
 :::

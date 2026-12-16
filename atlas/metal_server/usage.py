@@ -8,7 +8,6 @@ import frappe
 from frappe.utils import now_datetime
 
 from atlas.atlas.core.mesh_address import get_virtual_machine_mesh_address
-from atlas.metal_server.disk_encryption import enqueue_disk_unlock
 from atlas.service.doctype.wireguard_gateway_server.wireguard_gateway_server import (
 	get_wireguard_gateway_routes,
 )
@@ -91,7 +90,7 @@ def sync_server(
 	except MetalClientError as error:
 		# A locked host stores no capacity sample, so placement skips it until the unlock.
 		if error.is_disk_locked:
-			enqueue_disk_unlock(server.name)
+			server.enqueue_disk_unlock()
 		else:
 			log_sync_failure(server.name, f"Metal synchronization failed for Server {server.name}")
 		return

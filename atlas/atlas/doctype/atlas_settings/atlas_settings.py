@@ -385,9 +385,9 @@ class AtlasSettings(Document):
 				return
 			secret = self.get_password("disk_encryption_secret_access_key")
 
-		from atlas.metal_server.disk_encryption import check_kms_access
+		from atlas.metal_server.core.disk_unlock import KMSKey
 
-		check_kms_access(key_arn, public_key, access_key_id, secret)
+		KMSKey(key_arn, access_key_id, secret).check_access(public_key)
 
 	def _validate_signed_url_expiry(self) -> None:
 		expiry = self.object_storage_signed_url_expiry
