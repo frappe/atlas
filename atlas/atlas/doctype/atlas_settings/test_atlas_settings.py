@@ -145,6 +145,25 @@ class TestSignedURLExpiry(UnitTestCase):
 				)
 
 
+class TestDiskEncryptionKey(UnitTestCase):
+	def test_only_the_access_key_can_change_after_the_kms_key_is_set(self) -> None:
+		settings = frappe.new_doc("Atlas Settings")
+		settings._doc_before_save = frappe._dict()
+		settings.disk_encryption_kms_key_arn = "arn:aws:kms:ap-south-1:1:key/first"
+		settings.disk_encryption_kms_public_key = "first"
+		settings._validate_disk_encryption_key_change()
+
+		settings._doc_before_save = frappe._dict(settings.as_dict())
+		settings.disk_encryption_access_key_id = "rotated"
+		settings._validate_disk_encryption_key_change()
+
+		for fieldname in ("disk_encryption_kms_key_arn", "disk_encryption_kms_public_key"):
+			settings.set(fieldname, "second")
+			with self.subTest(fieldname=fieldname), self.assertRaises(frappe.ValidationError):
+				settings._validate_disk_encryption_key_change()
+			settings.set(fieldname, settings._doc_before_save[fieldname])
+
+
 class TestPlacementStrategy(UnitTestCase):
 	def test_unknown_strategy_is_rejected(self) -> None:
 		from atlas.atlas.doctype.atlas_settings.atlas_settings import AtlasSettings

@@ -13,6 +13,11 @@ frappe.ui.form.on("Atlas Settings", {
 			);
 		});
 
+		frm.toggle_enable(
+			["disk_encryption_kms_key_arn", "disk_encryption_kms_public_key"],
+			!frm.doc.disk_encryption_kms_key_arn
+		);
+
 		if (frm.is_new()) {
 			return;
 		}
