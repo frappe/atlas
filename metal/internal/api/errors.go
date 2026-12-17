@@ -51,8 +51,9 @@ func errorHandler(c *echo.Context, err error) {
 
 	// A masked error tells the caller nothing, so log the cause under an ID that
 	// the response carries back.
+	// A locked host answers each sync with disk_locked, and the request log already has it.
 	requestID := requestID(c.Request().Context())
-	if publicError.status >= http.StatusInternalServerError {
+	if publicError.status >= http.StatusInternalServerError && publicError.code != "disk_locked" {
 		logger, ok := c.Get("logger").(*slog.Logger)
 		if !ok || logger == nil {
 			logger = slog.Default()

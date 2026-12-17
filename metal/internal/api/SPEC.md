@@ -12,6 +12,7 @@ This package owns request validation, the public response shape, and the error-t
 
 - `New(Config, Dependencies)` returns the Atlas API router.
 - `NewCoordination` returns the node coordination router.
+- `NewLocked` and `NewLockedCoordination` return the routers of a host whose data is locked. See [locked hosts](#locked-hosts).
 - `Server` holds the injected services and handlers.
 - `Dependencies` holds the injected services. Each is an interface declared in this package.
 
@@ -76,12 +77,18 @@ A domain error maps to one status and one safe message. An unknown error becomes
 | `storage.ErrImageConflict` | `409` | `image_content_conflict` |
 | `storage.ErrImageIntegrity` | `422` | `image_integrity_failed` |
 | `storage.ErrShuttingDown` | `503` | `unavailable` |
+| Any route except health, versions and disk encryption on a locked host | `503` | `disk_locked` |
+| `encryption.ErrInvalidEnvelope` | `422` | `invalid_envelope` |
 | `network.ErrInvalidPeers`, `storage.ErrInvalidUpload`, `vm.ErrMetadataServiceTooLarge` | `400` | `invalid_request` |
 
 - Every error body carries a `retryable` flag. `501` is never retryable.
 - `POST /v1/sync` maps a host-state not-found to `503`, not `404`. A `404` would stop the controller retry.
 - Responses never carry command output, signed URL values, or local error detail.
 - `http.Server.Shutdown` does not track WebSockets. Close each console with `1012` on shutdown so the Atlas bridge reconnects.
+
+## Locked hosts
+
+metald starts the locked routers when the [encrypted data](../../../docs/storage/disk-encryption.md) stays locked after the TPM step. They serve `/health`, `/v1/versions`, `GET /v1/disk-encryption` and `POST /v1/disk-encryption/unlock`. Every other route returns `503 disk_locked`, so an older Atlas reads a locked host as a failed sync and changes no VM state. A successful unlock calls the unlock callback once, and metald exits so that systemd starts it on the unlocked data. [Disk encryption tests](disk_encryption_test.go) check the 503 and the unlock.
 
 ## Related
 

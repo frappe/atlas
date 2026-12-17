@@ -84,6 +84,7 @@ const handbook: DefaultTheme.SidebarItem[] = [
 			{ text: 'Image records', link: '/docs/storage/image-records' },
 			{ text: 'Host storage', link: '/docs/storage/host-storage' },
 			{ text: 'Host layout', link: '/docs/storage/host-layout' },
+			{ text: 'Disk encryption', link: '/docs/storage/disk-encryption' },
 		],
 	},
 	{

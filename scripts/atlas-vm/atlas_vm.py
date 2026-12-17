@@ -293,6 +293,7 @@ def _validate_atlas_configuration(atlas: dict, path: Path) -> None:
 			"scaleway",
 			"aws",
 			"route53",
+			"disk_encryption",
 			"letsencrypt",
 			"warpgate",
 		},
@@ -324,7 +325,11 @@ def _validate_atlas_configuration(atlas: dict, path: Path) -> None:
 	_validate_network_configuration(atlas, path, provider)
 	_validate_vm_scheduling_configuration(_required_table(atlas, "vm_scheduling", path, "atlas"), path)
 	_validate_provider_configuration(atlas, path, provider)
-	_validate_route53_configuration(_required_table(atlas, "route53", path, "atlas"), path)
+	for table, keys in (
+		("route53", ("access_key_id", "secret_access_key")),
+		("disk_encryption", ("kms_key_arn", "kms_public_key", "access_key_id", "secret_access_key")),
+	):
+		_validate_string_table(_required_table(atlas, table, path, "atlas"), keys, path, f"atlas.{table}")
 	_validate_letsencrypt_configuration(_required_table(atlas, "letsencrypt", path, "atlas"), path)
 	if "warpgate" in atlas:
 		warpgate = _required_table(atlas, "warpgate", path, "atlas")
@@ -435,10 +440,10 @@ def _validate_aws_configuration(aws: dict, path: Path) -> None:
 		raise AtlasVmError(f"{path}: atlas.aws.availability_zone is not in atlas.aws.region")
 
 
-def _validate_route53_configuration(route53: dict, path: Path) -> None:
-	_validate_keys(route53, {"access_key_id", "secret_access_key"}, path, "atlas.route53")
-	for key in ("access_key_id", "secret_access_key"):
-		_required_string(route53, key, path, "atlas.route53")
+def _validate_string_table(table: dict, keys: tuple[str, ...], path: Path, name: str) -> None:
+	_validate_keys(table, set(keys), path, name)
+	for key in keys:
+		_required_string(table, key, path, name)
 
 
 def _validate_letsencrypt_configuration(letsencrypt: dict, path: Path) -> None:

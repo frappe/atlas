@@ -141,6 +141,12 @@
   "object_storage_access_key_id",
   "object_storage_secret_access_key",
   "object_storage_signed_url_expiry",
+  "disk_encryption_section",
+  "disk_encryption_kms_key_arn",
+  "disk_encryption_access_key_id",
+  "disk_encryption_secret_access_key",
+  "disk_encryption_column_break",
+  "disk_encryption_kms_public_key",
   "miscellaneous_tab",
   "placement_strategy_section",
   "placement_strategy",
@@ -603,6 +609,45 @@
    "fieldname": "object_storage_signed_url_expiry",
    "fieldtype": "Int",
    "label": "Signed URL Expiry (seconds)"
+  },
+  {
+   "fieldname": "disk_encryption_section",
+   "fieldtype": "Section Break",
+   "label": "Disk Encryption"
+  },
+  {
+   "description": "An asymmetric RSA 4096 key. Hosts encrypt their VM data with it.",
+   "fieldname": "disk_encryption_kms_key_arn",
+   "fieldtype": "Data",
+   "label": "KMS Key ARN",
+   "reqd": 1,
+   "show_description_on_click": 1
+  },
+  {
+   "description": "Needs only kms:Decrypt on the KMS key.",
+   "fieldname": "disk_encryption_access_key_id",
+   "fieldtype": "Data",
+   "label": "Access Key ID",
+   "reqd": 1,
+   "show_description_on_click": 1
+  },
+  {
+   "fieldname": "disk_encryption_secret_access_key",
+   "fieldtype": "Password",
+   "label": "Secret Access Key",
+   "reqd": 1
+  },
+  {
+   "fieldname": "disk_encryption_column_break",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "The Base64 DER public key that KMS GetPublicKey returns.",
+   "fieldname": "disk_encryption_kms_public_key",
+   "fieldtype": "Small Text",
+   "label": "KMS Public Key",
+   "reqd": 1,
+   "show_description_on_click": 1
   },
   {
    "fieldname": "column_break_bgjv",
@@ -1137,7 +1182,7 @@
  "issingle": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-04 02:00:00.000000",
+ "modified": "2026-12-16 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Atlas",
  "name": "Atlas Settings",

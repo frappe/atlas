@@ -126,6 +126,7 @@ class Configuration:
 def read_atlas_setup_values(atlas: dict) -> dict[str, object]:
 	"""Return the Atlas command input from the TOML tables."""
 	route53 = atlas["route53"]
+	disk_encryption = atlas["disk_encryption"]
 	letsencrypt = atlas["letsencrypt"]
 	vm_scheduling = atlas["vm_scheduling"]
 	return {
@@ -141,6 +142,10 @@ def read_atlas_setup_values(atlas: dict) -> dict[str, object]:
 		**read_provider_values(atlas),
 		"route53_access_key_id": route53["access_key_id"],
 		"route53_access_key_secret": route53["secret_access_key"],
+		"disk_encryption_kms_key_arn": disk_encryption["kms_key_arn"],
+		"disk_encryption_kms_public_key": disk_encryption["kms_public_key"],
+		"disk_encryption_access_key_id": disk_encryption["access_key_id"],
+		"disk_encryption_secret_access_key": disk_encryption["secret_access_key"],
 		"letsencrypt_email": letsencrypt["email"],
 		"is_letsencrypt_staging": letsencrypt["staging"],
 		"is_wildcard_tls_auto_renew_enabled": letsencrypt["auto_renew"],
