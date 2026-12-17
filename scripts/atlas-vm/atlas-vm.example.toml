@@ -79,13 +79,17 @@ auto_renew = true
 
 # The guest images the VM builds after setup. Give one [[image]] table for each
 # variant. Every image is published as a site file, which is the only storage
-# that works during bootstrap. A minimal image needs Ubuntu 24.04.
+# that works during bootstrap. A minimal image needs Ubuntu 24.04. The Cargo
+# telemetry server (Datum) needs Ubuntu 26.04.
 [[image]]
 version = "24.04"
 
 [[image]]
 version = "24.04"
 minimal = true
+
+[[image]]
+version = "26.04"
 
 # [[image]]
 # version = "22.04"

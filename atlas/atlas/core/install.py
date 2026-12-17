@@ -14,7 +14,14 @@ def complete_setup_wizard() -> None:
 	if not frappe.get_system_settings("time_zone"):
 		frappe.db.set_single_value("System Settings", "time_zone", "UTC")
 
+	keep_scheduler_awake()
 	realign_scheduled_job_baselines()
+
+
+def keep_scheduler_awake() -> None:
+	"""Frappe pauses the scheduler of a site under a Frappe Cloud domain when no user signed in
+	for `dormant_days`. Then the Atlas jobs run once a day, and a region that nobody signs in to stops."""
+	frappe.db.set_single_value("System Settings", "dormant_days", 0)
 
 
 def realign_scheduled_job_baselines() -> int:
