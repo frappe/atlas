@@ -77,6 +77,7 @@ Never delete or disable the KMS key while a host uses it. A host with no TPM can
 | Failure | Result |
 | --- | --- |
 | The TPM unseal fails | metald starts locked and Atlas unlocks it through KMS. |
+| `libtss2-rc0t64` is missing on a host with a TPM | systemd cannot use the TPM. metald logs a warning, reports `has_tpm: false` and unlocks through KMS. Install the package, then restart metald. |
 | KMS Decrypt or the unlock call fails | Atlas logs the error once and tries again after one hour. The host stays out of placement. |
 | The envelope names another server | Atlas logs the error and sends nothing. |
 | The envelope is for another pool | metald answers 422 `invalid_envelope` and stays locked. |
