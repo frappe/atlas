@@ -20,9 +20,9 @@
   "column_break_njar",
   "server_image",
   "is_cpu_template_disabled",
-  "is_cpu_pinning_enabled",
   "column_break_iiyh",
   "server_size",
+  "is_cpu_pinning_enabled",
   "section_break_cjau",
   "disks",
   "section_break_public_network",
@@ -379,7 +379,7 @@
    "link_fieldname": "source_metal_server"
   }
  ],
- "modified": "2026-12-14 23:30:00.000000",
+ "modified": "2026-12-17 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Metal Server",
  "name": "Metal Server",
