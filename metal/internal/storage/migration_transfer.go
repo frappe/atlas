@@ -32,7 +32,7 @@ const copyBufferBytes = 1 << 20
 // stallTimeout ends a stream that makes no progress.
 const stallTimeout = 2 * time.Minute
 
-// acceptTimeout releases the fixed transfer port when a destination does not connect.
+// acceptTimeout releases the stream port when a destination does not connect.
 const acceptTimeout = 2 * time.Minute
 
 // MigrationTLSConfig configures the one-shot mutual-TLS snapshot transport.
@@ -40,8 +40,8 @@ type MigrationTLSConfig struct {
 	CAFile          string
 	CertificateFile string
 	PrivateKeyFile  string
-	ListenAddress   string
-	TransferPort    int
+	// ListenAddress is the node IP address. Each stream adds its own port.
+	ListenAddress string
 }
 
 // NewMigrationTransfer returns a transfer helper for one ZFS pool.
@@ -66,7 +66,7 @@ func (server *SnapshotServer) Wait() error {
 
 // StartSnapshotServer starts a one-way mutual-TLS source stream after binding its listener.
 // It must stay one way: the destination never writes, so any read of the connection blocks for ever.
-func (transfer *MigrationTransfer) StartSnapshotServer(ctx context.Context, virtualMachineID, snapshotName, baseSnapshotName, resumeToken string) (SourceStream, error) {
+func (transfer *MigrationTransfer) StartSnapshotServer(ctx context.Context, virtualMachineID, snapshotName, baseSnapshotName, resumeToken string, port int) (SourceStream, error) {
 	if err := transfer.validateTLS(); err != nil {
 		return nil, err
 	}
@@ -80,9 +80,10 @@ func (transfer *MigrationTransfer) StartSnapshotServer(ctx context.Context, virt
 	if err != nil {
 		return nil, err
 	}
-	listener, err := tls.Listen("tcp", transfer.tls.ListenAddress, configuration)
+	listenAddress := net.JoinHostPort(transfer.tls.ListenAddress, strconv.Itoa(port))
+	listener, err := tls.Listen("tcp", listenAddress, configuration)
 	if err != nil {
-		return nil, fmt.Errorf("listen for migration stream on %s: %w", transfer.tls.ListenAddress, err)
+		return nil, fmt.Errorf("listen for migration stream on %s: %w", listenAddress, err)
 	}
 
 	streamContext, cancel := context.WithCancel(ctx)
@@ -175,7 +176,7 @@ func relaySnapshotToDestination(ctx context.Context, listener net.Listener, stre
 
 // ReceiveSnapshotTLS receives a mutual-TLS ZFS stream from the source host and
 // adds each received byte to received.
-func (transfer *MigrationTransfer) ReceiveSnapshotTLS(ctx context.Context, virtualMachineID, sourceAddress string, received *atomic.Int64) error {
+func (transfer *MigrationTransfer) ReceiveSnapshotTLS(ctx context.Context, virtualMachineID, sourceAddress string, port int, received *atomic.Int64) error {
 	if err := transfer.validateTLS(); err != nil {
 		return err
 	}
@@ -189,7 +190,7 @@ func (transfer *MigrationTransfer) ReceiveSnapshotTLS(ctx context.Context, virtu
 		return err
 	}
 	dialer := &tls.Dialer{NetDialer: &net.Dialer{}, Config: configuration}
-	connection, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(transfer.tls.TransferPort)))
+	connection, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
 		return fmt.Errorf("connect to migration source %s: %w", host, err)
 	}
@@ -267,7 +268,7 @@ func (writer stallingWriter) Write(buffer []byte) (int, error) {
 }
 
 func (transfer *MigrationTransfer) validateTLS() error {
-	if transfer.tls.CAFile == "" || transfer.tls.CertificateFile == "" || transfer.tls.PrivateKeyFile == "" || transfer.tls.ListenAddress == "" || transfer.tls.TransferPort <= 0 {
+	if transfer.tls.CAFile == "" || transfer.tls.CertificateFile == "" || transfer.tls.PrivateKeyFile == "" || transfer.tls.ListenAddress == "" {
 		return fmt.Errorf("migration TLS configuration is required")
 	}
 	return nil
