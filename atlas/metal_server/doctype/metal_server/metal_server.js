@@ -249,6 +249,7 @@ function show_drain_dialog(frm) {
 					filters: {
 						status: "Running",
 						is_provisioning_completed: 1,
+						is_externally_managed: 0,
 						name: ["!=", frm.doc.name],
 					},
 				}),

@@ -9,11 +9,13 @@
   "title",
   "status",
   "is_provisioning_completed",
+  "is_sleepy_vm_host",
   "is_in_maintenance",
   "column_break_qbap",
   "provider_server_id",
   "metald_tls_expires_on",
-  "is_sleepy_vm_host",
+  "is_externally_managed",
+  "managed_by_tenant_id",
   "section_break_configuration",
   "architecture",
   "tsc_scaling_supported",
@@ -72,11 +74,9 @@
   },
   {
    "default": "0",
-   "description": "Placement skips this host. Existing VMs keep running.",
    "fieldname": "is_in_maintenance",
    "fieldtype": "Check",
-   "label": "In Maintenance",
-   "show_description_on_click": 1
+   "label": "In Maintenance"
   },
   {
    "fieldname": "metald_tls_expires_on",
@@ -353,10 +353,27 @@
    "no_copy": 1,
    "options": "JSON",
    "read_only": 1
+  },
+  {
+   "default": "0",
+   "description": "A tenant manages this host. Placement puts no VM on it.",
+   "fieldname": "is_externally_managed",
+   "fieldtype": "Check",
+   "label": "Externally Managed",
+   "show_description_on_click": 1
+  },
+  {
+   "default": "0",
+   "depends_on": "is_externally_managed",
+   "description": "This tenant can read the host and control its power through the API.",
+   "fieldname": "managed_by_tenant_id",
+   "fieldtype": "Int",
+   "label": "Managed By Tenant ID",
+   "non_negative": 1
   }
  ],
  "grid_page_length": 50,
- "index_web_pages_for_search": 1,
+ "link_display_mode": "Search",
  "links": [
   {
    "group": "Logs",
@@ -379,7 +396,7 @@
    "link_fieldname": "source_metal_server"
   }
  ],
- "modified": "2026-12-17 18:00:00.000000",
+ "modified": "2026-12-17 20:56:00.861944",
  "modified_by": "Administrator",
  "module": "Metal Server",
  "name": "Metal Server",

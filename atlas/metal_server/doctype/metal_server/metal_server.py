@@ -39,6 +39,8 @@ from atlas.metal_server.core.host_installation import (
 from atlas.metal_server.core.provisioning import ServerProvisioner
 from atlas.metal_server.usage import enqueue_server_sync
 from atlas.operations.doctype.metal_server_drain.metal_server_drain import MetalServerDrain
+from atlas.vm.core.placement.affinity import RESERVED_MIGRATION_STATUSES
+from atlas.vm.core.placement.context import PlacementContext
 
 if TYPE_CHECKING:
 	from atlas.atlas.doctype.atlas_settings.atlas_settings import AtlasSettings
@@ -69,9 +71,11 @@ class MetalServer(Document):
 		host_compatibility_report: DF.Code | None
 		is_cpu_pinning_enabled: DF.Check
 		is_cpu_template_disabled: DF.Check
+		is_externally_managed: DF.Check
 		is_in_maintenance: DF.Check
 		is_provisioning_completed: DF.Check
 		is_sleepy_vm_host: DF.Check
+		managed_by_tenant_id: DF.Int
 		metald_tls_certificate: DF.Password | None
 		metald_tls_expires_on: DF.Datetime | None
 		metald_tls_private_key: DF.Password | None
@@ -199,6 +203,7 @@ class MetalServer(Document):
 		self._validate_title()
 		validate_tags(self)
 		self._validate_cpu_template()
+		self._validate_externally_managed()
 		self._set_wireguard_ip_address_if_not_set()
 
 	def _validate_cpu_template(self) -> None:
@@ -206,6 +211,24 @@ class MetalServer(Document):
 		report = frappe.parse_json((self.get_doc_before_save() or self).host_compatibility_report or "{}")
 		if not self.is_cpu_template_disabled and (error := report.get("default_cpu_template_error")):
 			frappe.throw(_("Metal Server {0} needs Disable CPU Template: {1}.").format(self.name, error))
+
+	def _validate_externally_managed(self) -> None:
+		"""Refuse to hand a host with VMs to a tenant."""
+		if not self.is_externally_managed or not self.has_value_changed("is_externally_managed"):
+			return
+
+		# Locking reads also see what a placement committed after this transaction started. A migration
+		# locks its own row before the VM, so read them in that order.
+		PlacementContext.lock_host_for_transaction(self.name)
+		incoming_migration = {
+			"destination_metal_server": self.name,
+			"status": ["in", RESERVED_MIGRATION_STATUSES],
+		}
+		if frappe.db.get_value("Virtual Machine Migration", incoming_migration, for_update=True):
+			frappe.throw(_("A Virtual Machine migrates to {0} now.").format(self.name))
+
+		if frappe.db.get_value("Virtual Machine", {"server": self.name}, for_update=True):
+			frappe.throw(_("Delete or migrate every Virtual Machine on {0} first.").format(self.name))
 
 	def before_save(self) -> None:
 		"""Preserve synced host facts from the locked database row."""

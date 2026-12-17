@@ -77,7 +77,7 @@ def sync_server(
 	try:
 		response = MetalClient(server).sync(
 			wireguard_peers,
-			get_desired_images(),
+			[] if server.is_externally_managed else get_desired_images(),
 			privileged_vm_addresses,
 			get_wireguard_gateway_routes(),
 			unicast,

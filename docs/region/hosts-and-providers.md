@@ -46,6 +46,21 @@ Each method checks permissions and local state before delegating long work.
 | Inventory | `ping_server`, `sync_disks`, `sync_state` |
 | Removal | `archive_server` |
 
+## Externally managed hosts
+
+A tenant can manage a whole host. Atlas sets up, synchronizes and updates this host like any other, but uses it for no VM.
+
+To assign a host, a System Manager selects **Externally Managed** on the Metal Server and enters the tenant ID in **Managed By Tenant ID**. Any tenant ID is valid, also `0`. Atlas refuses this while a VM is on the host or migrates to it.
+
+For a new host, do this while setup still runs. After setup, placement can put a VM on the host before you assign it.
+
+| Area | Behavior |
+| --- | --- |
+| Placement | Never chooses the host, also when an operator names it as a destination. Auto-spawn and the [capacity alert](../../beacon/runbooks/host-pool-running-out.md) do not count it. |
+| Images | Host sync sends an empty image list, so the host gets no cached image and no memory snapshot. `metald` removes images that are already there about 1 hour after their last use. |
+
+Give root access only to tenants that you trust. Root can read the WG Mesh and `metald` keys of the host.
+
 ## Upgrade `metald`
 
 **Check console preservation before restarting Metal.** An empty systemd descriptor store means every running VM on the host stops.

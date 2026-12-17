@@ -5,9 +5,10 @@ from contextlib import nullcontext
 from datetime import datetime
 from types import MethodType, SimpleNamespace
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 import frappe
-from frappe.tests import UnitTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from atlas.atlas.core.server_providers.base import ProviderServer, ServerPowerAction, ServerProvider
 from atlas.atlas.core.server_providers.generic import RedfishError
@@ -136,6 +137,7 @@ class TestServer(UnitTestCase):
 			get=lambda fieldname: tags,
 			_validate_title=Mock(),
 			_validate_cpu_template=Mock(),
+			_validate_externally_managed=Mock(),
 			_set_wireguard_ip_address_if_not_set=Mock(),
 		)
 
@@ -1499,3 +1501,51 @@ class TestExpiringCertificateRenewal(UnitTestCase):
 			renew_expiring_tls_certificates()
 
 		log_error.assert_called_once()
+
+
+class TestExternallyManagedFlag(IntegrationTestCase):
+	def setUp(self) -> None:
+		self.addCleanup(frappe.db.rollback)
+		self.enterContext(patch.object(MetalServer, "settings", Mock()))
+		self.enterContext(patch.object(MetalServer, "_validate_title"))
+		self.host_name = str(uuid4())
+		frappe.get_doc(
+			doctype="Metal Server",
+			name=self.host_name,
+			title=f"metal-test-{self.host_name[:8]}",
+			status="Running",
+			provider_server_id=f"provider-{self.host_name}",
+			is_cpu_template_disabled=1,
+			wireguard_ip_address="fdab::7",
+		).db_insert()
+
+	def assign_to_a_tenant(self) -> None:
+		server = frappe.get_doc("Metal Server", self.host_name)
+		server.is_externally_managed = 1
+		server.flags.ignore_links = True
+		server.flags.ignore_mandatory = True
+		server.save()
+
+	def test_a_host_with_a_vm_is_refused(self) -> None:
+		frappe.get_doc(
+			doctype="Virtual Machine", name=str(uuid4()), tenant_id=7, server=self.host_name
+		).db_insert()
+
+		with self.assertRaisesRegex(frappe.ValidationError, "every Virtual Machine"):
+			self.assign_to_a_tenant()
+
+	def test_a_host_with_an_incoming_migration_is_refused(self) -> None:
+		frappe.get_doc(
+			doctype="Virtual Machine Migration",
+			name=str(uuid4()),
+			destination_metal_server=self.host_name,
+			status="copying",
+		).db_insert()
+
+		with self.assertRaisesRegex(frappe.ValidationError, "migrates to"):
+			self.assign_to_a_tenant()
+
+	def test_an_empty_host_is_accepted(self) -> None:
+		self.assign_to_a_tenant()
+
+		self.assertEqual(frappe.db.get_value("Metal Server", self.host_name, "is_externally_managed"), 1)

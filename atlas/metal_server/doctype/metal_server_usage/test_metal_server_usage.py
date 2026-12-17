@@ -171,7 +171,7 @@ class TestServerUsage(UnitTestCase):
 		log_error.assert_not_called()
 
 	def test_sync_logs_an_invalid_capacity_response(self) -> None:
-		server = SimpleNamespace(name="server-1", storage_overcommit_factor=1.0)
+		server = SimpleNamespace(is_externally_managed=0, name="server-1", storage_overcommit_factor=1.0)
 		client = Mock()
 		client.sync.return_value = {"capacity": {}}
 
@@ -186,7 +186,7 @@ class TestServerUsage(UnitTestCase):
 		self.assertEqual(log_error.call_args.args[1], "Invalid synchronization response from Server server-1")
 
 	def test_sync_logs_an_invalid_virtual_machine_response(self) -> None:
-		server = SimpleNamespace(name="server-1", storage_overcommit_factor=1.0)
+		server = SimpleNamespace(is_externally_managed=0, name="server-1", storage_overcommit_factor=1.0)
 		client = Mock()
 		client.sync.return_value = {"capacity": CAPACITY, "virtual_machines": {"vm-00001": {}}}
 
@@ -200,6 +200,23 @@ class TestServerUsage(UnitTestCase):
 			sync_server("server-1", [], [], False)
 
 		self.assertEqual(log_error.call_args.args[1], "Invalid synchronization response from Server server-1")
+
+	def test_sync_sends_images_only_to_a_host_that_atlas_manages(self) -> None:
+		images = [{"ref": "sha256:image"}]
+		for is_externally_managed, expected in ((0, images), (1, [])):
+			server = Mock(is_externally_managed=is_externally_managed)
+			with (
+				patch("atlas.metal_server.usage.frappe.get_doc", return_value=server),
+				patch("atlas.metal_server.usage.frappe.db.get_single_value", return_value=1),
+				patch("atlas.metal_server.usage.get_desired_images", return_value=images),
+				patch("atlas.metal_server.usage.get_wireguard_gateway_routes", return_value=[]),
+				patch("atlas.metal_server.usage.log_sync_failure"),
+				patch("atlas.metal_server.usage.MetalClient") as metal_client,
+			):
+				metal_client.return_value.sync.side_effect = ValueError
+				sync_server("server-1", [], [], False)
+
+			self.assertEqual(metal_client.return_value.sync.call_args.args[1], expected)
 
 	def test_enqueue_uses_one_exchange_per_server(self) -> None:
 		peers = [{"node": "server-1"}]

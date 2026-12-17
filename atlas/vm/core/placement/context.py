@@ -65,6 +65,7 @@ def has_hosts_without_fresh_capacity(architecture: str) -> bool:
 			"status": "Running",
 			"is_provisioning_completed": 1,
 			"is_in_maintenance": 0,
+			"is_externally_managed": 0,
 			"architecture": architecture,
 		},
 		pluck="name",
@@ -192,6 +193,15 @@ class PlacementContext:
 		self.trace.set_outcome(host_name, HostOutcome.SELECTED)
 		return True
 
+	@classmethod
+	def lock_host_for_transaction(cls, host_name: str) -> None:
+		"""Keep every placement away from one host until the transaction ends."""
+		lock_name = cls._host_lock_name(host_name)
+		if not cls._get_host_lock(lock_name, timeout=5):
+			frappe.throw(_("Atlas places a Virtual Machine on {0} now. Try again.").format(host_name))
+
+		cls._keep_host_lock_for_transaction(lock_name)
+
 	def _check_locked_host(self, host_name: str, held_locks: list[str]) -> bool:
 		"""Check capacity and affinity while holding the host lock.
 
@@ -251,6 +261,10 @@ class PlacementContext:
 			if timeout <= 0:
 				return False
 
+		return self._get_host_lock(lock_name, timeout)
+
+	@staticmethod
+	def _get_host_lock(lock_name: str, timeout: float) -> bool:
 		rows = frappe.db.sql("SELECT GET_LOCK(%s, %s)", (lock_name, timeout))
 		result = rows[0][0] if rows else None
 		if result is None:
@@ -449,6 +463,7 @@ class PlacementContext:
 			"status": "Running",
 			"is_provisioning_completed": 1,
 			"is_in_maintenance": 0,
+			"is_externally_managed": 0,
 			"architecture": self.requirements.architecture,
 		}
 		if self.use_dedicated_sleepy_vm_hosts:
