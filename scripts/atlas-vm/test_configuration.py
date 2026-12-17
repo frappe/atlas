@@ -315,6 +315,31 @@ class ConfigurationTest(unittest.TestCase):
 		with self.assertRaisesRegex(atlas_vm.AtlasVmError, "client_secret"):
 			atlas_vm.Settings.read(self.path)
 
+	def test_a_start_takes_a_new_port_forward_from_the_configuration(self) -> None:
+		with patch.object(atlas_vm, "find_host_key", return_value=self.path):
+			machine = atlas_vm.VirtualMachine(atlas_vm.Settings.read(self.path))
+		machine.paths = atlas_vm.Paths(Path(self.temporary_directory.name))
+		machine.paths.vm_directory.mkdir()
+		machine.write_network_script()
+
+		table = '[atlas.warpgate]\nissuer_url = "https://central.example.com/oidc"\nclient_id = "client"\nclient_secret = "secret"\n'
+		self.path.write_text(self.path.read_text() + "\n" + table)
+		machine.settings = atlas_vm.Settings.read(self.path)
+		self.assertFalse(machine.has_current_network_script)
+
+		with (
+			patch.object(atlas_vm, "run"),
+			patch.object(atlas_vm.subprocess, "run"),
+			patch.object(
+				atlas_vm.ReplicatedDisk, "is_configured", new_callable=PropertyMock, return_value=False
+			),
+			patch.object(machine, "wait_for_ssh"),
+		):
+			machine.start()
+
+		self.assertTrue(machine.has_current_network_script)
+		self.assertIn("2223:2223", machine.paths.network_script.read_text())
+
 	def test_setup_refuses_a_vm_that_boots_an_older_kernel(self) -> None:
 		with patch.object(atlas_vm, "find_host_key", return_value=self.path):
 			machine = atlas_vm.VirtualMachine(atlas_vm.Settings.read(self.path))

@@ -38,6 +38,8 @@ with BenchConfig.open(Path("{bench_path}")) as config:
 	config.get_app_by_name("frappe").branch = "develop"
 	config.socketio_backend = "node"
 	config.lite_mode.enabled = False
+	# The sandbox mounts an empty home (ProtectHome=tmpfs), so the workers lose the SSH key Atlas uses for hosts.
+	config.production.sandbox = False
 	config.workers.groups = [
 		WorkerGroup(queues=["default", "short"], count=3),
 		WorkerGroup(queues=["default", "short", "long"], count=2),
@@ -90,7 +92,7 @@ class Configuration:
 				image.get("architecture", "amd64"),
 				image.get("minimal", False),
 			)
-			for image in document.get("image", [{"version": "24.04"}])
+			for image in document.get("image", [{"version": "24.04"}, {"version": "26.04"}])
 		]
 		return cls(
 			site=site,

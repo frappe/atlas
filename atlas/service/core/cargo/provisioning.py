@@ -180,6 +180,7 @@ class CargoServerProvisioner:
 			"PROXY_URL": self.proxy_url,
 			"PROXY_TOKEN": proxy_token,
 			"WILDCARD_DOMAIN": settings.wildcard_domain,
+			"LETSENCRYPT_EMAIL": settings.letsencrypt_email,
 			"DEFAULT_STORAGE_CLUSTER_CONFIG": storage_cluster_config_json(),
 			"DEFAULT_TELEMETRY_CONFIG": telemetry_config_json(),
 			"CLOUDTOOLKIT_REPO": "https://github.com/frappe/cloudtoolkit",
