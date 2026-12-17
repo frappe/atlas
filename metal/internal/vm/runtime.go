@@ -18,6 +18,8 @@ type HostCompatibility struct {
 	TSCScaling   bool
 	// DefaultCPUTemplateError is empty when the host can run the built-in CPU template.
 	DefaultCPUTemplateError string
+	// HasTPM reports a TPM 2.0 that unlocks the data at boot without Atlas.
+	HasTPM bool
 }
 
 // Runtime controls virtual machine processes and guest-facing operations.

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import ipaddress
 import re
 import time
@@ -55,6 +56,11 @@ class MetalClientError(Exception):
 	def is_in_rescue_mode(self) -> bool:
 		"""Report whether rescue mode does not allow the request."""
 		return self.status == 409 and self.code == "in_rescue_mode"
+
+	@property
+	def is_disk_locked(self) -> bool:
+		"""Report whether the host data is locked until Atlas sends its key."""
+		return self.status == 503 and self.code == "disk_locked"
 
 
 class MetalClient:
@@ -415,6 +421,19 @@ class MetalClient:
 			"storage_overcommit_factor": storage_overcommit_factor,
 		}
 		return self._request("POST", "/v1/sync", json=request, uncertain_on_failure=True)
+
+	def get_disk_encryption(self) -> dict[str, Any]:
+		"""Return the data encryption state and the KMS copy of the data key."""
+		return self._request("GET", "/v1/disk-encryption")
+
+	def unlock_disk(self, envelope: bytes) -> None:
+		"""Send the KMS plaintext of the data key envelope to a locked host."""
+		self._request(
+			"POST",
+			"/v1/disk-encryption/unlock",
+			json={"envelope": base64.b64encode(envelope).decode()},
+			expected_status=204,
+		)
 
 	def put_migration(
 		self,

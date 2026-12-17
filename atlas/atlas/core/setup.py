@@ -72,6 +72,10 @@ class AtlasSetupConfiguration:
 	public_ssh_key: str
 	route53_access_key_id: str
 	route53_access_key_secret: str
+	disk_encryption_kms_key_arn: str
+	disk_encryption_kms_public_key: str
+	disk_encryption_access_key_id: str
+	disk_encryption_secret_access_key: str
 	letsencrypt_email: str
 	is_letsencrypt_staging: bool
 	is_wildcard_tls_auto_renew_enabled: bool

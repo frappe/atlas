@@ -57,6 +57,22 @@ func Output(ctx context.Context, name string, args ...string) (string, error) {
 	return stdout.String(), nil
 }
 
+// OutputWithInput runs a host command with standard input and returns stdout. A
+// failure includes stderr. Use it when the input is a secret, so it never reaches argv.
+func OutputWithInput(ctx context.Context, input, name string, args ...string) (string, error) {
+	var stdout, stderr bytes.Buffer
+
+	command := exec.CommandContext(ctx, name, args...)
+	command.Stdin = strings.NewReader(input)
+	command.Stdout, command.Stderr = &stdout, &stderr
+
+	if err := command.Run(); err != nil {
+		return "", fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(stderr.String()))
+	}
+
+	return stdout.String(), nil
+}
+
 // Runner runs host commands. Production uses HostRunner. A test injects a fake,
 // so a unit test needs no real command.
 type Runner interface {
@@ -76,6 +92,11 @@ func (HostRunner) Run(ctx context.Context, name string, args ...string) error {
 // Output runs a host command and returns stdout.
 func (HostRunner) Output(ctx context.Context, name string, args ...string) (string, error) {
 	return Output(ctx, name, args...)
+}
+
+// OutputWithInput runs a host command with standard input and returns stdout.
+func (HostRunner) OutputWithInput(ctx context.Context, input, name string, args ...string) (string, error) {
+	return OutputWithInput(ctx, input, name, args...)
 }
 
 // CombinedOutput runs a host command and returns its combined output.

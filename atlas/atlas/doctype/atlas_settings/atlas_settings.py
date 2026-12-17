@@ -84,6 +84,10 @@ class AtlasSettings(Document):
 		central_jwks_url: DF.Data | None
 		default_metal_machine_image: DF.Autocomplete | None
 		default_metal_machine_size: DF.Autocomplete | None
+		disk_encryption_access_key_id: DF.Data | None
+		disk_encryption_kms_key_arn: DF.Data | None
+		disk_encryption_kms_public_key: DF.SmallText | None
+		disk_encryption_secret_access_key: DF.Password | None
 		dns_provider: DF.Literal["Route53"]
 		firecracker_release_hash: DF.Data | None
 		firecracker_release_x86_64_url: DF.Data | None
@@ -272,6 +276,10 @@ class AtlasSettings(Document):
 			signed_url_expiry=self.object_storage_signed_url_expiry or 86400,
 		)
 
+	def save(self, *args, **kwargs) -> "AtlasSettings":
+		self.check_disk_encryption_access()
+		return super().save(*args, **kwargs)
+
 	def validate(self) -> None:
 		"""Reject invalid site settings."""
 		from atlas.vm.core.placement import PlacementStrategy
@@ -284,6 +292,7 @@ class AtlasSettings(Document):
 		self._validate_signed_url_expiry()
 		self._validate_wireguard_tunnel_count()
 		self._validate_firecracker_release()
+		self._validate_disk_encryption_key_change()
 
 		if not self.is_new() and self.has_value_changed("region_id"):
 			if frappe.db.exists("Virtual Machine") or frappe.db.exists(
@@ -344,6 +353,41 @@ class AtlasSettings(Document):
 			frappe.throw(
 				_("Wait for running VM migrations to finish before you change the migration network.")
 			)
+
+	def _validate_disk_encryption_key_change(self) -> None:
+		"""Keep the KMS key after it is set, so the ARN and the public key stay a pair."""
+		before = self.get_doc_before_save()
+		if not before or not before.disk_encryption_kms_key_arn:
+			return
+
+		if self.has_value_changed("disk_encryption_kms_key_arn") or self.has_value_changed(
+			"disk_encryption_kms_public_key"
+		):
+			frappe.throw(_("The KMS key cannot change after it is set."))
+
+	def check_disk_encryption_access(self) -> None:
+		"""Ask KMS to decrypt a test value when a disk encryption value changes.
+		It runs before the save locks the settings row, because it calls KMS."""
+		fieldnames = (
+			"disk_encryption_kms_key_arn",
+			"disk_encryption_kms_public_key",
+			"disk_encryption_access_key_id",
+			"disk_encryption_secret_access_key",
+		)
+		# The mandatory check of the save reports a missing value.
+		key_arn, public_key, access_key_id, secret = (self.get(fieldname) for fieldname in fieldnames)
+		if not all((key_arn, public_key, access_key_id, secret)):
+			return
+
+		if self.is_dummy_password(secret):
+			stored = frappe.get_doc(self.doctype)
+			if all(self.get(fieldname) == stored.get(fieldname) for fieldname in fieldnames[:3]):
+				return
+			secret = self.get_password("disk_encryption_secret_access_key")
+
+		from atlas.metal_server.core.disk_unlock import KMSKey
+
+		KMSKey(key_arn, access_key_id, secret).check_access(public_key)
 
 	def _validate_signed_url_expiry(self) -> None:
 		expiry = self.object_storage_signed_url_expiry

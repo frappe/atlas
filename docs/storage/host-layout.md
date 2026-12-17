@@ -60,8 +60,11 @@ These are dataset names in the configured pool, not directories:
 <pool>/staging/<snapshot-id>       read-only image or sleep disk upload source
 <pool>/staging/sleep-<vm-id>       temporary sleep disk download before publication
 <pool>/warm/<key>@ready            warm boot disk for one image and VM shape
+<pool>/data                        file system mounted at /var/lib/metal/data (new hosts)
 <pool>/state                       file system mounted at /var/lib/metal
 ```
+
+On a host set up with [disk encryption](disk-encryption.md), `data`, `images`, `vms`, `staging` and `warm` are encryption roots. The pool root keeps the key copies as user properties.
 
 `machines/<id>` and `vms/<id>` name the same VM. Host setup creates the pool before `metald` starts. `metald` never selects a device.
 
