@@ -483,7 +483,7 @@ def test_dead_upstream_serves_the_waking_page_to_a_browser(scheme: str):
 	set_site("dead", "fd00:a71a:5::dead")
 	status, body, headers = fetch("dead", scheme=scheme, extra=["--max-time", "8", "-H", "Accept: text/html"])
 	assert status == 503
-	assert "Your machine is waking up" in body
+	assert "<title>Waking up" in body
 	assert "cache-control: no-store" in headers.lower()
 	assert "x-atlas-waking: 1" in headers.lower()
 
