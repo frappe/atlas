@@ -161,7 +161,9 @@ class AwsServers:
 
 	def set_power_state(self, provider_server_id: str, action: ServerPowerAction) -> None:
 		"""Apply one power action to an AWS instance."""
-		self.client.call("ec2", self.power_operation_map[action], InstanceIds=[provider_server_id])
+		self.client.call(
+			"ec2", self.power_operation_map[action.without_force], InstanceIds=[provider_server_id]
+		)
 
 	def delete(self, provider_server_id: str) -> None:
 		"""Delete one AWS instance if it exists."""

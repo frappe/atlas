@@ -83,6 +83,13 @@ class ServerPowerAction(StrEnum):
 	REBOOT = "reboot"
 	START = "start"
 	STOP = "stop"
+	FORCE_REBOOT = "force-reboot"
+	FORCE_STOP = "force-stop"
+
+	@property
+	def without_force(self) -> ServerPowerAction:
+		"""Return the normal action, for a provider that has no forced one."""
+		return ServerPowerAction(self.value.removeprefix("force-"))
 
 
 class ProviderOperationError(Exception):

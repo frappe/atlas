@@ -532,10 +532,11 @@ class TestAwsServers(UnitTestCase):
 	def test_the_power_action_uses_the_explicit_operation(self) -> None:
 		servers = self.servers()
 
-		servers.set_power_state("i-1", ServerPowerAction.STOP)
+		for action in (ServerPowerAction.STOP, ServerPowerAction.FORCE_STOP):
+			servers.set_power_state("i-1", action)
 
-		self.assertEqual(servers.client.call.call_args.args[1], "stop_instances")
-		self.assertEqual(servers.client.call.call_args.kwargs["InstanceIds"], ["i-1"])
+			self.assertEqual(servers.client.call.call_args.args[1], "stop_instances")
+			self.assertEqual(servers.client.call.call_args.kwargs["InstanceIds"], ["i-1"])
 
 	@staticmethod
 	def servers() -> AwsServers:

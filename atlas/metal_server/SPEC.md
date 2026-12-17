@@ -37,6 +37,7 @@ Host commands use [SSH Task](../atlas/doctype/ssh_task/) from the Atlas module.
 - Placement reads Metal Server Usage rows that `usage` writes after each `POST /v1/sync`.
 - `usage` validates optional host compatibility facts and stores `host_compatibility_report` and `tsc_scaling_supported` only when they change. Migration decisions stay in Atlas. See [host sync](../../docs/region/host-sync.md).
 - Atlas WG Mesh identifies a peer by `private_network_mac_address`. Sync writes it only when it changes.
+- `MetalServer.run_power_action` is the one path for power actions from Desk and the tenant API. Each caller checks access first.
 - The Generic provider requires `bmc_url`, `bmc_username`, and `bmc_password` together or not at all. Desk shows these fields only when BMC access is enabled.
 - `bmc_power_state` is virtual and reads the provider at most once per request. Generic hosts need Redfish and a BMC URL. Read failures set `__onload.bmc_power_error` without failing the form load.
 

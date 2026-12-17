@@ -14,6 +14,7 @@ from frappe.utils import add_days, cint, flt, now_datetime
 from frappe.utils.background_jobs import is_job_enqueued
 
 from atlas.atlas.core.background_jobs import run_as_admin
+from atlas.atlas.core.exceptions import AtlasConflictError
 from atlas.atlas.core.server_providers.base import (
 	ProviderOperationError,
 	ServerCreateRequest,
@@ -312,28 +313,29 @@ class MetalServer(Document):
 	@frappe.whitelist(methods=["POST"])
 	def reboot_server(self) -> None:
 		"""Reboot the provider server."""
-		self._validate_power_action()
-		self.settings.server_provider_controller.set_power_state(
-			self._provider_server_id(), ServerPowerAction.REBOOT
-		)
+		frappe.only_for("System Manager")
+		self.run_power_action(ServerPowerAction.REBOOT)
 
 	@frappe.whitelist(methods=["POST"])
 	def poweroff_server(self) -> None:
 		"""Stop the provider server."""
-		self._validate_power_action()
-		self.settings.server_provider_controller.set_power_state(
-			self._provider_server_id(), ServerPowerAction.STOP
-		)
-		self.db_set("status", "Stopped")
+		frappe.only_for("System Manager")
+		self.run_power_action(ServerPowerAction.STOP)
 
 	@frappe.whitelist(methods=["POST"])
 	def poweron_server(self) -> None:
 		"""Start the provider server."""
+		frappe.only_for("System Manager")
+		self.run_power_action(ServerPowerAction.START)
+
+	def run_power_action(self, action: ServerPowerAction) -> None:
+		"""Send one power action to the provider and store the status that follows it. The caller checks access."""
 		self._validate_power_action()
-		self.settings.server_provider_controller.set_power_state(
-			self._provider_server_id(), ServerPowerAction.START
-		)
-		if self.is_provisioning_completed:
+		self.settings.server_provider_controller.set_power_state(self._provider_server_id(), action)
+
+		if action in (ServerPowerAction.STOP, ServerPowerAction.FORCE_STOP):
+			self.db_set("status", "Stopped")
+		elif action == ServerPowerAction.START and self.is_provisioning_completed:
 			self.db_set("status", "Running")
 
 	@frappe.whitelist(methods=["POST"])
@@ -694,17 +696,20 @@ class MetalServer(Document):
 
 	def _validate_power_action(self) -> None:
 		"""Check that a power action can run for this Server."""
-		frappe.only_for("System Manager")
 		if self.status == "Deleted":
 			frappe.throw(_("Metal Server {0} is deleted.").format(self.name))
 
 		if is_job_enqueued(self.setup_job_id):
-			frappe.throw(_("Metal Server setup still runs for {0}.").format(self.name))
+			frappe.throw(
+				_("Metal Server setup still runs for {0}.").format(self.name), exc=AtlasConflictError
+			)
 
 	def _provider_server_id(self) -> str:
 		"""Return the provider server ID for a remote operation."""
 		if not self.provider_server_id:
-			frappe.throw(_("Metal Server {0} has no provider server ID.").format(self.name))
+			frappe.throw(
+				_("Metal Server {0} has no provider server ID.").format(self.name), exc=AtlasConflictError
+			)
 		return self.provider_server_id
 
 	def _set_storage_pool_device(self, storage_pool_device: str | None) -> None:

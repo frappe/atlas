@@ -1412,6 +1412,7 @@ class TestServer(UnitTestCase):
 		server._set_wireguard_ip_address_if_not_set = MethodType(
 			MetalServer._set_wireguard_ip_address_if_not_set, server
 		)
+		server.run_power_action = MethodType(MetalServer.run_power_action, server)
 		server._validate_power_action = MethodType(MetalServer._validate_power_action, server)
 		server._provider_server_id = MethodType(MetalServer._provider_server_id, server)
 		return server

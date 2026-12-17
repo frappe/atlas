@@ -167,7 +167,7 @@ class ScalewayServers:
 		"""Apply one power action to a Scaleway server."""
 		self.client.request(
 			"POST",
-			f"/baremetal/v1/zones/{self.configuration.zone}/servers/{provider_server_id}/{action.value}",
+			f"/baremetal/v1/zones/{self.configuration.zone}/servers/{provider_server_id}/{action.without_force}",
 			json={},
 		)
 
