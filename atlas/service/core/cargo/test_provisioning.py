@@ -72,6 +72,7 @@ def atlas_settings(**values) -> SimpleNamespace:
 		"region_id": 3,
 		"region_name": "blr",
 		"wildcard_domain": "example.com",
+		"letsencrypt_email": "ops@example.com",
 		"get_password": Mock(return_value="cluster-password"),
 	}
 	return SimpleNamespace(**(defaults | values))
@@ -210,6 +211,7 @@ class TestCargoInstallation(UnitTestCase):
 		self.assertEqual(environment["JWKS_URL"], "https://atlas.example.com/api/atlas/jwks.json")
 		self.assertEqual(environment["SITE"], "cargo.example.com")
 		self.assertEqual(environment["ADMIN_DOMAIN"], "cargo-pilot.example.com")
+		self.assertEqual(environment["LETSENCRYPT_EMAIL"], "ops@example.com")
 		self.assertEqual(environment["DEFAULT_STORAGE_CLUSTER_CONFIG"], STORAGE_CLUSTER_JSON)
 		self.assertEqual(environment["DEFAULT_TELEMETRY_CONFIG"], TELEMETRY_JSON)
 
