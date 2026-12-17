@@ -422,12 +422,15 @@ OnUnitActiveSec=30
 WantedBy=timers.target
 EOF
 
-step "enable IP forwarding"
+step "set kernel parameters"
 # A forwarding host ignores router advertisements unless accept_ra is 2, and a
 # gateway VM needs its host to hold the IPv6 default route.
+# A new CPU pin does not move memory. NUMA balancing moves the pages of a VM to
+# the node of its new CPUs.
 public_interface=$(ip -4 route show default | awk 'NR == 1 { print $5 }')
 {
 	printf 'net.ipv4.ip_forward = 1\n'
+	printf 'kernel.numa_balancing = 1\n'
 	if [ -n "$public_interface" ]; then
 		printf 'net.ipv6.conf.%s.accept_ra = 2\n' "$public_interface"
 	fi
