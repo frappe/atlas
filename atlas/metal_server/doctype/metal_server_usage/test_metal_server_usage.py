@@ -292,7 +292,18 @@ class TestServerUsage(UnitTestCase):
 				private_ipv4_address="10.0.0.7",
 				port=51820,
 				private_network_mac_address="aa:bb:cc:dd:ee:07",
-			)
+				is_externally_managed=0,
+			),
+			frappe._dict(
+				name="01a0c05f-e209-70ad-a183-dda2a727cd8c",
+				wireguard_public_key="key-2",
+				wireguard_ip_address="fdab:1:e209:70ad:a183:dda2:a727:cd8c",
+				public_ipv4_address="203.0.113.8",
+				private_ipv4_address="10.0.0.8",
+				port=51820,
+				private_network_mac_address="aa:bb:cc:dd:ee:08",
+				is_externally_managed=1,
+			),
 		]
 
 		with patch("atlas.metal_server.usage.frappe.get_all", return_value=rows):
@@ -309,7 +320,18 @@ class TestServerUsage(UnitTestCase):
 					"public_address": "203.0.113.7",
 					"private_address": "10.0.0.7",
 					"private_network_mac_address": "aa:bb:cc:dd:ee:07",
-				}
+					"is_migration_allowed": True,
+				},
+				{
+					"node": "01a0c05f-e209-70ad-a183-dda2a727cd8c",
+					"mesh_address": "fdab:1:e209:70ad:a183:dda2:a727:cd8c",
+					"public_key": "key-2",
+					"address": "10.0.0.8:51820",
+					"public_address": "203.0.113.8",
+					"private_address": "10.0.0.8",
+					"private_network_mac_address": "aa:bb:cc:dd:ee:08",
+					"is_migration_allowed": False,
+				},
 			],
 		)
 

@@ -186,6 +186,7 @@ def get_wireguard_peers() -> list[dict[str, Any]]:
 			"private_ipv4_address",
 			"port",
 			"private_network_mac_address",
+			"is_externally_managed",
 		],
 	)
 	peers = []
@@ -211,6 +212,7 @@ def get_wireguard_peers() -> list[dict[str, Any]]:
 				"public_address": server.public_ipv4_address,
 				"private_address": server.private_ipv4_address,
 				"private_network_mac_address": server.private_network_mac_address,
+				"is_migration_allowed": not server.is_externally_managed,
 			}
 		)
 	return peers
