@@ -56,7 +56,7 @@ A pin is a runtime property of the unit. It survives a unit restart and a metald
 
 A new pin moves the threads of a running VM, not its memory. New pages go to the node of the new CPUs. Old pages stay on the old node until automatic NUMA balancing moves them. This kernel feature finds pages that a CPU on another node uses and moves them to that node, a little at a time.
 
-`install-metald.sh` sets `kernel.numa_balancing = 1` in `/etc/sysctl.d/99-metald.conf`. A host that was installed before this setting keeps its kernel default. Check it with `sysctl kernel.numa_balancing`.
+On a host with more than one NUMA node, `install-metald.sh` sets `kernel.numa_balancing = 1` in `/etc/sysctl.d/99-metald.conf`. A host with one node keeps the kernel default, which is off, because the balancing scan has no other node to move pages to. A host that was installed before this setting keeps its kernel default. Check it with `sysctl kernel.numa_balancing`.
 
 To check a pin on a host:
 
