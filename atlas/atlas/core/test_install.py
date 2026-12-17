@@ -17,7 +17,7 @@ class TestSetupWizard(UnitTestCase):
 			complete_setup_wizard()
 
 		setup_complete.assert_called_once_with({})
-		set_single_value.assert_not_called()
+		set_single_value.assert_called_once_with("System Settings", "dormant_days", 0)
 
 	def test_a_site_without_a_time_zone_gets_utc(self) -> None:
 		with (
@@ -27,7 +27,7 @@ class TestSetupWizard(UnitTestCase):
 		):
 			complete_setup_wizard()
 
-		set_single_value.assert_called_once_with("System Settings", "time_zone", "UTC")
+		set_single_value.assert_any_call("System Settings", "time_zone", "UTC")
 
 	def test_a_chosen_time_zone_is_kept(self) -> None:
 		with (
@@ -37,7 +37,7 @@ class TestSetupWizard(UnitTestCase):
 		):
 			complete_setup_wizard()
 
-		set_single_value.assert_not_called()
+		set_single_value.assert_called_once_with("System Settings", "dormant_days", 0)
 
 
 class TestScheduledJobBaselines(IntegrationTestCase):
