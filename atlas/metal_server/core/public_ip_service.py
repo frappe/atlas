@@ -68,6 +68,11 @@ class UnsupportedIPReservation(AtlasUserError):
 		super().__init__(_("Atlas cannot reserve a routed IPv6 address. Attach IPv6 with auto instead."))
 
 
+class UnsupportedIPv6Block(AtlasUserError):
+	code = "unsupported_ipv6_block"
+	http_status_code = 400
+
+
 class InvalidIPSelector(AtlasUserError):
 	code = "invalid_ip_selector"
 	http_status_code = 400
@@ -119,12 +124,7 @@ class PublicIPService:
 				_("Detach the current public IPv{0} before you attach another one.").format(version)
 			)
 
-		if selector == AUTO_ALLOCATION:
-			locked = self._automatic_allocation(record, version)
-		else:
-			locked = self._owned_reserved_allocation(selector, record.tenant_id, version)
-		if locked.status not in {"Available", "Reserved"} or locked.attached_record:
-			raise PublicIPAllocationInUse(_("This public IP is not available."))
+		locked = self._lock_selected_allocation(record, version, selector)
 		locked.begin_attach(
 			frappe.scrub(record.doctype),
 			cast(str, record.name),
@@ -197,21 +197,31 @@ class PublicIPService:
 			pool.reconcile()
 		self._complete_detach(allocation.name, intent.version, pool.is_routed, intent.is_reserved)
 
+	def _lock_selected_allocation(
+		self, record: MetalRecordDocument, version: int, selector: str
+	) -> PublicIPAllocation:
+		if selector == AUTO_ALLOCATION:
+			locked = self._automatic_allocation(record, version)
+		else:
+			locked = self._owned_reserved_allocation(selector, record.tenant_id, version)
+			self._validate_ipv6_block(record, locked)
+		if locked.status not in {"Available", "Reserved"} or locked.attached_record:
+			raise PublicIPAllocationInUse(_("This public IP is not available."))
+		return locked
+
 	def _automatic_allocation(self, record: MetalRecordDocument, version: int) -> PublicIPAllocation:
 		if version == 6 and frappe.get_single("Atlas Settings").use_ipv6_router_for_auto_assignment:
 			pool = self._select_routed_pool(record)
 			return self._create_routed_allocation(pool, record)
-		pool = self._select_direct_pool(version)
+		is_block_allowed = version == 4 or record.is_ipv6_block_supported
+		pool = self._select_direct_pool(version, is_block_allowed=is_block_allowed)
 		return self._claim_direct_allocation(pool, record.tenant_id, is_reserved=False)
 
-	def _select_direct_pool(self, version: int) -> PublicIPPool:
-		return self._random_pool(
-			frappe.get_all(
-				"Public IP Pool",
-				filters={"version": str(version), "enabled": 1, "gateway": ["is", "not set"]},
-				pluck="name",
-			)
-		)
+	def _select_direct_pool(self, version: int, *, is_block_allowed: bool = True) -> PublicIPPool:
+		filters = {"version": str(version), "enabled": 1, "gateway": ["is", "not set"]}
+		if not is_block_allowed:
+			filters["allocation_prefix_length"] = 128
+		return self._random_pool(frappe.get_all("Public IP Pool", filters=filters, pluck="name"))
 
 	def _select_routed_pool(self, record: MetalRecordDocument) -> PublicIPPool:
 		pool_names = frappe.get_all(
@@ -344,6 +354,13 @@ class PublicIPService:
 		):
 			raise PublicIPNotFound(_("The public IP does not exist."))
 		return allocation
+
+	def _validate_ipv6_block(self, record: MetalRecordDocument, allocation: PublicIPAllocation) -> None:
+		if allocation.version != "6" or allocation.prefix.endswith("/128") or record.is_ipv6_block_supported:
+			return
+		raise UnsupportedIPv6Block(
+			_("A {0} cannot use an IPv6 block. Attach a single IPv6 address.").format(record.doctype)
+		)
 
 	def _apply_attach(
 		self, pool: PublicIPPool, record: MetalRecordDocument, prefix: str, server: str

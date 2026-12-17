@@ -52,4 +52,4 @@ The API has the same network routes as a VM: network, public IPv4 and IPv6, and 
 - The host must run, have finished its setup and not be in maintenance. Otherwise the API answers `409`.
 - A Virtual Interface cannot move. Atlas refuses to archive its host, to clear **Externally Managed** or to change **Managed By Tenant ID** until you delete it.
 - The process shares the host kernel.
-- A direct IPv6 block larger than one address is not supported, because Metal routes it to a guest.
+- A public IPv6 must be a single address. Atlas refuses a reserved IPv6 block with `unsupported_ipv6_block`, and `auto` skips the pools that give blocks.

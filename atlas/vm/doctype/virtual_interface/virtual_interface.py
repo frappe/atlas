@@ -37,6 +37,9 @@ class VirtualInterface(MetalRecordDocument, Document):
 		tenant_id: DF.Int
 	# end: auto-generated types
 
+	# Metal gives the process one IPv6 address, so no block works.
+	is_ipv6_block_supported = False
+
 	def autoname(self) -> None:
 		"""Take the number from the tenant's Virtual Machine series, so no VM gets the same mesh address."""
 		self.name = "vif-" + make_autoname(f"vm-{self.tenant_id}-.####", doc=self).removeprefix("vm-")

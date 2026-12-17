@@ -87,6 +87,22 @@ class TestVirtualInterfaceRoutes(IntegrationTestCase):
 		self.assertEqual(request["network"]["private_network_throughput_mibps"], 100)
 		self.assertEqual(request["network"]["routes"], [{"destination": "0.0.0.0/0", "via": "host"}])
 
+	def test_an_ipv6_block_is_refused(self) -> None:
+		host = self.insert_host(is_externally_managed=1, managed_by_tenant_id=TENANT_ID)
+		frappe.db.set_single_value("Atlas Settings", "use_ipv6_router_for_auto_assignment", 0)
+		frappe.db.set_value("Public IP Pool", {"version": "6"}, "enabled", 0)
+		insert_pool("2001:db8:60::/64", 80)
+		reserved = PublicIPService().reserve(TENANT_ID, 6)
+
+		for selector, code in ((reserved.name, "unsupported_ipv6_block"), ("auto", "public_ip_pool_empty")):
+			with self.subTest(selector):
+				_status, body = self.create_on(host, TENANT_ID, public_ipv6=selector)
+				self.assertEqual(body.get("error", {}).get("code"), code)
+
+		insert_pool("2001:db8:61::/120", 128)
+		status, body = self.create_on(host, TENANT_ID, public_ipv6="auto")
+		self.assertEqual(status, 202, body)
+
 	def test_create_can_turn_off_ipv4_internet_access(self) -> None:
 		host = self.insert_host(is_externally_managed=1, managed_by_tenant_id=TENANT_ID)
 

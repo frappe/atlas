@@ -28,6 +28,9 @@ class MetalRecordDocument:
 	Metal stores both as VM records, so every value reads through to the same record.
 	"""
 
+	# Metal routes an IPv6 block to the record, and the guest adds its addresses.
+	is_ipv6_block_supported = True
+
 	@property
 	def metal_service(self) -> MetalRecordService:
 		raise NotImplementedError
