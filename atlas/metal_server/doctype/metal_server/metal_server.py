@@ -20,7 +20,7 @@ from atlas.atlas.core.server_providers.base import (
 	ServerCreateRequest,
 	ServerPowerAction,
 )
-from atlas.atlas.core.tags import validate_tags
+from atlas.atlas.core.tags import read_tags, validate_tags
 from atlas.atlas.core.telemetry.datum import get_datum_url
 from atlas.atlas.core.tls.metal import CERTIFICATE_RENEWAL_WINDOW_DAYS, is_certificate_authority_expiring
 from atlas.atlas.doctype.ssh_task.ssh_task import SSHTask
@@ -337,6 +337,19 @@ class MetalServer(Document):
 			self.db_set("status", "Stopped")
 		elif action == ServerPowerAction.START and self.is_provisioning_completed:
 			self.db_set("status", "Running")
+
+	def is_managed_by(self, tenant_id: int) -> bool:
+		"""Return whether a tenant manages this host. An empty tenant ID reads as 0, so the flag decides too."""
+		if self.status == "Deleted" or not self.is_externally_managed:
+			return False
+
+		return self.managed_by_tenant_id == tenant_id
+
+	def change_tags(self, changes: dict[str, str | None]) -> None:
+		"""Add or change each named tag, remove the ones with no value, and keep every other tag."""
+		tags = {**read_tags(self), **changes}
+		self.set("tags", [{"key": key, "value": value} for key, value in tags.items() if value is not None])
+		self.save(ignore_permissions=True)
 
 	@frappe.whitelist(methods=["POST"])
 	def archive_server(self) -> None:

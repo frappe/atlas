@@ -1,6 +1,6 @@
 # Tenant API and identity
 
-Tenants and Central use the tenant API to manage VMs, images, public IPs, and state webhooks in one region. Host and provider administration stay in Desk.
+Tenants and Central use the tenant API to manage VMs, images, public IPs, and state webhooks in one region. Provider administration stays in Desk. A tenant can control the power of a host only when Atlas [assigns the host to it](#externally-managed-hosts).
 
 This page covers tenant scope and response conventions. [Signing keys and tokens](signing-keys.md) explains the credential format and regional key set. **For each operation, its fields, and its errors, use the [Atlas API reference ↗](/api/atlas/).** A running site also serves it at `/api/atlas/docs`.
 
@@ -31,6 +31,22 @@ Only callers acting for **tenant `0`** can:
 - Set snapshot `cache_image` or `memory_snapshot`.
 
 Other tenants receive `400`. These image values cannot change after creation.
+
+### Externally managed hosts
+
+An operator can [assign a Metal host](../region/hosts-and-providers.md#externally-managed-hosts) to one tenant. The tenant can then:
+
+| Operation | Route |
+| --- | --- |
+| List and read its hosts | `GET /api/atlas/hosts`, `GET /api/atlas/hosts/{id}` |
+| Control the power | `POST /api/atlas/hosts/{id}/actions/power-on`, `power-off` or `reboot` |
+| Change the tags | `PATCH /api/atlas/hosts/{id}/tags` |
+
+`power-off` and `reboot` ask the operating system first. Send `{"force": true}` for a host that hangs. A provider without a forced action does the normal one.
+
+A power action returns `202` when the provider accepts it. Poll the host to see the new `power_state`. A `503` with the code `power_action_failed` means that the provider refused the action, and the Error Log has the reason. Each accepted action adds a comment with the tenant ID to the Metal Server.
+
+A host that the tenant does not manage returns `404`, also for tenant `0`. Only the host list is different: tenant `0` gets every host, because it grants [people access to hosts](../region/host-access.md#people-access-through-warpgate).
 
 ## Conventions
 

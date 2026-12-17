@@ -1,6 +1,6 @@
 # Metal Servers and provider integration
 
-A Metal Server is the Atlas app's record for a physical host running Metal. Operators manage hosts through Desk. The tenant API does not expose host administration.
+A Metal Server is the Atlas app's record for a physical host running Metal. Operators manage hosts through Desk. A tenant can control the power of a host only when an operator [assigns the host to it](#externally-managed-hosts).
 
 ## Register and prepare a host
 
@@ -58,6 +58,9 @@ For a new host, do this while setup still runs. After setup, placement can put a
 | --- | --- |
 | Placement | Never chooses the host, also when an operator names it as a destination. Auto-spawn and the [capacity alert](../../beacon/runbooks/host-pool-running-out.md) do not count it. |
 | Images | Host sync sends an empty image list, so the host gets no cached image and no memory snapshot. `metald` removes images that are already there about 1 hour after their last use. |
+| Tenant access | The tenant reads the host, controls its power and changes its tags through the [tenant API](../interfaces/tenant-api.md#externally-managed-hosts). |
+
+Host tags steer VM placement. The tenant can change every tag, so review the tags before you clear **Externally Managed**.
 
 Give root access only to tenants that you trust. Root can read the WG Mesh and `metald` keys of the host.
 
