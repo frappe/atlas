@@ -121,7 +121,7 @@ def sync_detailed(
 
      Gives a process on a host that the tenant manages the network of a VM: a mesh address, routes, a
     firewall, throughput limits and public IP addresses. Atlas does not run the process. Run it in the
-    network namespace `/run/netns/<id>`, for example with systemd `NetworkNamespacePath`.
+    network namespace at `network_namespace_path`.
 
     Only tenant 0 can set `is_privileged`, which lets the process reach every tenant through the mesh.
 
@@ -161,7 +161,7 @@ def sync(
 
      Gives a process on a host that the tenant manages the network of a VM: a mesh address, routes, a
     firewall, throughput limits and public IP addresses. Atlas does not run the process. Run it in the
-    network namespace `/run/netns/<id>`, for example with systemd `NetworkNamespacePath`.
+    network namespace at `network_namespace_path`.
 
     Only tenant 0 can set `is_privileged`, which lets the process reach every tenant through the mesh.
 
@@ -196,7 +196,7 @@ async def asyncio_detailed(
 
      Gives a process on a host that the tenant manages the network of a VM: a mesh address, routes, a
     firewall, throughput limits and public IP addresses. Atlas does not run the process. Run it in the
-    network namespace `/run/netns/<id>`, for example with systemd `NetworkNamespacePath`.
+    network namespace at `network_namespace_path`.
 
     Only tenant 0 can set `is_privileged`, which lets the process reach every tenant through the mesh.
 
@@ -236,7 +236,7 @@ async def asyncio(
 
      Gives a process on a host that the tenant manages the network of a VM: a mesh address, routes, a
     firewall, throughput limits and public IP addresses. Atlas does not run the process. Run it in the
-    network namespace `/run/netns/<id>`, for example with systemd `NetworkNamespacePath`.
+    network namespace at `network_namespace_path`.
 
     Only tenant 0 can set `is_privileged`, which lets the process reach every tenant through the mesh.
 

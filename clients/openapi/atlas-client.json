@@ -2331,6 +2331,7 @@
                 "id": "vif-42-0008",
                 "is_privileged": false,
                 "is_termination_protected": false,
+                "network_namespace_path": "/run/netns/vif-42-0008",
                 "public_ipv4": null,
                 "public_ipv6": null,
                 "tags": {
@@ -2878,6 +2879,7 @@
             "id": "vif-42-0008",
             "is_privileged": false,
             "is_termination_protected": false,
+            "network_namespace_path": "/run/netns/vif-42-0008",
             "public_ipv4": null,
             "public_ipv6": null,
             "tags": {
@@ -2916,7 +2918,7 @@
             "type": "string"
           },
           "id": {
-            "description": "Virtual Interface ID. The host process joins the network namespace `/run/netns/<id>`.",
+            "description": "Virtual Interface ID.",
             "title": "Id",
             "type": "string"
           },
@@ -2933,6 +2935,11 @@
           "network": {
             "$ref": "#/components/schemas/VirtualMachineNetwork",
             "description": "Network configuration and addresses."
+          },
+          "network_namespace_path": {
+            "description": "Network namespace on the host that the process joins, such as with systemd `NetworkNamespacePath`. It exists when `current_state` is `running`.",
+            "title": "Network Namespace Path",
+            "type": "string"
           },
           "public_ipv4": {
             "anyOf": [
@@ -2975,6 +2982,7 @@
           "tenant_id",
           "host_id",
           "current_state",
+          "network_namespace_path",
           "is_privileged",
           "is_termination_protected",
           "public_ipv4",
@@ -2997,6 +3005,7 @@
             "id": "vif-42-0008",
             "is_privileged": false,
             "is_termination_protected": false,
+            "network_namespace_path": "/run/netns/vif-42-0008",
             "public_ipv4": null,
             "public_ipv6": null,
             "tags": {
@@ -3023,7 +3032,7 @@
             "type": "string"
           },
           "id": {
-            "description": "Virtual Interface ID. The host process joins the network namespace `/run/netns/<id>`.",
+            "description": "Virtual Interface ID.",
             "title": "Id",
             "type": "string"
           },
@@ -3036,6 +3045,11 @@
             "description": "Whether deletion is blocked.",
             "title": "Is Termination Protected",
             "type": "boolean"
+          },
+          "network_namespace_path": {
+            "description": "Network namespace on the host that the process joins, such as with systemd `NetworkNamespacePath`. It exists when `current_state` is `running`.",
+            "title": "Network Namespace Path",
+            "type": "string"
           },
           "public_ipv4": {
             "anyOf": [
@@ -3078,6 +3092,7 @@
           "tenant_id",
           "host_id",
           "current_state",
+          "network_namespace_path",
           "is_privileged",
           "is_termination_protected",
           "public_ipv4",
@@ -7015,7 +7030,7 @@
         ]
       },
       "post": {
-        "description": "Gives a process on a host that the tenant manages the network of a VM: a mesh address, routes, a firewall, throughput limits and public IP addresses. Atlas does not run the process. Run it in the network namespace `/run/netns/<id>`, for example with systemd `NetworkNamespacePath`.\n\nOnly tenant 0 can set `is_privileged`, which lets the process reach every tenant through the mesh.",
+        "description": "Gives a process on a host that the tenant manages the network of a VM: a mesh address, routes, a firewall, throughput limits and public IP addresses. Atlas does not run the process. Run it in the network namespace at `network_namespace_path`.\n\nOnly tenant 0 can set `is_privileged`, which lets the process reach every tenant through the mesh.",
         "operationId": "create_virtual_interface",
         "parameters": [
           {

@@ -1278,6 +1278,7 @@ class VirtualInterfaceResponse(BaseModel):
 					"tenant_id": 42,
 					"host_id": "01a0f3e4-a305-77e1-9e93-18b07224f795",
 					"current_state": "running",
+					"network_namespace_path": "/run/netns/vif-42-0008",
 					"is_privileged": False,
 					"is_termination_protected": False,
 					"public_ipv4": None,
@@ -1289,12 +1290,13 @@ class VirtualInterfaceResponse(BaseModel):
 		}
 	)
 
-	id: str = Field(
-		description="Virtual Interface ID. The host process joins the network namespace `/run/netns/<id>`."
-	)
+	id: str = Field(description="Virtual Interface ID.")
 	tenant_id: int = Field(description="Tenant that owns the Virtual Interface.")
 	host_id: str = Field(description="Metal host that holds the network namespace.")
 	current_state: str = Field(description="State the host last reported, or an Atlas transition state.")
+	network_namespace_path: str = Field(
+		description="Network namespace on the host that the process joins, such as with systemd `NetworkNamespacePath`. It exists when `current_state` is `running`."
+	)
 	is_privileged: bool = Field(description="Whether the process can reach every tenant through the mesh.")
 	is_termination_protected: bool = Field(description="Whether deletion is blocked.")
 	public_ipv4: PublicIPResponse | None = Field(description="Attached public IPv4 allocation, or null.")
@@ -1313,6 +1315,7 @@ class VirtualInterfaceResponse(BaseModel):
 			tenant_id=interface.tenant_id,
 			host_id=interface.server,
 			current_state=get_current_state(interface, interface.current_state),
+			network_namespace_path=f"/run/netns/{interface.name}",
 			is_privileged=bool(interface.is_privileged),
 			is_termination_protected=bool(interface.is_termination_protected),
 			public_ipv4=allocations.get(4),

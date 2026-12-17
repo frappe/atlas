@@ -59,6 +59,7 @@ class TestVirtualInterfaceRoutes(IntegrationTestCase):
 
 		self.assertEqual(status, 202, body)
 		self.assertEqual((body["tenant_id"], body["host_id"]), (TENANT_ID, host))
+		self.assertEqual(body["network_namespace_path"], f"/run/netns/{body['id']}")
 
 	def test_create_sends_the_network_and_claims_the_public_ip(self) -> None:
 		host = self.insert_host(is_externally_managed=1, managed_by_tenant_id=TENANT_ID)

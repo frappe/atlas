@@ -25,7 +25,7 @@ The name takes its number from the tenant's VM series, so `vif-42-0008` never sh
 
 1. Send `POST /api/atlas/virtual-interfaces` with a `host_id` from `GET /api/atlas/hosts`. A System Manager can also open **Virtual Interface** in Desk and click **Create Virtual Interface**. The interface belongs to the tenant that manages the host. The request accepts the network fields of the VM create request, so the firewall and the limits apply from the start.
 2. Wait until `current_state` is `running`. The host sync writes it, so it can be one sync interval old.
-3. Run the process in the namespace `/run/netns/<name>`:
+3. Run the process in the namespace `/run/netns/<name>`. Every API response has it as `network_namespace_path`:
 
    ```ini
    [Unit]

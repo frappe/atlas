@@ -55,7 +55,7 @@ def get_owned_virtual_interface(virtual_interface_id: str) -> VirtualInterface:
 def create_virtual_interface(payload: CreateVirtualInterfacePayload) -> ApiResult[VirtualInterfaceResponse]:
 	"""Create Virtual Interface.
 
-	Gives a process on a host that the tenant manages the network of a VM: a mesh address, routes, a firewall, throughput limits and public IP addresses. Atlas does not run the process. Run it in the network namespace `/run/netns/<id>`, for example with systemd `NetworkNamespacePath`.
+	Gives a process on a host that the tenant manages the network of a VM: a mesh address, routes, a firewall, throughput limits and public IP addresses. Atlas does not run the process. Run it in the network namespace at `network_namespace_path`.
 
 	Only tenant 0 can set `is_privileged`, which lets the process reach every tenant through the mesh.
 	"""

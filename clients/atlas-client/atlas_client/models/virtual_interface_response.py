@@ -30,9 +30,11 @@ class VirtualInterfaceResponse:
             created_at (int): Creation time as Unix seconds.
             current_state (str): State the host last reported, or an Atlas transition state.
             host_id (str): Metal host that holds the network namespace.
-            id (str): Virtual Interface ID. The host process joins the network namespace `/run/netns/<id>`.
+            id (str): Virtual Interface ID.
             is_privileged (bool): Whether the process can reach every tenant through the mesh.
             is_termination_protected (bool): Whether deletion is blocked.
+            network_namespace_path (str): Network namespace on the host that the process joins, such as with systemd
+                `NetworkNamespacePath`. It exists when `current_state` is `running`.
             public_ipv4 (None | PublicIPResponse): Attached public IPv4 allocation, or null.
             public_ipv6 (None | PublicIPResponse): Attached public IPv6 allocation, or null.
             tags (VirtualInterfaceResponseTags): Resource tags as key-value pairs.
@@ -45,6 +47,7 @@ class VirtualInterfaceResponse:
     id: str
     is_privileged: bool
     is_termination_protected: bool
+    network_namespace_path: str
     public_ipv4: None | PublicIPResponse
     public_ipv6: None | PublicIPResponse
     tags: VirtualInterfaceResponseTags
@@ -69,6 +72,8 @@ class VirtualInterfaceResponse:
         is_privileged = self.is_privileged
 
         is_termination_protected = self.is_termination_protected
+
+        network_namespace_path = self.network_namespace_path
 
         public_ipv4: dict[str, Any] | None
         if isinstance(self.public_ipv4, PublicIPResponse):
@@ -96,6 +101,7 @@ class VirtualInterfaceResponse:
             "id": id,
             "is_privileged": is_privileged,
             "is_termination_protected": is_termination_protected,
+            "network_namespace_path": network_namespace_path,
             "public_ipv4": public_ipv4,
             "public_ipv6": public_ipv6,
             "tags": tags,
@@ -122,6 +128,8 @@ class VirtualInterfaceResponse:
         is_privileged = d.pop("is_privileged")
 
         is_termination_protected = d.pop("is_termination_protected")
+
+        network_namespace_path = d.pop("network_namespace_path")
 
         def _parse_public_ipv4(data: object) -> None | PublicIPResponse:
             if data is None:
@@ -173,6 +181,7 @@ class VirtualInterfaceResponse:
             id=id,
             is_privileged=is_privileged,
             is_termination_protected=is_termination_protected,
+            network_namespace_path=network_namespace_path,
             public_ipv4=public_ipv4,
             public_ipv6=public_ipv6,
             tags=tags,
