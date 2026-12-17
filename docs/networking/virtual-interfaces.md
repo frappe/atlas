@@ -49,7 +49,7 @@ The API has the same network routes as a VM: network, public IPv4 and IPv6, and 
 - Metal never recreates a process namespace that exists. A running process keeps its namespace, so Metal repairs inside it.
 - Metal removes the interface only when Atlas sends a delete. Stop the processes in the namespace before you terminate the interface. A process that stays loses its network.
 - Only the tenant that manages an externally managed host can create a Virtual Interface on it. The API answers `404` for every other host, also for tenant 0.
-- The host must run and have finished its setup. Otherwise the API answers `409`.
+- The host must run, have finished its setup and not be in maintenance. Otherwise the API answers `409`.
 - A Virtual Interface cannot move. Atlas refuses to archive its host, to clear **Externally Managed** or to change **Managed By Tenant ID** until you delete it.
 - The process shares the host kernel.
 - A direct IPv6 block larger than one address is not supported, because Metal routes it to a guest.

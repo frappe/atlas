@@ -46,6 +46,14 @@ Each method checks permissions and local state before delegating long work.
 | Inventory | `ping_server`, `sync_disks`, `sync_state` |
 | Removal | `archive_server` |
 
+## Archive a host
+
+**Archive Server** deletes the machine at the provider and marks the Metal Server as `Deleted`. Atlas refuses it while a VM is on the host or migrates to it, or while a [Virtual Interface](../networking/virtual-interfaces.md) exists on it.
+
+Atlas first puts the empty host in maintenance, so the host gets no new VM and no new Virtual Interface. Then it calls the provider.
+
+When the provider call fails, the host stays in maintenance. Use **Archive Server** again. To keep the host instead, check that the machine still exists at the provider and clear **In Maintenance**.
+
 ## Externally managed hosts
 
 A tenant can manage a whole host. Atlas sets up, synchronizes and updates this host like any other, but uses it for no VM.

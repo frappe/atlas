@@ -34,6 +34,7 @@ class TestVirtualInterface(IntegrationTestCase):
 			({"managed_by_tenant_id": 8}, "does not manage"),
 			({"status": "Stopped"}, "not ready"),
 			({"is_provisioning_completed": 0}, "not ready"),
+			({"is_in_maintenance": 1}, "not ready"),
 		):
 			host = insert_server()
 			frappe.db.set_value("Metal Server", host, ready | change)

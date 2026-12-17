@@ -34,9 +34,11 @@ class VirtualInterfaceService(MetalRecordService):
 				_("Tenant {0} does not manage Metal Server {1}.").format(tenant_id, server.name),
 				exc=AtlasUserError,
 			)
-		if server.status != "Running" or not server.is_provisioning_completed:
+		if server.status != "Running" or not server.is_provisioning_completed or server.is_in_maintenance:
 			frappe.throw(
-				_("Metal Server {0} is not ready. It must run and finish its setup.").format(server.name),
+				_(
+					"Metal Server {0} is not ready. It must run, finish its setup and not be in maintenance."
+				).format(server.name),
 				exc=AtlasConflictError,
 			)
 
