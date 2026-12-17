@@ -42,6 +42,7 @@ from atlas.vm.core.models import (
 	CPUBurst,
 	FirewallConfiguration,
 	FirewallRule,
+	MetalRecordCreateRequest,
 	VirtualMachineCreateRequest,
 	validate_sleep_times,
 )
@@ -55,6 +56,7 @@ if TYPE_CHECKING:
 	from atlas.operations.doctype.investigation.investigation import Investigation
 	from atlas.vm.core.metal_models import MetalVirtualMachine, MetalVirtualMachineMetrics
 	from atlas.vm.core.metal_record_document import MetalRecordDocument
+	from atlas.vm.doctype.virtual_interface.virtual_interface import VirtualInterface
 	from atlas.vm.doctype.virtual_machine.virtual_machine import VirtualMachine
 	from atlas.vm.doctype.virtual_machine_image.virtual_machine_image import VirtualMachineImage
 
@@ -258,6 +260,9 @@ class PublicIPResponse(BaseModel):
 	reserved: bool = Field(description="Whether the tenant keeps this allocation after detach.")
 	delivery: Literal["direct", "routed"] = Field(description="How traffic reaches the virtual machine.")
 	virtual_machine_id: str | None = Field(description="Attached virtual machine ID, or null when detached.")
+	virtual_interface_id: str | None = Field(
+		default=None, description="Attached Virtual Interface ID, or null when detached."
+	)
 	tags: dict[str, str] = Field(description="Resource tags as key-value pairs.")
 	created_at: int = Field(ge=0, description="Creation time as Unix seconds.")
 
@@ -278,6 +283,7 @@ class PublicIPResponse(BaseModel):
 			reserved=bool(allocation.is_reserved),
 			delivery="routed" if gateway else "direct",
 			virtual_machine_id=allocation.virtual_machine or None,
+			virtual_interface_id=allocation.virtual_interface or None,
 			tags=read_tags(allocation) if tags is None else tags,
 			created_at=to_unix_timestamp(allocation.creation),
 		)
@@ -560,7 +566,7 @@ AffinityAllOfPayload.model_rebuild()
 
 
 class MetalRecordCreatePayload(StrictModel):
-	"""The create values that do not need a guest."""
+	"""The create values that a virtual machine and a Virtual Interface share."""
 
 	public_ipv4: str | None = Field(default=None, description="Reserved public IPv4 allocation ID, or null.")
 	public_ipv6: str | None = Field(default=None, description="Reserved public IPv6 allocation ID, or null.")
@@ -865,13 +871,13 @@ class ConsoleTokenPayload(StrictModel):
 	mode: Literal["tty", "ssh"] = Field(default="tty", description="Console protocol opened by the token.")
 
 
-def get_current_state(virtual_machine: VirtualMachine, reported_state: str | None) -> str:
+def get_current_state(record: VirtualMachine | VirtualInterface, reported_state: str | None) -> str:
 	"""Return the state a caller sees. An Atlas transition hides the host state."""
-	if virtual_machine.is_draft:
+	if record.is_draft:
 		return "pending"
-	if virtual_machine.is_terminating:
+	if record.is_terminating:
 		return "terminating"
-	if virtual_machine.active_migration:
+	if getattr(record, "active_migration", None):
 		return "migrating"
 	return reported_state or "unknown"
 
@@ -1059,7 +1065,7 @@ class VirtualMachineNetwork(BaseModel):
 	def from_metal(
 		cls, record: MetalRecordDocument, information: MetalVirtualMachine | None
 	) -> VirtualMachineNetwork:
-		"""Build the network of a record from the live Metal state."""
+		"""Build the network of a Virtual Machine or Virtual Interface from the live Metal state."""
 		public_ipv6 = record.public_ipv6 or None
 		if information is None:
 			return cls(
@@ -1229,11 +1235,11 @@ class VirtualMachineDetailResponse(BaseModel):
 		)
 
 
-def public_ip_allocations_for(virtual_machine: str) -> dict[int, PublicIPResponse]:
-	"""Return each public IP version that belongs to one virtual machine."""
+def public_ip_allocations_for(name: str, field: str = "virtual_machine") -> dict[int, PublicIPResponse]:
+	"""Return each public IP version that belongs to one Virtual Machine or Virtual Interface."""
 	rows = frappe.get_all(
 		"Public IP Allocation",
-		filters={"virtual_machine": virtual_machine},
+		filters={field: name},
 		fields=[
 			"name",
 			"tenant_id",
@@ -1243,11 +1249,96 @@ def public_ip_allocations_for(virtual_machine: str) -> dict[int, PublicIPRespons
 			"status",
 			"is_reserved",
 			"virtual_machine",
+			"virtual_interface",
 			"creation",
 		],
 	)
 	tags = read_tags_for("Public IP Allocation", [row.name for row in rows])
 	return {int(row.version): PublicIPResponse.from_document(row, tags[row.name]) for row in rows}
+
+
+class CreateVirtualInterfacePayload(MetalRecordCreatePayload):
+	"""Values that create one Virtual Interface."""
+
+	host_id: str = Field(min_length=1, description="Externally managed host from the hosts route.")
+
+	def to_domain_request(self) -> MetalRecordCreateRequest:
+		"""Build the domain request for this API payload."""
+		return MetalRecordCreateRequest(**self.shared_values)
+
+
+class VirtualInterfaceResponse(BaseModel):
+	"""A stored Virtual Interface with the state its host last reported."""
+
+	model_config = ConfigDict(
+		json_schema_extra={
+			"examples": [
+				{
+					"id": "vif-42-0008",
+					"tenant_id": 42,
+					"host_id": "01a0f3e4-a305-77e1-9e93-18b07224f795",
+					"current_state": "running",
+					"is_privileged": False,
+					"is_termination_protected": False,
+					"public_ipv4": None,
+					"public_ipv6": None,
+					"tags": {"role": "postgres"},
+					"created_at": 1788834165,
+				}
+			]
+		}
+	)
+
+	id: str = Field(
+		description="Virtual Interface ID. The host process joins the network namespace `/run/netns/<id>`."
+	)
+	tenant_id: int = Field(description="Tenant that owns the Virtual Interface.")
+	host_id: str = Field(description="Metal host that holds the network namespace.")
+	current_state: str = Field(description="State the host last reported, or an Atlas transition state.")
+	is_privileged: bool = Field(description="Whether the process can reach every tenant through the mesh.")
+	is_termination_protected: bool = Field(description="Whether deletion is blocked.")
+	public_ipv4: PublicIPResponse | None = Field(description="Attached public IPv4 allocation, or null.")
+	public_ipv6: PublicIPResponse | None = Field(description="Attached public IPv6 allocation, or null.")
+	tags: dict[str, str] = Field(description="Resource tags as key-value pairs.")
+	created_at: int = Field(ge=0, description="Creation time as Unix seconds.")
+
+	@classmethod
+	def from_document(
+		cls, interface: VirtualInterface, tags: dict[str, str] | None = None
+	) -> VirtualInterfaceResponse:
+		"""Build a response from a Virtual Interface document, or from a query row with its tags."""
+		allocations = public_ip_allocations_for(interface.name, "virtual_interface")
+		return cls(
+			id=interface.name,
+			tenant_id=interface.tenant_id,
+			host_id=interface.server,
+			current_state=get_current_state(interface, interface.current_state),
+			is_privileged=bool(interface.is_privileged),
+			is_termination_protected=bool(interface.is_termination_protected),
+			public_ipv4=allocations.get(4),
+			public_ipv6=allocations.get(6),
+			tags=read_tags(interface) if tags is None else tags,
+			created_at=to_unix_timestamp(interface.creation),
+		)
+
+
+class VirtualInterfaceDetailResponse(VirtualInterfaceResponse):
+	"""One Virtual Interface with its live network from the host."""
+
+	error: str | None = Field(description="Current host-reported error, or null.")
+	network: VirtualMachineNetwork = Field(description="Network configuration and addresses.")
+
+	@classmethod
+	def from_document_and_metal(
+		cls, interface: VirtualInterface, information: MetalVirtualMachine | None
+	) -> VirtualInterfaceDetailResponse:
+		"""Build a detailed response from Atlas storage and the live Metal state."""
+		observed = information.observed if information else None
+		return cls(
+			**VirtualInterfaceResponse.from_document(interface).model_dump(),
+			error=observed.error.message if observed and observed.error else None,
+			network=VirtualMachineNetwork.from_metal(interface, information),
+		)
 
 
 class VirtualMachineComputeUsage(BaseModel):

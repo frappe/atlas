@@ -50,7 +50,7 @@ Each method checks permissions and local state before delegating long work.
 
 A tenant can manage a whole host. Atlas sets up, synchronizes and updates this host like any other, but uses it for no VM.
 
-To assign a host, a System Manager selects **Externally Managed** on the Metal Server and enters the tenant ID in **Managed By Tenant ID**. Any tenant ID is valid, also `0`. Atlas refuses this while a VM is on the host or migrates to it.
+To assign a host, a System Manager selects **Externally Managed** on the Metal Server and enters the tenant ID in **Managed By Tenant ID**. Any tenant ID is valid, also `0`. Atlas refuses this while a VM is on the host or migrates to it. Delete every Virtual Interface on the host before you change the tenant or clear the check.
 
 For a new host, do this while setup still runs. After setup, placement can put a VM on the host before you assign it.
 
@@ -58,6 +58,7 @@ For a new host, do this while setup still runs. After setup, placement can put a
 | --- | --- |
 | Placement | Never chooses the host, also when an operator names it as a destination. Auto-spawn and the [capacity alert](../../beacon/runbooks/host-pool-running-out.md) do not count it. |
 | Images | Host sync sends an empty image list, so the host gets no cached image and no memory snapshot. `metald` removes images that are already there about 1 hour after their last use. |
+| Virtual Interfaces | The tenant can give a process on the host [the network of a VM](../networking/virtual-interfaces.md). |
 | Tenant access | The tenant reads the host, controls its power and changes its tags through the [tenant API](../interfaces/tenant-api.md#externally-managed-hosts). |
 
 Host tags steer VM placement. The tenant can change every tag, so review the tags before you clear **Externally Managed**.
