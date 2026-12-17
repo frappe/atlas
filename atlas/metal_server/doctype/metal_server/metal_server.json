@@ -391,6 +391,11 @@
    "link_fieldname": "server"
   },
   {
+   "group": "Resources",
+   "link_doctype": "Virtual Interface",
+   "link_fieldname": "server"
+  },
+  {
    "group": "Operations",
    "link_doctype": "Metal Server Drain",
    "link_fieldname": "source_metal_server"

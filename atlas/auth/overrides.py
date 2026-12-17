@@ -11,6 +11,7 @@ from atlas.auth.roles import has_role
 TENANT_DOCUMENT_TYPES = {
 	"Metal Server",
 	"Public IP Allocation",
+	"Virtual Interface",
 	"Virtual Machine",
 	"Virtual Machine Image",
 }

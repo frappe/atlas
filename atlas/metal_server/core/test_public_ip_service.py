@@ -140,7 +140,7 @@ class TestAllocationAssignment(UnitTestCase):
 			is_reserved=1,
 			is_routed=False,
 			status="Reserved",
-			virtual_machine=None,
+			attached_record=None,
 			begin_attach=Mock(),
 		)
 
@@ -156,7 +156,7 @@ class TestAllocationAssignment(UnitTestCase):
 			result = PublicIPService().attach(virtual_machine, 4, allocation.name)
 
 		self.assertIs(result, allocation)
-		allocation.begin_attach.assert_called_once_with("vm-1", "metal-1", 7)
+		allocation.begin_attach.assert_called_once_with("virtual_machine", "vm-1", "metal-1", 7)
 
 	def test_ipv4_attach_needs_ipv4_internet_access(self) -> None:
 		virtual_machine = virtual_machine_record(
@@ -255,7 +255,7 @@ class TestIntentApplication(UnitTestCase):
 	def test_attach_waits_while_metal_has_not_created_the_draft(self) -> None:
 		intent = SimpleNamespace(
 			status="Attaching",
-			virtual_machine="vm-1",
+			attached_record=("Virtual Machine", "vm-1"),
 			server="metal-1",
 			pool="pool-1",
 			version=1,

@@ -319,7 +319,7 @@ class FirewallConfiguration:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class MetalRecordCreateRequest:
-	"""The create values that do not need a guest."""
+	"""The create values that a Virtual Machine and a Virtual Interface share."""
 
 	is_privileged: bool = False
 	is_termination_protected: bool = False

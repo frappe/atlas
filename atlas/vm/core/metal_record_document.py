@@ -18,12 +18,14 @@ if TYPE_CHECKING:
 
 # Atlas WG Mesh reserves tenant 0 for the privileged tenant.
 PRIVILEGED_TENANT_ID = 0
+# Metal stores both as VM records, so each has a mesh address, a network and a lifecycle.
+METAL_RECORD_DOCTYPES = ("Virtual Machine", "Virtual Interface")
 
 
 class MetalRecordDocument:
-	"""Network fields and actions of a record that Metal stores.
+	"""Network fields and actions shared by the Virtual Machine and Virtual Interface forms.
 
-	Metal owns the values, so every field reads through to the host.
+	Metal stores both as VM records, so every value reads through to the same record.
 	"""
 
 	@property

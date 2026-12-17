@@ -27,7 +27,6 @@ from atlas.vm.core.vm_service import VirtualMachineService
 IMAGE_TYPES = ("machine", "system")
 # The guest address inside the Metal namespace metal-<id>.
 GUEST_IP_ADDRESS = "172.16.0.2"
-DRAFT_EXPIRY_MINUTES = 2
 
 
 class VirtualMachine(MetalRecordDocument, Document):
@@ -509,34 +508,3 @@ def on_doctype_update() -> None:
 		["server", "sleep_after_idle_seconds", "memory_mib"],
 		"placement_sleepy_memory",
 	)
-
-
-@run_as_admin
-def reconcile_stale_drafts() -> None:
-	"""Resolve old drafts without deletion when the result is uncertain."""
-	cutoff = add_to_date(now_datetime(), minutes=-DRAFT_EXPIRY_MINUTES)
-	names = frappe.get_all(
-		"Virtual Machine",
-		filters={"is_draft": 1, "creation": ["<", cutoff]},
-		pluck="name",
-	)
-	for name in names:
-		reconcile_stale_draft(name)
-
-
-def reconcile_stale_draft(name: str) -> None:
-	"""Finalize a present VM or delete a confirmed absent draft."""
-	reconciliation.reconcile_stale_draft(name)
-
-
-@run_as_admin
-def reconcile_terminating_virtual_machines() -> None:
-	"""Delete terminated VMs that Metal reports as absent."""
-	names = frappe.get_all("Virtual Machine", filters={"is_terminating": 1}, pluck="name")
-	for name in names:
-		reconcile_terminating_virtual_machine(name)
-
-
-def reconcile_terminating_virtual_machine(name: str) -> None:
-	"""Delete a terminated VM once Metal confirms it is absent."""
-	reconciliation.reconcile_terminating(name)

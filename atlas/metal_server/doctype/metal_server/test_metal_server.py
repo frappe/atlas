@@ -1562,6 +1562,22 @@ class TestExternallyManagedFlag(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "migrates to"):
 			self.assign_to_a_tenant()
 
+	def test_a_host_with_a_virtual_interface_stays_with_its_tenant(self) -> None:
+		self.assign_to_a_tenant()
+		frappe.get_doc(
+			doctype="Virtual Interface", name=str(uuid4()), tenant_id=0, server=self.host_name
+		).db_insert()
+
+		for change in ({"is_externally_managed": 0}, {"managed_by_tenant_id": 7}):
+			server = frappe.get_doc("Metal Server", self.host_name).update(change)
+			server.flags.ignore_links = True
+			server.flags.ignore_mandatory = True
+			with (
+				self.subTest(change),
+				self.assertRaisesRegex(frappe.ValidationError, "every Virtual Interface"),
+			):
+				server.save()
+
 	def test_an_empty_host_is_accepted(self) -> None:
 		self.assign_to_a_tenant()
 

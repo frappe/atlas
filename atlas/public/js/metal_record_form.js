@@ -1,4 +1,4 @@
-// Network actions of a Metal record form. hooks.py adds this file to the Virtual Machine form.
+// Network actions shared by the Virtual Machine and Virtual Interface forms. hooks.py adds this file to both.
 const ACTIONS = __("Actions");
 const DANGEROUS = __("Dangerous Actions");
 const ACTIONS_DIVIDER = "divider";

@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 
 class VirtualNetwork:
-	"""The network of one Virtual Machine. Metal owns the values."""
+	"""The network of one Virtual Machine or Virtual Interface. Metal owns the values."""
 
 	def __init__(self, service: MetalRecordService) -> None:
 		self.service = service

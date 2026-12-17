@@ -16,6 +16,7 @@ from atlas.vm.core.models import MetalRecordCreateRequest
 
 if TYPE_CHECKING:
 	from atlas.metal_server.doctype.metal_server.metal_server import MetalServer
+	from atlas.vm.doctype.virtual_interface.virtual_interface import VirtualInterface
 	from atlas.vm.doctype.virtual_machine.virtual_machine import VirtualMachine
 
 CHANGE_LOCK_TIMEOUT_SECONDS = 10
@@ -35,9 +36,9 @@ class InsufficientHostCapacity(AtlasUserError):
 
 
 class MetalRecordService:
-	"""The Metal record of one Virtual Machine, its lifecycle and every Metal call."""
+	"""The Metal record of one Virtual Machine or Virtual Interface, its lifecycle and every Metal call."""
 
-	def __init__(self, document: VirtualMachine) -> None:
+	def __init__(self, document: VirtualMachine | VirtualInterface) -> None:
 		self.document = document
 
 	def get_information(self) -> MetalVirtualMachine | None:

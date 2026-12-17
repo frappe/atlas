@@ -79,7 +79,7 @@ class PublicIPNotFound(AtlasUserError):
 
 
 class PublicIPService:
-	"""Allocate public prefixes and reconcile the network of their Virtual Machine."""
+	"""Allocate public prefixes and reconcile the network of their Virtual Machine or Virtual Interface."""
 
 	@use_read_committed
 	def reserve(self, tenant_id: int, version: int) -> PublicIPAllocation:
@@ -123,9 +123,10 @@ class PublicIPService:
 			locked = self._automatic_allocation(record, version)
 		else:
 			locked = self._owned_reserved_allocation(selector, record.tenant_id, version)
-		if locked.status not in {"Available", "Reserved"} or locked.virtual_machine:
+		if locked.status not in {"Available", "Reserved"} or locked.attached_record:
 			raise PublicIPAllocationInUse(_("This public IP is not available."))
 		locked.begin_attach(
+			frappe.scrub(record.doctype),
 			cast(str, record.name),
 			cast(str, record.server),
 			record.tenant_id,
@@ -147,7 +148,9 @@ class PublicIPService:
 
 	def release(self, record: MetalRecordDocument) -> list[PublicIPAllocation]:
 		"""Set a detach intent for every public IP of a record that is going away."""
-		names = frappe.get_all("Public IP Allocation", filters={"virtual_machine": record.name}, pluck="name")
+		names = frappe.get_all(
+			"Public IP Allocation", filters={frappe.scrub(record.doctype): record.name}, pluck="name"
+		)
 		allocations = [frappe.get_doc("Public IP Allocation", name) for name in names]
 		for allocation in allocations:
 			allocation.begin_detach()
@@ -171,13 +174,15 @@ class PublicIPService:
 		return allocation.prefix.partition("/")[0]
 
 	def _get_filters(self, record: MetalRecordDocument, version: int) -> dict[str, str]:
-		return {"virtual_machine": cast(str, record.name), "version": str(version)}
+		return {frappe.scrub(record.doctype): cast(str, record.name), "version": str(version)}
 
 	def apply_intent(self, allocation: PublicIPAllocation, intent: AllocationIntent) -> None:
-		if not intent.virtual_machine or not intent.server:
-			raise ValueError("An allocation intent needs a VM and Metal Server")
+		if not intent.attached_record or not intent.server:
+			raise ValueError(
+				"An allocation intent needs a Virtual Machine or Virtual Interface and a Metal Server"
+			)
 		pool: PublicIPPool = frappe.get_doc("Public IP Pool", intent.pool)
-		record: MetalRecordDocument = frappe.get_doc("Virtual Machine", intent.virtual_machine)
+		record: MetalRecordDocument = frappe.get_doc(*intent.attached_record)
 		if intent.status == "Attaching":
 			if record.is_draft and not record.metal_service.get_information():
 				# The create request is still in flight. The pending reconciliation retries.
@@ -420,6 +425,7 @@ class PublicIPService:
 					"status": "Available",
 					"tenant_id": UNOWNED_TENANT_ID,
 					"virtual_machine": None,
+					"virtual_interface": None,
 					"server": None,
 				},
 				update_modified=False,
@@ -430,6 +436,7 @@ class PublicIPService:
 			"status": "Reserved" if is_reserved else "Available",
 			"tenant_id": current.tenant_id if is_reserved else UNOWNED_TENANT_ID,
 			"virtual_machine": None,
+			"virtual_interface": None,
 			"server": None,
 			"failure_message": None,
 		}

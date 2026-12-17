@@ -217,7 +217,9 @@ class MetalServer(Document):
 			frappe.throw(_("Metal Server {0} needs Disable CPU Template: {1}.").format(self.name, error))
 
 	def _validate_externally_managed(self) -> None:
-		"""Refuse to hand a host with VMs to a tenant."""
+		"""Refuse to hand a host with VMs to a tenant, or to take a host with Virtual Interfaces from one."""
+		if self.has_value_changed("is_externally_managed") or self.has_value_changed("managed_by_tenant_id"):
+			self._ensure_no_virtual_interface()
 		if not self.is_externally_managed or not self.has_value_changed("is_externally_managed"):
 			return
 
@@ -233,6 +235,11 @@ class MetalServer(Document):
 
 		if frappe.db.get_value("Virtual Machine", {"server": self.name}, for_update=True):
 			frappe.throw(_("Delete or migrate every Virtual Machine on {0} first.").format(self.name))
+
+	def _ensure_no_virtual_interface(self) -> None:
+		"""Refuse a change that takes the host from the tenant that runs processes on it."""
+		if frappe.db.get_value("Virtual Interface", {"server": self.name}, for_update=True):
+			frappe.throw(_("Delete every Virtual Interface on {0} first.").format(self.name))
 
 	def before_save(self) -> None:
 		"""Preserve synced host facts from the locked database row."""
@@ -366,6 +373,8 @@ class MetalServer(Document):
 
 		if frappe.db.exists("Virtual Machine", {"server": self.name}):
 			frappe.throw(_("Delete or migrate every Virtual Machine on {0} first.").format(self.name))
+		if frappe.db.exists("Virtual Interface", {"server": self.name}):
+			frappe.throw(_("Delete every Virtual Interface on {0} first.").format(self.name))
 
 		self.settings.server_provider_controller.delete_server(
 			self._provider_server_id(), self._provider_metadata(self.provider_metadata)

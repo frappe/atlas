@@ -15,6 +15,7 @@
   "is_reserved",
   "attachment_section",
   "virtual_machine",
+  "virtual_interface",
   "attachment_column",
   "server",
   "failure_section",
@@ -104,6 +105,15 @@
    "search_index": 1
   },
   {
+   "fieldname": "virtual_interface",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Virtual Interface",
+   "options": "Virtual Interface",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
    "fieldname": "attachment_column",
    "fieldtype": "Column Break"
   },
@@ -150,7 +160,7 @@
   }
  ],
  "links": [],
- "modified": "2026-10-23 17:00:00.000000",
+ "modified": "2026-12-05 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Metal Server",
  "name": "Public IP Allocation",
