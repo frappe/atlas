@@ -9,6 +9,9 @@ This file identifies code owners and rules that a code change must preserve. The
 | Code | Owns |
 | --- | --- |
 | `doctype/virtual_machine/` | VM identity, tenant permissions, and form actions. |
+| `core/metal_record_service.py` | Creation state, termination, change locks and every Metal call of a Virtual Machine. |
+| `core/virtual_network.py` | Every network change, as `document.network`. `update` validates a user change and takes the lock. `write` sends values under a lock that the caller holds. |
+| `core/metal_record_document.py` and `public/js/metal_record_form.js` | Form fields and actions that do not need a guest. |
 | `core/vm_service.py` | Changes that span an Atlas record and a Metal host. |
 | `core/reconciliation.py` | Draft and termination checks after an uncertain Metal result. |
 | `core/vm_sleep.py` | Scheduled idle-threshold checks, offload requests, and recovery URL refresh. |

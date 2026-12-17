@@ -543,7 +543,7 @@
           },
           "ipv4_internet_access": {
             "default": true,
-            "description": "Reach the IPv4 internet through host NAT. A public IPv4 address needs it. Without it and without a public IPv6 address, the VM reaches only the mesh.",
+            "description": "Reach the IPv4 internet through host NAT. A public IPv4 address needs it. Without it and without a public IPv6 address, only the mesh is reachable.",
             "title": "Ipv4 Internet Access",
             "type": "boolean"
           },
@@ -555,7 +555,7 @@
           },
           "is_privileged": {
             "default": false,
-            "description": "Whether the guest can reach every tenant through the mesh.",
+            "description": "Reach every tenant through the mesh. Only tenant 0 can set it.",
             "title": "Is Privileged",
             "type": "boolean"
           },

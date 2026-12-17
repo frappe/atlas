@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import asdict
 from datetime import datetime
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Self
 from zoneinfo import ZoneInfo
 
 import frappe
@@ -54,6 +54,7 @@ if TYPE_CHECKING:
 	)
 	from atlas.operations.doctype.investigation.investigation import Investigation
 	from atlas.vm.core.metal_models import MetalVirtualMachine, MetalVirtualMachineMetrics
+	from atlas.vm.core.metal_record_document import MetalRecordDocument
 	from atlas.vm.doctype.virtual_machine.virtual_machine import VirtualMachine
 	from atlas.vm.doctype.virtual_machine_image.virtual_machine_image import VirtualMachineImage
 
@@ -558,7 +559,53 @@ AffinityAnyOfPayload.model_rebuild()
 AffinityAllOfPayload.model_rebuild()
 
 
-class CreateVirtualMachinePayload(StrictModel):
+class MetalRecordCreatePayload(StrictModel):
+	"""The create values that do not need a guest."""
+
+	public_ipv4: str | None = Field(default=None, description="Reserved public IPv4 allocation ID, or null.")
+	public_ipv6: str | None = Field(default=None, description="Reserved public IPv6 allocation ID, or null.")
+	ipv4_internet_access: bool = Field(
+		default=True,
+		description="Reach the IPv4 internet through host NAT. A public IPv4 address needs it. Without it and without a public IPv6 address, only the mesh is reachable.",
+	)
+	is_privileged: bool = Field(
+		default=False, description="Reach every tenant through the mesh. Only tenant 0 can set it."
+	)
+	is_termination_protected: bool = Field(default=False, description="Whether deletion is blocked.")
+	private_network_throughput_mibps: int = Field(
+		default=0, ge=0, description="Private network throughput limit in MiB/s. Zero removes the limit."
+	)
+	public_network_throughput_mibps: int = Field(
+		default=0, ge=0, description="Public network throughput limit in MiB/s. Zero removes the limit."
+	)
+	firewall: FirewallPayload = Field(
+		default_factory=FirewallPayload, description="Desired firewall configuration."
+	)
+	tags: TagMap = Field(default_factory=dict)
+
+	@model_validator(mode="after")
+	def validate_ipv4_internet_access(self) -> Self:
+		if self.public_ipv4 and not self.ipv4_internet_access:
+			raise ValueError("A public IPv4 address needs ipv4_internet_access.")
+		return self
+
+	@property
+	def shared_values(self) -> dict[str, Any]:
+		"""Return the values of MetalRecordCreateRequest."""
+		return {
+			"is_privileged": self.is_privileged,
+			"is_termination_protected": self.is_termination_protected,
+			"routes": DEFAULT_ROUTES if self.ipv4_internet_access else (),
+			"private_network_throughput_mibps": self.private_network_throughput_mibps,
+			"public_network_throughput_mibps": self.public_network_throughput_mibps,
+			"firewall": FirewallConfiguration.from_value(self.firewall.model_dump()),
+			"public_ipv4": self.public_ipv4,
+			"public_ipv6": self.public_ipv6,
+			"tags": self.tags,
+		}
+
+
+class CreateVirtualMachinePayload(MetalRecordCreatePayload):
 	"""Values that create one virtual machine."""
 
 	image_id: str = Field(min_length=1, description="Image used to create the virtual machine.")
@@ -573,16 +620,6 @@ class CreateVirtualMachinePayload(StrictModel):
 	ssh_keys: list[str] = Field(default_factory=list, description="Authorized SSH public keys.")
 	user_data: str = Field(default="", description="Cloud-init user data supplied to the guest.")
 	metadata: dict[str, str] = Field(default_factory=dict, description="Custom guest metadata.")
-	public_ipv4: str | None = Field(default=None, description="Reserved public IPv4 allocation ID, or null.")
-	public_ipv6: str | None = Field(default=None, description="Reserved public IPv6 allocation ID, or null.")
-	ipv4_internet_access: bool = Field(
-		default=True,
-		description="Reach the IPv4 internet through host NAT. A public IPv4 address needs it. Without it and without a public IPv6 address, the VM reaches only the mesh.",
-	)
-	is_privileged: bool = Field(
-		default=False, description="Whether the guest can reach every tenant through the mesh."
-	)
-	is_termination_protected: bool = Field(default=False, description="Whether deletion is blocked.")
 	sleep_after_idle_seconds: int = Field(
 		default=0, ge=0, le=9_223_372_036, description="Idle time before automatic stop. Zero disables it."
 	)
@@ -617,26 +654,10 @@ class CreateVirtualMachinePayload(StrictModel):
 		default=0, ge=0, description="Disk throughput limit in MiB/s. Zero removes the limit."
 	)
 	disk_iops: int = Field(default=0, ge=0, description="Disk IOPS limit. Zero removes the limit.")
-	private_network_throughput_mibps: int = Field(
-		default=0, ge=0, description="Private network throughput limit in MiB/s. Zero removes the limit."
-	)
-	public_network_throughput_mibps: int = Field(
-		default=0, ge=0, description="Public network throughput limit in MiB/s. Zero removes the limit."
-	)
-	firewall: FirewallPayload = Field(
-		default_factory=FirewallPayload, description="Desired firewall configuration."
-	)
-	tags: TagMap = Field(default_factory=dict)
 	placement_rules: list[AffinityNodePayload] = Field(
 		default_factory=list,
 		description="Rules that limit the Metal Servers for the virtual machine. Every listed rule or group must hold. Placement uses only the hosts that meet them.",
 	)
-
-	@model_validator(mode="after")
-	def validate_ipv4_internet_access(self) -> CreateVirtualMachinePayload:
-		if self.public_ipv4 and not self.ipv4_internet_access:
-			raise ValueError("A public IPv4 address needs ipv4_internet_access.")
-		return self
 
 	@model_validator(mode="after")
 	def validate_placement_rules(self) -> CreateVirtualMachinePayload:
@@ -677,22 +698,14 @@ class CreateVirtualMachinePayload(StrictModel):
 			ssh_keys=tuple(self.ssh_keys),
 			user_data=self.user_data,
 			metadata=self.metadata,
-			routes=DEFAULT_ROUTES if self.ipv4_internet_access else (),
-			is_privileged=self.is_privileged,
-			is_termination_protected=self.is_termination_protected,
 			sleep_after_idle_seconds=self.sleep_after_idle_seconds,
 			deep_sleep_after_idle_seconds=self.deep_sleep_after_idle_seconds,
 			coma_after_idle_seconds=self.coma_after_idle_seconds,
 			burst=self.cpu_burst,
 			disk_throughput_mibps=self.disk_throughput_mibps,
 			disk_iops=self.disk_iops,
-			private_network_throughput_mibps=self.private_network_throughput_mibps,
-			public_network_throughput_mibps=self.public_network_throughput_mibps,
-			firewall=FirewallConfiguration.from_value(self.firewall.model_dump()),
-			public_ipv4=self.public_ipv4,
-			public_ipv6=self.public_ipv6,
-			tags=self.tags,
 			placement_rules=AffinityRules.from_value([node.model_dump() for node in self.placement_rules]),
+			**self.shared_values,
 		)
 
 
@@ -1042,6 +1055,41 @@ class VirtualMachineNetwork(BaseModel):
 	)
 	firewall: FirewallResponse = Field(description="Desired firewall configuration.")
 
+	@classmethod
+	def from_metal(
+		cls, record: MetalRecordDocument, information: MetalVirtualMachine | None
+	) -> VirtualMachineNetwork:
+		"""Build the network of a record from the live Metal state."""
+		public_ipv6 = record.public_ipv6 or None
+		if information is None:
+			return cls(
+				ipv4_internet_access=False,
+				public_ipv4=None,
+				public_ipv6=public_ipv6,
+				mesh_ipv6=None,
+				mac=None,
+				private_network_throughput_mibps=0,
+				public_network_throughput_mibps=0,
+				wireguard_gateway_access=False,
+				firewall=FirewallResponse.model_validate({"enabled": False, "inbound": [], "outbound": []}),
+			)
+
+		network = information.desired.network
+		return cls(
+			ipv4_internet_access=any(
+				route.destination == IPV4_INTERNET_DESTINATION and route.is_via_host
+				for route in network.routes
+			),
+			public_ipv4=network.public_ipv4 or None,
+			public_ipv6=public_ipv6,
+			mesh_ipv6=network.wireguard_mesh_ipv6 or None,
+			mac=information.observed.network.mac or None,
+			private_network_throughput_mibps=network.private_network_throughput_mibps,
+			public_network_throughput_mibps=network.public_network_throughput_mibps,
+			wireguard_gateway_access=network.is_accessible_via_wireguard_gateway,
+			firewall=FirewallResponse.model_validate(network.firewall.as_dict()),
+		)
+
 
 class VirtualMachineGuest(BaseModel):
 	"""The guest configuration of one virtual machine."""
@@ -1172,34 +1220,7 @@ class VirtualMachineDetailResponse(BaseModel):
 				iops=desired.disk.iops if desired else 0,
 				used_mib=observed.disk.used_mib if observed else None,
 			),
-			network=VirtualMachineNetwork(
-				ipv4_internet_access=bool(desired)
-				and any(
-					route.destination == IPV4_INTERNET_DESTINATION and route.is_via_host
-					for route in desired.network.routes
-				),
-				public_ipv4=desired.network.public_ipv4 or None if desired else None,
-				public_ipv6=virtual_machine.public_ipv6 or None,
-				mesh_ipv6=desired.network.wireguard_mesh_ipv6 or None if desired else None,
-				mac=observed.network.mac or None if observed else None,
-				private_network_throughput_mibps=(
-					desired.network.private_network_throughput_mibps if desired else 0
-				),
-				public_network_throughput_mibps=(
-					desired.network.public_network_throughput_mibps if desired else 0
-				),
-				wireguard_gateway_access=bool(desired)
-				and desired.network.is_accessible_via_wireguard_gateway,
-				firewall=FirewallResponse.model_validate(
-					desired.network.firewall.as_dict()
-					if desired
-					else {
-						"enabled": False,
-						"inbound": [],
-						"outbound": [],
-					}
-				),
-			),
+			network=VirtualMachineNetwork.from_metal(virtual_machine, information),
 			guest=VirtualMachineGuest(
 				hostname=desired.guest.hostname or None if desired else None,
 				ssh_keys=list(desired.guest.ssh_keys) if desired else [],

@@ -7,7 +7,15 @@ import atlas.metal_server.core.public_ip_service as service_module
 from atlas.metal_server.core.public_ip_service import PublicIPService
 from atlas.vm.core.metal_client import MetalClient
 from atlas.vm.core.models import Route
+from atlas.vm.core.virtual_network import VirtualNetwork
 from atlas.vm.core.vm_service import VirtualMachineService
+
+
+def virtual_machine_record(**values) -> SimpleNamespace:
+	virtual_machine = SimpleNamespace(doctype="Virtual Machine", **values)
+	virtual_machine.metal_service = VirtualMachineService(virtual_machine)
+	virtual_machine.network = VirtualNetwork(virtual_machine.metal_service)
+	return virtual_machine
 
 
 def pool(name: str, gateway: str):
@@ -117,7 +125,7 @@ class TestAllocationAssignment(UnitTestCase):
 		get_doc.assert_called_once_with("Public IP Allocation", "allocation-1", for_update=True)
 
 	def test_attach_locks_the_vm_before_checking_existing_allocations(self) -> None:
-		virtual_machine = SimpleNamespace(
+		virtual_machine = virtual_machine_record(
 			name="vm-1",
 			is_draft=False,
 			tenant_id=7,
@@ -143,7 +151,7 @@ class TestAllocationAssignment(UnitTestCase):
 		with (
 			patch.object(service_module.frappe, "get_doc", side_effect=get_doc),
 			patch.object(service_module.frappe.db, "get_value", return_value=None),
-			patch.object(VirtualMachineService, "get_routes", return_value=[Route("0.0.0.0/0", "host")]),
+			patch.object(VirtualNetwork, "get_routes", return_value=[Route("0.0.0.0/0", "host")]),
 		):
 			result = PublicIPService().attach(virtual_machine, 4, allocation.name)
 
@@ -151,12 +159,12 @@ class TestAllocationAssignment(UnitTestCase):
 		allocation.begin_attach.assert_called_once_with("vm-1", "metal-1", 7)
 
 	def test_ipv4_attach_needs_ipv4_internet_access(self) -> None:
-		virtual_machine = SimpleNamespace(
+		virtual_machine = virtual_machine_record(
 			name="vm-1", is_draft=False, ensure_not_migrating=Mock(), validate_network_change=Mock()
 		)
 		with (
 			patch.object(service_module.frappe, "get_doc", return_value=virtual_machine),
-			patch.object(VirtualMachineService, "get_routes", return_value=[]),
+			patch.object(VirtualNetwork, "get_routes", return_value=[]),
 			self.assertRaises(service_module.IPv4InternetAccessRequired),
 		):
 			PublicIPService().attach(virtual_machine, 4, "auto")
@@ -176,40 +184,44 @@ class TestRouteAttachment(UnitTestCase):
 		router = SimpleNamespace(wireguard_mesh_ipv6="fdaa:1::1")
 		with (
 			patch.object(service_module.frappe, "get_doc", return_value=router),
-			patch.object(VirtualMachineService, "get_routes", return_value=routes),
-			patch.object(VirtualMachineService, "update_network") as update_network,
+			patch.object(VirtualNetwork, "get_routes", return_value=routes),
+			patch.object(VirtualNetwork, "write") as write,
 		):
-			PublicIPService()._apply_attach(public_pool, SimpleNamespace(name="vm-1"), prefix, "metal-1")
-		return update_network
+			PublicIPService()._apply_attach(
+				public_pool, virtual_machine_record(name="vm-1"), prefix, "metal-1"
+			)
+		return write
 
 	def detach(self, public_pool, routes: list[Route], information: object = True) -> MagicMock:
 		with (
 			patch.object(VirtualMachineService, "get_information", return_value=information),
-			patch.object(VirtualMachineService, "get_routes", return_value=routes),
-			patch.object(VirtualMachineService, "update_network") as update_network,
+			patch.object(VirtualNetwork, "get_routes", return_value=routes),
+			patch.object(VirtualNetwork, "write") as write,
 		):
-			PublicIPService()._apply_detach(public_pool, SimpleNamespace(name="vm-1", is_terminating=0))
-		return update_network
+			PublicIPService()._apply_detach(
+				public_pool, virtual_machine_record(name="vm-1", is_terminating=0)
+			)
+		return write
 
 	def test_attach_waits_out_a_metal_request_of_another_network_change(self) -> None:
-		with patch("atlas.vm.core.vm_service.filelock") as filelock:
+		with patch("atlas.vm.core.metal_record_service.filelock") as filelock:
 			self.attach(direct_pool("6"), "2001:db8::1/128", [])
 
 		self.assertGreater(filelock.call_args.kwargs["timeout"], MetalClient.timeout_seconds[1])
 
 	def test_routed_attach_replaces_the_internet_route_and_keeps_other_routes(self) -> None:
-		update_network = self.attach(
+		write = self.attach(
 			pool("pool-1", "router-1"), "2001:db8::1/128", [UNRELATED_ROUTE, Route("2000::/3", "fdaa:1::9")]
 		)
 
-		update_network.assert_called_once_with(
+		write.assert_called_once_with(
 			{"routes": [UNRELATED_ROUTE.as_dict(), {"destination": "2000::/3", "via": "fdaa:1::1"}]}
 		)
 
 	def test_direct_ipv6_attach_sets_the_address_and_its_host_route(self) -> None:
-		update_network = self.attach(direct_pool("6"), "2001:db8::7/128", [UNRELATED_ROUTE])
+		write = self.attach(direct_pool("6"), "2001:db8::7/128", [UNRELATED_ROUTE])
 
-		update_network.assert_called_once_with(
+		write.assert_called_once_with(
 			{
 				"public_ipv6": "2001:db8::7/128",
 				"routes": [UNRELATED_ROUTE.as_dict(), {"destination": "2000::/3", "via": "host"}],
@@ -217,36 +229,38 @@ class TestRouteAttachment(UnitTestCase):
 		)
 
 	def test_direct_ipv4_attach_sets_the_address_and_its_host_route(self) -> None:
-		update_network = self.attach(direct_pool("4"), "203.0.113.7/32", [])
+		write = self.attach(direct_pool("4"), "203.0.113.7/32", [])
 
-		update_network.assert_called_once_with(
+		write.assert_called_once_with(
 			{"public_ipv4": "203.0.113.7", "routes": [{"destination": "0.0.0.0/0", "via": "host"}]}
 		)
 
 	def test_routed_detach_removes_only_the_internet_route(self) -> None:
-		update_network = self.detach(
-			pool("pool-1", "router-1"), [UNRELATED_ROUTE, Route("2000::/3", "fdaa:1::1")]
-		)
+		write = self.detach(pool("pool-1", "router-1"), [UNRELATED_ROUTE, Route("2000::/3", "fdaa:1::1")])
 
-		update_network.assert_called_once_with({"routes": [UNRELATED_ROUTE.as_dict()]})
+		write.assert_called_once_with({"routes": [UNRELATED_ROUTE.as_dict()]})
 
 	def test_direct_ipv6_detach_removes_the_address_and_its_host_route(self) -> None:
-		update_network = self.detach(direct_pool("6"), [UNRELATED_ROUTE, Route("2000::/3", "host")])
+		write = self.detach(direct_pool("6"), [UNRELATED_ROUTE, Route("2000::/3", "host")])
 
-		update_network.assert_called_once_with({"public_ipv6": "", "routes": [UNRELATED_ROUTE.as_dict()]})
+		write.assert_called_once_with({"public_ipv6": "", "routes": [UNRELATED_ROUTE.as_dict()]})
 
 	def test_detach_skips_a_vm_that_metal_does_not_hold(self) -> None:
-		update_network = self.detach(direct_pool("6"), [], information=None)
+		write = self.detach(direct_pool("6"), [], information=None)
 
-		update_network.assert_not_called()
+		write.assert_not_called()
 
 
 class TestIntentApplication(UnitTestCase):
 	def test_attach_waits_while_metal_has_not_created_the_draft(self) -> None:
 		intent = SimpleNamespace(
-			status="Attaching", virtual_machine="vm-1", server="metal-1", pool="pool-1", version=1
+			status="Attaching",
+			virtual_machine="vm-1",
+			server="metal-1",
+			pool="pool-1",
+			version=1,
 		)
-		draft = SimpleNamespace(name="vm-1", is_draft=1)
+		draft = virtual_machine_record(name="vm-1", is_draft=1)
 		with (
 			patch.object(service_module.frappe, "get_doc", side_effect=[direct_pool("6"), draft]),
 			patch.object(VirtualMachineService, "get_information", return_value=None),
