@@ -81,6 +81,16 @@ else
 	apt install -y -qq zfsutils-linux
 fi
 
+step "install the TPM library"
+# systemd loads this library at run time. Without it, systemd-creds reports no usable TPM.
+if dpkg -s libtss2-rc0t64 >/dev/null 2>&1; then
+	skip "libtss2-rc0t64"
+else
+	export DEBIAN_FRONTEND=noninteractive
+	apt update -qq
+	apt install -y -qq --no-install-recommends libtss2-rc0t64
+fi
+
 
 # is_empty_storage_pool_device checks the device immediately before ZFS can overwrite it.
 is_empty_storage_pool_device() {
