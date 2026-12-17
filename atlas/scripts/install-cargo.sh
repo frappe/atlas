@@ -33,6 +33,8 @@ ATLAS_TENANT_ID="${ATLAS_TENANT_ID:-}" # the tenant every Atlas call of this hos
 PROXY_URL="${PROXY_URL:-}" # Proxy control API URL for this region
 PROXY_TOKEN="${PROXY_TOKEN:-}" # restricted token for the Proxy control API
 WILDCARD_DOMAIN="${WILDCARD_DOMAIN:-}"
+# Optional: Cargo needs it before it issues a service certificate.
+LETSENCRYPT_EMAIL="${LETSENCRYPT_EMAIL:-}"
 # Site config, not a Cargo Settings field: Cargo reads it to build its storage cluster on
 # first boot. JSON with storage_node_count, replication_factor, and a gateway and storage
 # block of cpu, ram_gb and disk_gb.
@@ -113,7 +115,7 @@ q_cluster_config=$(printf '%q' "$DEFAULT_STORAGE_CLUSTER_CONFIG")
 q_telemetry_config=$(printf '%q' "$DEFAULT_TELEMETRY_CONFIG")
 # The install hook reads these, so they are quoted once and exported into that one command.
 enrolment=""
-for name in $ENROLMENT_VARS; do
+for name in $ENROLMENT_VARS LETSENCRYPT_EMAIL; do
 	enrolment="$enrolment $name=$(printf '%q' "${!name}")"
 done
 

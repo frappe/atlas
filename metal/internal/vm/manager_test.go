@@ -36,11 +36,14 @@ type fakeRuntime struct {
 	diskLimitMiBps int
 	cpuLimit       int
 	cpuLimitSets   int
-	inspectError   error
-	onInspect      func()
-	onRestore      func()
-	restoreError   error
-	installError   error
+	// cpuPins is each unit's CPU pin, and cpuPinWrites the VM of each pin write, in order.
+	cpuPins      map[string][]int
+	cpuPinWrites []string
+	inspectError error
+	onInspect    func()
+	onRestore    func()
+	restoreError error
+	installError error
 	// restoreFailureState is the state a failed saved-state restore leaves behind.
 	restoreFailureState State
 	saveError           error
@@ -260,6 +263,19 @@ func (runtime *fakeRuntime) SetCPULimit(_ context.Context, _ RuntimeMachine, mil
 	return nil
 }
 
+func (runtime *fakeRuntime) CPUPin(_ context.Context, identifier string) ([]int, error) {
+	return runtime.cpuPins[identifier], nil
+}
+
+func (runtime *fakeRuntime) SetCPUPin(_ context.Context, identifier string, cpus []int) error {
+	if runtime.cpuPins == nil {
+		runtime.cpuPins = map[string][]int{}
+	}
+	runtime.cpuPins[identifier] = cpus
+	runtime.cpuPinWrites = append(runtime.cpuPinWrites, identifier)
+	return nil
+}
+
 type fakeNetwork struct {
 	ensures  int
 	releases int
@@ -281,10 +297,21 @@ type fakeStorage struct {
 	releases     int
 	releaseError error
 	onDiskUsage  func()
+	imports      int
+	onImport     func()
+	importError  error
 }
 
 func (storage *fakeStorage) HasDisk(context.Context, string) (bool, error) {
 	return storage.hasDisk, nil
+}
+
+func (storage *fakeStorage) EnsureImage(context.Context, Image) error {
+	storage.imports++
+	if storage.onImport != nil {
+		storage.onImport()
+	}
+	return storage.importError
 }
 
 func (storage *fakeStorage) DiskUsage(context.Context, string) (DiskUsage, error) {

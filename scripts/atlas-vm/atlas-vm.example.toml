@@ -72,6 +72,15 @@ secret_access_key = "change-me"
 access_key_id = "change-me"
 secret_access_key = "change-me"
 
+# An asymmetric RSA_4096 KMS key that encrypts the data key of each host. The
+# access key needs kms:Decrypt on it. kms_public_key is the Base64 output of
+# aws kms get-public-key --key-id <arn> --query PublicKey --output text.
+[atlas.disk_encryption]
+kms_key_arn = "arn:aws:kms:eu-west-1:123456789012:key/change-me"
+kms_public_key = "change-me"
+access_key_id = "change-me"
+secret_access_key = "change-me"
+
 [atlas.letsencrypt]
 email = "ops@example.com"
 staging = false
@@ -79,13 +88,17 @@ auto_renew = true
 
 # The guest images the VM builds after setup. Give one [[image]] table for each
 # variant. Every image is published as a site file, which is the only storage
-# that works during bootstrap. A minimal image needs Ubuntu 24.04.
+# that works during bootstrap. A minimal image needs Ubuntu 24.04. The Cargo
+# telemetry server (Datum) needs Ubuntu 26.04.
 [[image]]
 version = "24.04"
 
 [[image]]
 version = "24.04"
 minimal = true
+
+[[image]]
+version = "26.04"
 
 # [[image]]
 # version = "22.04"

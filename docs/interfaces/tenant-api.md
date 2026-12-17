@@ -8,7 +8,7 @@ This page covers tenant scope and response conventions. [Signing keys and tokens
 
 Send service credentials as `Authorization: Bearer <token>`. A System Manager session can also use the API.
 
-The authentication hook validates identity and allowed paths before route execution. Frappe permissions restrict record access. Guests can read only the API docs and public key set. Realtime consoles use their own token.
+The authentication hook validates identity and allowed paths before route execution. Frappe permissions restrict record access. Guests can read only the API docs and public key set, and call `/api/method/ping` for uptime checks. Realtime consoles use their own token.
 
 ## Tenant scope
 

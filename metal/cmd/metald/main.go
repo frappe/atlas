@@ -26,6 +26,7 @@ import (
 	"github.com/frappe/atlas/metal/internal/console"
 	"github.com/frappe/atlas/metal/internal/firecracker"
 	"github.com/frappe/atlas/metal/internal/host"
+	"github.com/frappe/atlas/metal/internal/host/topology"
 	"github.com/frappe/atlas/metal/internal/metrics"
 	"github.com/frappe/atlas/metal/internal/network"
 	traffic "github.com/frappe/atlas/metal/internal/network/traffic"
@@ -33,9 +34,11 @@ import (
 	platform "github.com/frappe/atlas/metal/internal/platform"
 	"github.com/frappe/atlas/metal/internal/reconciler"
 	"github.com/frappe/atlas/metal/internal/storage"
+	"github.com/frappe/atlas/metal/internal/storage/encryption"
 	"github.com/frappe/atlas/metal/internal/telemetry"
 	"github.com/frappe/atlas/metal/internal/vm"
 	"github.com/frappe/atlas/metal/internal/vm/migration"
+	"github.com/frappe/atlas/metal/internal/vm/pinning"
 )
 
 const (
@@ -43,6 +46,12 @@ const (
 	meshSetupTimeout       = 2 * time.Minute
 	imageReconcileInterval = time.Hour
 	guestCheckInterval     = time.Minute
+
+	// topologyRetryDelay lets a passing sysfs change, such as a CPU coming online, finish.
+	topologyRetryDelay = time.Second
+
+	// cpuPinningInterval is how often metald pins every VM again. Every start pins every VM too.
+	cpuPinningInterval = time.Minute
 )
 
 //	@title			Metal API
@@ -91,6 +100,9 @@ func main() {
 	}
 	if err == nil {
 		err = serve(options, logger)
+	}
+	if errors.Is(err, errDataUnlocked) {
+		os.Exit(1)
 	}
 	if err != nil {
 		logger.Error("metald stopped", "error", err)
@@ -178,6 +190,37 @@ func connectMesh(options options) (*network.Mesh, error) {
 	return mesh, nil
 }
 
+// readTopology reads the host topology, and tries once more after a failure.
+func readTopology(logger *slog.Logger) (topology.Topology, error) {
+	hostTopology, err := topology.Read("/sys")
+	if err == nil {
+		return hostTopology, nil
+	}
+
+	logger.Warn("could not read the host topology; trying again", "error", err)
+	time.Sleep(topologyRetryDelay)
+
+	return topology.Read("/sys")
+}
+
+// cpuPinningConfig returns the CPU pinning config, or nil when CPU pinning is off or has no topology.
+func cpuPinningConfig(options options, hostTopology topology.Topology, topologyError error, logger *slog.Logger) *vm.CPUPinningConfig {
+	if !options.isCPUPinningEnabled {
+		return nil
+	}
+	if topologyError != nil {
+		logger.Warn("CPU pinning is off: the host topology is unavailable", "error", topologyError)
+		return nil
+	}
+
+	return &vm.CPUPinningConfig{
+		Strategy:              pinning.Greedy{},
+		Topology:              hostTopology,
+		ReservedCPUMillicores: options.capacity.CPUMillicores,
+		ReservedMemoryMiB:     options.capacity.MemoryMiB,
+	}
+}
+
 // wireGuardStatePath holds the managed WireGuard peer state under base_dir.
 func wireGuardStatePath(options options) string {
 	return filepath.Join(options.baseDir, "wireguard-peers.json")
@@ -254,6 +297,16 @@ func serve(options options, logger *slog.Logger) (serveError error) {
 		return fmt.Errorf("listen for Metal coordination on %s: %w", options.coordinationListen, err)
 	}
 
+	// Locked data holds the VM records and disks, so nothing else starts before the unlock.
+	keystore := encryption.NewKeystore(context.Background(), options.pool, logger)
+	isLocked, err := unlockDataWithTPM(context.Background(), keystore, logger)
+	if err != nil {
+		return fmt.Errorf("check the data encryption: %w", err)
+	}
+	if isLocked {
+		return serveUntilUnlocked(logger, keystore, descriptorStore, tlsConfigurations, listener, coordinationListener)
+	}
+
 	// Connect required host services.
 	var mesh *network.Mesh
 	if options.mesh.enabled {
@@ -268,6 +321,12 @@ func serve(options options, logger *slog.Logger) (serveError error) {
 	// Patches change state from an older metald, so they run before anything reads it.
 	if err := patches.Run(options.baseDir, logger); err != nil {
 		return err
+	}
+	hostTopology, topologyError := readTopology(logger)
+	if topologyError != nil {
+		logger.Warn("metald starts without the host topology", "error", topologyError)
+	} else {
+		logger.Info("read the host topology", "topology", hostTopology)
 	}
 	units, err := platform.Connect(context.Background())
 	if err != nil {
@@ -334,9 +393,11 @@ func serve(options options, logger *slog.Logger) (serveError error) {
 	}
 	// The host service needs the VM manager, so the wake check reads it after both exist.
 	var hostService *host.Service
+	cpuPinning := cpuPinningConfig(options, hostTopology, topologyError, logger)
 	virtualMachineManager, err := vm.NewManager(
 		vm.ManagerConfig{
 			MachinesDirectory: options.cfg.MachinesDir,
+			CPUPinning:        cpuPinning,
 		},
 		vm.ManagerDependencies{
 			Runtime:   virtualMachineRuntime,
@@ -379,6 +440,13 @@ func serve(options options, logger *slog.Logger) (serveError error) {
 	guestChecker := reconciler.NewGuestChecker(virtualMachineManager, guestCheckInterval, registry, logger)
 	// CPU burst limits follow the 10-second metrics samples that their averages use.
 	cpuBurstLimiter := reconciler.NewCPUBurstLimiter(virtualMachineManager, metrics.SampleInterval, registry, logger)
+	var cpuPinningReconciler *reconciler.CPUPinningReconciler
+	if cpuPinning != nil {
+		virtualMachineRuntime.SetCPUPinner(virtualMachineManager)
+		cpuPinningReconciler = reconciler.NewCPUPinningReconciler(virtualMachineManager, cpuPinningInterval, registry, logger)
+	} else if err := virtualMachineManager.ClearCPUPins(daemonContext, hostTopology.CPUs()); err != nil {
+		logger.Warn("could not clear CPU pins", "error", err)
+	}
 	imageReconciler := reconciler.NewImageReconciler(
 		stores.Images,
 		stores.Snapshots,
@@ -419,6 +487,7 @@ func serve(options options, logger *slog.Logger) (serveError error) {
 	if compatibilityError != nil {
 		logger.WarnContext(daemonContext, "Host compatibility probe failed", "error", compatibilityError)
 	} else {
+		compatibility.HasTPM = keystore.HasTPM()
 		hostDependencies.Compatibility = &compatibility
 	}
 	// A nil *network.Mesh in the interface would not compare equal to nil.
@@ -506,6 +575,9 @@ func serve(options options, logger *slog.Logger) (serveError error) {
 	daemon.StartWorker(migrationReconciler.Run)
 	daemon.StartWorker(metricsSampler.Run)
 	daemon.StartWorker(cpuBurstLimiter.Run)
+	if cpuPinningReconciler != nil {
+		daemon.StartWorker(cpuPinningReconciler.Run)
+	}
 	daemon.StartWorker(newTelemetryPusher(options, logger, registry, units, versions, telemetrySources{
 		virtualMachines: virtualMachineManager, migrations: migrationManager, runtime: virtualMachineRuntime,
 		wireGuard: wireGuardManager,

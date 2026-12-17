@@ -21,6 +21,7 @@ flowchart LR
 | `<pool>/vms/<vm-id>` | One VM disk clone. The VM ID matches `machines/<vm-id>`. |
 | `<pool>/staging/<snapshot-id>` | Read-only image or sleep disk upload source. |
 | `<pool>/warm/<key>@ready` | Warm boot disk for one image and exact VM shape. |
+| `<pool>/data` | File system mounted at `/var/lib/metal/data` on a new host. It holds the VM records, kernels and image files, so [disk encryption](disk-encryption.md) covers them. |
 | `<pool>/state` | File system mounted at `/var/lib/metal`. Downloads, warm memory, and saved state use pool space, not the root disk. |
 
 ## Files on the host
@@ -35,6 +36,8 @@ Metal keeps VM records, image files, and staging under `/var/lib/metal`. The [ho
 4. Grow the clone if the requested disk is larger.
 
 Metal never shrinks a disk. Different content under an existing image reference conflicts.
+
+Before the first boot of a VM, the reconciler does steps 1 and 2 before it takes the VM operation lock. An import can take minutes. During that time, API changes to the VM, such as a network change, do not wait.
 
 ## Snapshots and warm artifacts
 

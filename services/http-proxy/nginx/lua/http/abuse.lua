@@ -1,0 +1,206 @@
+local cjson = require("cjson.safe")
+local limit_req = require("resty.limit.req")
+local persist = require("persist")
+
+local TICK_SECONDS = 10
+-- A count of a tick that roll() missed expires.
+local COUNT_TTL_SECONDS = 4 * TICK_SECONDS
+-- Two minutes of buckets, so a late poll from the control daemon still finds every tick.
+local BUCKET_TTL_SECONDS = 120
+-- A throttled client goes through a leaky bucket of 20 requests a second with a burst of 40.
+local THROTTLE_SECONDS = 600
+local THROTTLE_RATE = 20
+local THROTTLE_BURST = 40
+
+local blocked = ngx.shared.abuse_blocked
+local throttled = ngx.shared.abuse_throttled
+local limiter = assert(limit_req.new("abuse_throttle_limiter", THROTTLE_RATE, THROTTLE_BURST))
+local counts = ngx.shared.abuse_counts
+local buckets = ngx.shared.abuse_buckets
+
+local abuse = {}
+
+abuse.blocks = persist.new(blocked, "/var/lib/nginx/blocked.json")
+
+-- One IPv6 client usually holds a complete /64, so the key covers the prefix.
+function abuse.get_client_key()
+	local address = ngx.var.binary_remote_addr
+	if #address == 4 then
+		return ngx.var.remote_addr
+	end
+
+	local hextets = {}
+	for index = 1, 4 do
+		local high, low = address:byte(index * 2 - 1, index * 2)
+		hextets[index] = string.format("%x", high * 256 + low)
+	end
+	return table.concat(hextets, ":") .. "::/64"
+end
+
+function abuse.is_blocked()
+	return blocked:get(abuse.get_client_key()) ~= nil
+end
+
+function abuse.reject()
+	ngx.status = ngx.HTTP_FORBIDDEN
+	ngx.header["Content-Type"] = "text/plain; charset=utf-8"
+	ngx.print("Blocked. Contact support.\n")
+	return ngx.exit(ngx.HTTP_FORBIDDEN)
+end
+
+-- The control daemon replicates each block to every node and writes blocked.json.
+function abuse.block(key, reason)
+	local ok, err, forcible = blocked:set(key, reason)
+	if not ok then
+		return false, err
+	end
+	if forcible then
+		ngx.log(ngx.WARN, "abuse: the blocked dictionary is full, an older block was removed")
+	end
+	return true
+end
+
+function abuse.unblock(key)
+	blocked:delete(key)
+	abuse.forget(key)
+end
+
+-- Replace all blocks with a cluster snapshot. A full dictionary drops the oldest blocks, like a new block does,
+-- so a snapshot that is larger than the dictionary still installs.
+function abuse.replace_blocks(desired)
+	for _, key in ipairs(blocked:get_keys(0)) do
+		if desired[key] == nil then
+			abuse.unblock(key)
+		end
+	end
+	for key, reason in pairs(desired) do
+		local ok, err = abuse.block(key, reason)
+		if not ok then
+			return false, err
+		end
+	end
+	return true
+end
+
+-- Remove the events of a client from the counts and the buckets, so the control daemon does not block it again
+-- for events from before its block. An empty bucket stays, because the daemon replaces only the ticks it gets.
+function abuse.forget(key)
+	local suffix = "|" .. key
+	for _, count_key in ipairs(counts:get_keys(0)) do
+		if count_key:sub(-#suffix) == suffix then
+			counts:delete(count_key)
+		end
+	end
+
+	for _, tick in ipairs(buckets:get_keys(0)) do
+		local bucket = cjson.decode(buckets:get(tick) or "{}") or {}
+		local is_changed = false
+		for _, clients in pairs(bucket) do
+			if clients[key] then
+				clients[key] = nil
+				is_changed = true
+			end
+		end
+		local ttl = buckets:ttl(tick)
+		if is_changed and ttl and ttl > 0 then
+			buckets:set(tick, cjson.encode(bucket), ttl)
+		end
+	end
+end
+
+function abuse.is_throttled()
+	return throttled:get(abuse.get_client_key()) ~= nil
+end
+
+-- Delay a request inside the burst, and refuse a request past it.
+function abuse.limit()
+	local delay, err = limiter:incoming(abuse.get_client_key(), true)
+	if delay then
+		if delay > 0 then
+			ngx.sleep(delay)
+		end
+		return
+	end
+	if err ~= "rejected" then
+		ngx.log(ngx.ERR, "abuse: cannot limit the client: ", err)
+		return
+	end
+	ngx.ctx.is_throttle_rejected = true
+	ngx.status = ngx.HTTP_TOO_MANY_REQUESTS
+	ngx.header["Retry-After"] = "1"
+	ngx.header["Content-Type"] = "text/plain; charset=utf-8"
+	ngx.print("Too many requests.\n")
+	return ngx.exit(ngx.HTTP_TOO_MANY_REQUESTS)
+end
+
+-- The throttle ends after THROTTLE_SECONDS. The control daemon throttles the client again if it passes the limit again.
+function abuse.throttle(key)
+	return throttled:set(key, ngx.time() + THROTTLE_SECONDS, THROTTLE_SECONDS)
+end
+
+function abuse.unthrottle(key)
+	throttled:delete(key)
+end
+
+-- Return {client = time the throttle ends}.
+function abuse.get_throttles()
+	local result = {}
+	for _, key in ipairs(throttled:get_keys(0)) do
+		result[key] = throttled:get(key)
+	end
+	return result
+end
+
+-- Count one event of a kind, such as "bot_scan", for the client in the key of the current tick.
+-- The control daemon decides on a block or a throttle.
+function abuse.count(kind)
+	local tick = math.floor(ngx.now() / TICK_SECONDS)
+	counts:incr(tick .. "|" .. kind .. "|" .. abuse.get_client_key(), 1, 0, COUNT_TTL_SECONDS)
+end
+
+-- Move the counts of the tick before the last one into its bucket, then wait for the next tick boundary.
+-- No worker counts into that tick any more, so a worker with a late clock cannot lose an event.
+local function roll(premature)
+	if premature then
+		return
+	end
+	ngx.update_time()
+	ngx.timer.at(TICK_SECONDS - ngx.now() % TICK_SECONDS, roll)
+
+	local tick = math.floor(ngx.now() / TICK_SECONDS) - 2
+	local prefix = tick .. "|"
+	local bucket = {}
+	for _, key in ipairs(counts:get_keys(0)) do
+		if key:sub(1, #prefix) == prefix then
+			local count = counts:get(key)
+			counts:delete(key)
+			if count then
+				local kind, client = key:sub(#prefix + 1):match("^([^|]+)|(.+)$")
+				bucket[kind] = bucket[kind] or {}
+				bucket[kind][client] = count
+			end
+		end
+	end
+	buckets:set(tick, cjson.encode(bucket), BUCKET_TTL_SECONDS)
+end
+
+-- One worker rolls the counts, so each tick has one bucket.
+function abuse.start()
+	if ngx.worker.id() == 0 then
+		ngx.timer.at(TICK_SECONDS - ngx.now() % TICK_SECONDS, roll)
+	end
+end
+
+-- Return [{tick, counts = {kind = {client = count}}}], oldest first.
+function abuse.get_buckets()
+	local result = setmetatable({}, cjson.array_mt)
+	for _, tick in ipairs(buckets:get_keys(0)) do
+		result[#result + 1] = { tick = tonumber(tick), counts = cjson.decode(buckets:get(tick) or "{}") }
+	end
+	table.sort(result, function(first, second)
+		return first.tick < second.tick
+	end)
+	return result
+end
+
+return abuse

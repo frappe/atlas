@@ -55,14 +55,17 @@ jobs:
           IFS=. read -r major minor _patch <<< "${previous#v}"
           echo "version=v$major.$((minor + 1)).0" >> "$GITHUB_OUTPUT"
 
-      # The cut has the files of develop. Its hotfix parent lets hotfix fast-forward to the release.
+      # The cut has the files of develop and the release version. Its hotfix parent lets hotfix fast-forward to the release.
       - name: Cut develop into the release branch
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          cut=$(git commit-tree 'origin/develop^{tree}' -p origin/hotfix -p origin/develop -m "chore(release): Cut $VERSION from develop")
+          git read-tree origin/develop
+          version_file=$(printf '__version__ = "%s"\n' "${VERSION#v}" | git hash-object -w --stdin)
+          git update-index --cacheinfo "100644,$version_file,atlas/__init__.py"
+          cut=$(git commit-tree "$(git write-tree)" -p origin/hotfix -p origin/develop -m "chore(release): Cut $VERSION from develop")
           git push origin "$cut:refs/heads/release/$VERSION"
 
       # GitHub starts no workflow for a pull request that GITHUB_TOKEN opens, so this starts the required checks.
@@ -114,12 +117,30 @@ jobs:
     needs: version
     if: needs.version.outputs.version != ''
     runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.app_version.outputs.commit }}
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
           ssh-key: ${{ secrets.RELEASE_DEPLOY_KEY }}
+
+      # Frappe shows an update only when the app version increases. A minor release has its version from the cut.
+      # That push to hotfix starts one more run, which stops because the commit then has a tag.
+      - name: Commit the app version of a patch release
+        id: app_version
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          if [ "$GITHUB_REF_NAME" = hotfix ]; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            printf '__version__ = "%s"\n' "${VERSION#v}" > atlas/__init__.py
+            git commit -qam "chore(release): Set the version to $VERSION"
+            git push origin HEAD:refs/heads/hotfix
+          fi
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       # Each host binary keeps its version while its source is unchanged, so this reads the earlier versions.
       - name: Download the previous host binary manifest
@@ -148,9 +169,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
           PREVIOUS: ${{ needs.version.outputs.previous }}
+          COMMIT: ${{ steps.app_version.outputs.commit }}
         run: |
           notes=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
-            -f tag_name="$VERSION" -f target_commitish="$GITHUB_SHA" -f previous_tag_name="$PREVIOUS" --jq .body)
+            -f tag_name="$VERSION" -f target_commitish="$COMMIT" -f previous_tag_name="$PREVIOUS" --jq .body)
 
           for number in $(grep -oE '\(backport #[0-9]+\) by @mergify\[bot\]' <<< "$notes" | grep -oE '[0-9]+' | sort -u); do
             author=$(gh pr view "$number" --json author --jq 'if .author.is_bot then "\(.author.login | ltrimstr("app/"))[bot]" else .author.login end')
@@ -163,18 +185,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
-        run: gh release create "$VERSION" release/* --target "$GITHUB_SHA" --title "$VERSION" --notes-file release-notes.md
+          COMMIT: ${{ steps.app_version.outputs.commit }}
+        run: gh release create "$VERSION" release/* --target "$COMMIT" --title "$VERSION" --notes-file release-notes.md
 
       - name: Fast-forward hotfix to the release
         if: github.ref_name == 'master'
         run: git push origin "$GITHUB_SHA:refs/heads/hotfix"
 
       # Without this merge, the next minor release would not have the patch.
+      # The merge=ours rule in .gitattributes keeps the version of the release branch in atlas/__init__.py.
       - name: Add the patch to the open release pull request
         if: github.ref_name == 'hotfix'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
+          COMMIT: ${{ steps.app_version.outputs.commit }}
         run: |
           branch=$(gh pr list --base master --state open --json headRefName --jq '.[0].headRefName // empty')
           if [ -z "$branch" ]; then
@@ -183,8 +208,9 @@ jobs:
 
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config merge.ours.driver true
           git switch --detach "origin/$branch"
-          if ! git merge --no-edit -m "chore(release): Add $VERSION to $branch" "$GITHUB_SHA"; then
+          if ! git merge --no-edit -m "chore(release): Add $VERSION to $branch" "$COMMIT"; then
             git merge --abort
             gh pr comment "$branch" --body "$VERSION does not merge into \`$branch\` without conflicts. Merge \`hotfix\` into this branch and resolve them."
             exit 1
@@ -201,7 +227,7 @@ jobs:
       app: atlas
       # hotfix has every release: a patch release is made on it, and a minor release fast-forwards it.
       branch: hotfix
-      commit: ${{ github.sha }}
+      commit: ${{ needs.release.outputs.commit }}
       channel: stable
     secrets:
       registry_token: ${{ secrets.MARKETPLACE_PR_TOKEN }}

@@ -66,6 +66,8 @@ type hostCompatibilityResponse struct {
 	TSCScaling   bool   `json:"tsc_scaling"`
 	// DefaultCPUTemplateError is empty when the host can run the built-in CPU template.
 	DefaultCPUTemplateError string `json:"default_cpu_template_error,omitempty"`
+	// HasTPM reports a TPM 2.0 that unlocks the data at boot without Atlas.
+	HasTPM bool `json:"has_tpm"`
 }
 
 // virtualMachineStateResponse is the state of one virtual machine on this host.

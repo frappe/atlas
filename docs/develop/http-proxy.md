@@ -23,6 +23,7 @@ Read the [component specification](../../services/http-proxy/SPEC.md) for interf
 control/
   proxy_control/
     main.py                 FastAPI map API and startup wiring.
+    abuse.py                Block or throttle clients that pass the abuse limits.
     config.py               Read /etc/atlas/proxy-control.toml.
     apply.py                The proxy-control command.
     certificates.py         Validate and install wildcard certificates.
@@ -36,7 +37,8 @@ control/
 nginx/
   setup.sh                  Install the proxy on Ubuntu.
   nginx.conf                Main OpenResty configuration.
-  lua/http/                 HTTP routes, maps, and map storage.
+  lua/persist.lua           Save a shared dictionary to a JSON file and load it at start.
+  lua/http/                 HTTP routes, maps, map storage, and abuse protection.
   lua/stream/               TLS SNI routes and the SNI bridge.
   logrotate/                Log rotation for /var/log/nginx.
   pages/                    HTML error pages.

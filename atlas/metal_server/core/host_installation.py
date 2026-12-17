@@ -106,6 +106,8 @@ class HostInstallation:
 		settings = self.server.settings
 		if not settings.metald_binary_x86_64_file or not settings.wg_mesh_binary_x86_64_file:
 			frappe.throw(_("Atlas Settings needs the metald and Atlas WG Mesh binaries."))
+		if not settings.disk_encryption_kms_key_arn or not settings.disk_encryption_kms_public_key:
+			frappe.throw(_("Atlas Settings needs the KMS key for disk encryption."))
 
 		self.install_storage()
 		self.install_tls_credentials()
@@ -126,6 +128,7 @@ class HostInstallation:
 				"PRIVATE_NETWORK_CIDR": settings.private_network_cidr,
 				"ATLAS_MESH_ADDRESS": settings.wireguard_ip_address,
 				"CPU_TEMPLATE_DISABLED": "true" if self.server.is_cpu_template_disabled else "false",
+				"CPU_PINNING_ENABLED": "true" if self.server.is_cpu_pinning_enabled else "false",
 				"VM_MESH_MTU": str(settings.vm_mesh_mtu),
 				**get_firecracker_release_environment(settings),
 			},
@@ -142,7 +145,8 @@ class HostInstallation:
 			self.server.enqueue_telemetry_configuration()
 
 	def install_storage(self) -> None:
-		"""Create the storage pool and mount host state on it before any file is written there."""
+		"""Create the storage pool and mount host state on it before any file is written there.
+		A new host encrypts its data with the KMS key in Atlas Settings."""
 		result = SSHTask.create_for_script_file(
 			target_type=self.server.doctype,
 			target=self.server.name,
@@ -150,7 +154,8 @@ class HostInstallation:
 			environment={
 				"STORAGE_POOL_DEVICE": self.server.settings.server_provider_controller.get_storage_pool_device(
 					self.server
-				)
+				),
+				**get_disk_encryption_environment(self.server),
 			},
 			timeout_seconds=STORAGE_INSTALL_TIMEOUT_SECONDS,
 			run_in_background=False,
@@ -258,6 +263,7 @@ class HostInstallation:
 				"WG_MESH_SHA256": build.wg_mesh_binary_hash,
 				"COORDINATION_LISTEN_ADDRESS": MetalClient.get_coordination_address(self.server),
 				"CPU_TEMPLATE_DISABLED": "true" if self.server.is_cpu_template_disabled else "false",
+				"CPU_PINNING_ENABLED": "true" if self.server.is_cpu_pinning_enabled else "false",
 				"VM_MESH_MTU": str(self.server.settings.vm_mesh_mtu),
 				**get_firecracker_release_environment(build),
 			},
@@ -274,6 +280,16 @@ class HostInstallation:
 	def wireguard_ip_address(self) -> str:
 		"""Return the host mesh address for this server."""
 		return get_wireguard_ip_address(UUID(self.server.name), self.server.settings.region_id)
+
+
+def get_disk_encryption_environment(server: Document) -> dict[str, str]:
+	"""Return the KMS key that encrypts the data key of a new host."""
+	settings = server.settings
+	return {
+		"DISK_ENCRYPTION_KMS_KEY_ARN": settings.disk_encryption_kms_key_arn,
+		"DISK_ENCRYPTION_KMS_PUBLIC_KEY": settings.disk_encryption_kms_public_key,
+		"DISK_ENCRYPTION_HOST": server.name,
+	}
 
 
 def get_firecracker_release_environment(build: Document) -> dict[str, str]:

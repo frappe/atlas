@@ -24,6 +24,7 @@ from atlas.atlas.core.telemetry.datum import get_datum_url
 from atlas.atlas.core.tls.metal import CERTIFICATE_RENEWAL_WINDOW_DAYS, is_certificate_authority_expiring
 from atlas.atlas.doctype.ssh_task.ssh_task import SSHTask
 from atlas.metal_server.core.disk_inventory import DiskInventory
+from atlas.metal_server.core.disk_unlock import DiskUnlock
 from atlas.metal_server.core.host_diagnostics import HostDiagnostics
 from atlas.metal_server.core.host_inspection import HostInspection
 from atlas.metal_server.core.host_installation import (
@@ -66,6 +67,7 @@ class MetalServer(Document):
 		bmc_username: DF.Data | None
 		disks: DF.Table[MetalServerDisk]
 		host_compatibility_report: DF.Code | None
+		is_cpu_pinning_enabled: DF.Check
 		is_cpu_template_disabled: DF.Check
 		is_in_maintenance: DF.Check
 		is_provisioning_completed: DF.Check
@@ -239,6 +241,14 @@ class MetalServer(Document):
 		"""Read the live state of the host. Return the scrubbed output."""
 		frappe.only_for("System Manager")
 		return HostDiagnostics(self.name).check_health()
+
+	def enqueue_disk_unlock(self) -> None:
+		"""Queue the KMS unlock of this locked host."""
+		DiskUnlock(self).enqueue()
+
+	def unlock_disk(self) -> None:
+		"""Send the data key to this locked host. The unlock job runs it."""
+		DiskUnlock(self).run()
 
 	@frappe.whitelist(methods=["POST"])
 	def setup_server(self) -> None:
@@ -533,6 +543,13 @@ class MetalServer(Document):
 	def toggle_cpu_template(self) -> None:
 		"""Flip Disable CPU Template and queue Upgrade Metald to apply it."""
 		self.is_cpu_template_disabled = int(not self.is_cpu_template_disabled)
+		self.save()
+		self.upgrade_metald()
+
+	@frappe.whitelist(methods=["POST"])
+	def toggle_cpu_pinning(self) -> None:
+		"""Flip Enable CPU Pinning and queue Upgrade Metald to apply it."""
+		self.is_cpu_pinning_enabled = int(not self.is_cpu_pinning_enabled)
 		self.save()
 		self.upgrade_metald()
 

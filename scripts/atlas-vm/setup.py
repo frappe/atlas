@@ -38,6 +38,8 @@ with BenchConfig.open(Path("{bench_path}")) as config:
 	config.get_app_by_name("frappe").branch = "develop"
 	config.socketio_backend = "node"
 	config.lite_mode.enabled = False
+	# The sandbox mounts an empty home (ProtectHome=tmpfs), so the workers lose the SSH key Atlas uses for hosts.
+	config.production.sandbox = False
 	config.workers.groups = [
 		WorkerGroup(queues=["default", "short"], count=3),
 		WorkerGroup(queues=["default", "short", "long"], count=2),
@@ -90,7 +92,7 @@ class Configuration:
 				image.get("architecture", "amd64"),
 				image.get("minimal", False),
 			)
-			for image in document.get("image", [{"version": "24.04"}])
+			for image in document.get("image", [{"version": "24.04"}, {"version": "26.04"}])
 		]
 		return cls(
 			site=site,
@@ -126,6 +128,7 @@ class Configuration:
 def read_atlas_setup_values(atlas: dict) -> dict[str, object]:
 	"""Return the Atlas command input from the TOML tables."""
 	route53 = atlas["route53"]
+	disk_encryption = atlas["disk_encryption"]
 	letsencrypt = atlas["letsencrypt"]
 	vm_scheduling = atlas["vm_scheduling"]
 	return {
@@ -141,6 +144,10 @@ def read_atlas_setup_values(atlas: dict) -> dict[str, object]:
 		**read_provider_values(atlas),
 		"route53_access_key_id": route53["access_key_id"],
 		"route53_access_key_secret": route53["secret_access_key"],
+		"disk_encryption_kms_key_arn": disk_encryption["kms_key_arn"],
+		"disk_encryption_kms_public_key": disk_encryption["kms_public_key"],
+		"disk_encryption_access_key_id": disk_encryption["access_key_id"],
+		"disk_encryption_secret_access_key": disk_encryption["secret_access_key"],
 		"letsencrypt_email": letsencrypt["email"],
 		"is_letsencrypt_staging": letsencrypt["staging"],
 		"is_wildcard_tls_auto_renew_enabled": letsencrypt["auto_renew"],

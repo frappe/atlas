@@ -22,6 +22,7 @@ class MetalHostCompatibility:
 	tsc_khz: int
 	tsc_scaling: bool
 	default_cpu_template_error: str = ""
+	has_tpm: bool = False
 
 	@classmethod
 	def from_dict(cls, value: object) -> MetalHostCompatibility:
@@ -45,6 +46,7 @@ class MetalHostCompatibility:
 			tsc_khz=integer_field(report, "tsc_khz"),
 			tsc_scaling=boolean_field(report, "tsc_scaling"),
 			default_cpu_template_error=string_field(report, "default_cpu_template_error", default=""),
+			has_tpm=boolean_field(report, "has_tpm", default=False),
 		)
 
 

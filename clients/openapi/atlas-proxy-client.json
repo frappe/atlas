@@ -194,6 +194,80 @@
         ]
       }
     },
+    "/v1/blocks": {
+      "get": {
+        "description": "Read each blocked client with the abuse kind that blocked it. Example: `203.0.113.7` blocked for `bot_scan`.",
+        "operationId": "get_blocks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Get Blocks",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "List blocked clients",
+        "tags": [
+          "Blocks"
+        ]
+      }
+    },
+    "/v1/blocks/{client}": {
+      "delete": {
+        "description": "Unblock one client on every node. This succeeds when the client is not blocked.",
+        "operationId": "delete_block",
+        "parameters": [
+          {
+            "description": "An IPv4 address, or an IPv6 /64 such as `2001:db8:0:1::/64`.",
+            "in": "path",
+            "name": "client",
+            "required": true,
+            "schema": {
+              "description": "An IPv4 address, or an IPv6 /64 such as `2001:db8:0:1::/64`.",
+              "title": "Client",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Remove a block",
+        "tags": [
+          "Blocks"
+        ]
+      }
+    },
     "/v1/cluster/status": {
       "get": {
         "description": "Return the local cluster status.",
@@ -611,6 +685,10 @@
     {
       "description": "Route custom domains to backend IPv6 addresses.",
       "name": "Domains"
+    },
+    {
+      "description": "Read and remove the abuse blocks of every node.",
+      "name": "Blocks"
     }
   ]
 }

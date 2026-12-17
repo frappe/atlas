@@ -39,7 +39,7 @@ Add an `[atlas.warpgate]` table with `issuer_url`, `client_id`, and `client_secr
 
 Gateway mode runs a development WireGuard gateway instead of Atlas. Deploy it with `pilot --site SITE deploy-dev-gateway <metal-server-id>`. See [development gateway setup](../../docs/region/host-access.md#development-gateway).
 
-In Atlas mode, setup creates the server provider network resources and the Route53 records. It also gets the provider catalogs and a wildcard certificate. Each `[[image]]` table creates one system image in site-file storage. Cargo configures object storage later.
+In Atlas mode, setup creates the server provider network resources and the Route53 records. It also gets the provider catalogs and a wildcard certificate. Each `[[image]]` table creates one system image in site-file storage. Without an `[[image]]` table, setup builds Ubuntu 24.04 and 26.04. Cargo's telemetry server needs 26.04. Cargo configures object storage later.
 
 Setup also builds the rescue image. See [rescue mode](../../docs/compute/rescue.md).
 
@@ -57,7 +57,7 @@ sudo atlas-vm reset-password pilot          # Use site for the site password.
 sudo atlas-vm resize --vcpu 8 --disk 60     # This restarts the VM. A disk can only grow. On a cluster, resize from Atlas.
 ```
 
-`atlas-vm setup` updates credentials and other mutable values. It also fast-forwards the Atlas app to the configured branch, migrates the site, and restarts the bench. It stops if the configuration changes a region or provider value after provider setup.
+`atlas-vm setup` updates credentials and other mutable values. It also fast-forwards the Atlas app to the configured branch, migrates the site, and restarts the bench. It stops if the configuration changes a region or provider value after provider setup. The host port forwards and the private network change only when the VM starts. When the configuration changes them, for example when it adds Warpgate, `setup` tells you to run `sudo atlas-vm restart`.
 
 After you upgrade `atlas-vm`, run `sudo atlas-vm stop && sudo atlas-vm create` to boot the new kernel. `create` keeps the guest disk and runs setup. `atlas-vm setup` refuses a VM that boots an older kernel.
 
@@ -65,7 +65,7 @@ AWS uses one subnet in one availability zone, so a public IPv6 block can move to
 
 `atlas-vm stop` and a host shutdown send Ctrl+Alt+Del to the guest, so the guest shuts down cleanly before Firecracker exits. systemd starts the VM again 5 seconds after a guest reboot or a Firecracker crash. Only `atlas-vm stop` keeps it stopped.
 
-The VM answers on host port 2222. In Atlas mode, host ports 80 and 443 also reach it. Gateway mode forwards UDP port 51821 to its WireGuard interface.
+The VM answers on host port 2222. In Atlas mode, host ports 80 and 443 also reach it, and port 2223 reaches Warpgate when the configuration has `[atlas.warpgate]`. Gateway mode forwards UDP port 51821 to its WireGuard interface.
 
 ## Replicate the VM
 

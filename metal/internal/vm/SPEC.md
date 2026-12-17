@@ -36,6 +36,29 @@ machines/<id>/metrics/     seven days of daily VM usage files
 - Every read and write validates a record. An unreadable record takes only its own VM out of management; `List` returns its identifier separately. metald does not repair or remove an invalid record.
 - A record format change ships a patch in `internal/patches`. See [Change stored state with a patch](../../../docs/develop/metal.md#change-stored-state-with-a-patch).
 
+## Compute rules
+
+`Information` owns the compute rules. Host capacity and CPU pinning use the same methods, so they count the same VMs and the same CPU.
+
+| Method | Returns |
+| --- | --- |
+| `IsUsingCompute` | True when the VM runs, pauses or boots. A sleeping VM holds no CPU or memory. A VM that wakes by cold boot counts from the moment it is marked awake. |
+| `CommittedCPUMillicores` | `baseline_cpu_millicores` for a burstable VM, otherwise `cpu_millicores`. |
+| `HasDedicatedCPUs` | True for a VM with whole CPUs, no burst and no idle sleep: it gets CPUs of its own. Other VMs have shared CPUs. The class follows the configuration, not the state. |
+| `VirtualCPUCount` | `ceil(cpu_millicores / 1000)`, the same count as `Specification.VirtualCPUCount`. |
+
+## CPU pinning
+
+`cpu_pinning.go` owns CPU pinning when `ManagerConfig.CPUPinning` is set.
+
+- `PinForStart` runs from the launch, right before a unit starts. It counts the starting VM from its machine, not its records, so a waking VM counts. Only the starting VM's own pin can fail it.
+- `PinCPUs` runs every minute from the [reconciler](../reconciler/SPEC.md) and writes only changed pins.
+- `ClearCPUPins` runs once when metald starts with CPU pinning off, because a pin survives a unit restart. It pins each pinned VM to every online CPU. An empty pin would leave the last pinned VM on its old CPUs, because the kernel does not move a task when the slice drops its cpuset controller.
+- Both methods count each VM of `RunTemporary`, such as a warm image build, from its specification. It runs in a pool until `RunTemporary` returns.
+- One mutex covers every allocation and pin write. Neither method takes a VM lock, and no code takes a VM lock while it holds the mutex. The mutex comes before `allocationMutex`, which guards the temporary VMs.
+- Pins of VMs in a pool are written before pins of VMs that own their CPUs, so pools shrink first.
+- The strategy and the hard rules are in [vm/pinning](pinning/SPEC.md).
+
 ## Reconciliation
 
 | Desired power state | Action |

@@ -20,6 +20,7 @@
   "column_break_njar",
   "server_image",
   "is_cpu_template_disabled",
+  "is_cpu_pinning_enabled",
   "column_break_iiyh",
   "server_size",
   "section_break_cjau",
@@ -339,6 +340,13 @@
    "read_only": 1
   },
   {
+   "default": "0",
+   "fieldname": "is_cpu_pinning_enabled",
+   "fieldtype": "Check",
+   "label": "Enable CPU Pinning",
+   "read_only": 1
+  },
+  {
    "fieldname": "host_compatibility_report",
    "fieldtype": "Code",
    "label": "Host Compatibility Report",
@@ -371,7 +379,7 @@
    "link_fieldname": "source_metal_server"
   }
  ],
- "modified": "2026-10-19 22:00:00.000000",
+ "modified": "2026-12-14 23:30:00.000000",
  "modified_by": "Administrator",
  "module": "Metal Server",
  "name": "Metal Server",
