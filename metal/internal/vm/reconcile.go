@@ -46,6 +46,10 @@ func (manager *Manager) Reconcile(ctx context.Context, identifier string) error 
 // RestoreSleepState reconciles VMs whose sleep state is in object storage, so a
 // slow download does not hold a normal VM worker.
 func (manager *Manager) RestoreSleepState(ctx context.Context, identifier string) error {
+	// Skip a VM without remote sleep state before the VM lock, so this loop does not keep the normal reconcile out.
+	if observed, err := manager.store.readObserved(identifier); err == nil && !observed.hasRemoteSleepState() {
+		return nil
+	}
 	return manager.reconcile(ctx, identifier, true)
 }
 
