@@ -614,7 +614,15 @@ class TestServer(UnitTestCase):
 			call.kwargs for call in create_for_script_file.call_args_list
 		)
 		self.assertEqual(storage_arguments["script_path"], "install-metal-storage.sh")
-		self.assertEqual(storage_arguments["environment"], {"STORAGE_POOL_DEVICE": "/dev/md2"})
+		self.assertEqual(
+			storage_arguments["environment"],
+			{
+				"STORAGE_POOL_DEVICE": "/dev/md2",
+				"DISK_ENCRYPTION_KMS_KEY_ARN": "arn:aws:kms:ap-south-1:1:key/test",
+				"DISK_ENCRYPTION_KMS_PUBLIC_KEY": "public-key",
+				"DISK_ENCRYPTION_HOST": server.name,
+			},
+		)
 		self.assertEqual(firewall_arguments["script_path"], "install-host-firewall.sh")
 		self.assertEqual(
 			firewall_arguments["environment"],
@@ -1381,6 +1389,8 @@ class TestServer(UnitTestCase):
 				private_network_cidr="10.0.0.0/20",
 				wireguard_ip_address="fdaa:1::ffff:ffff:ffff:ffff",
 				wireguard_public_key="atlas-key",
+				disk_encryption_kms_key_arn="arn:aws:kms:ap-south-1:1:key/test",
+				disk_encryption_kms_public_key="public-key",
 			),
 			set=Mock(),
 			save=Mock(),

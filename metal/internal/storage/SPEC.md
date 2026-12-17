@@ -14,6 +14,7 @@ This package imports images, clones VM disks, manages warm artifacts, and stages
 | `SnapshotStore` | Snapshot locks, staging, upload, deletion, and pruning. |
 | `MigrationTransfer` | ZFS snapshot transfer between hosts. |
 | `Stores` | The four services from `NewStores`. |
+| `encryption.Keystore` | Key status, TPM unseal, KMS envelope check and key load for the [encrypted datasets](../../../docs/storage/disk-encryption.md). It checks for a TPM once, at creation. |
 
 ## Invariants
 
@@ -30,6 +31,13 @@ This package imports images, clones VM disks, manages warm artifacts, and stages
 - One lock covers each image reference or snapshot ID. A failed multi-step create removes what it made. Deletes accept an absent resource.
 - `sleep.go` reuses snapshot staging, upload retries, verified downloads, and zstd for [sleep snapshots](../../../docs/compute/sleepy-vms.md#upload-saved-snapshots). Memory extraction accepts only the three regular saved-state files. Disk restore publishes a verified staging volume and never replaces an existing VM disk. [Sleep storage tests](sleep_test.go) check immutable staging, archive safety, and checksum-verified round trips.
 - A warm key includes image identity, exact VM shape, and Firecracker compatibility. Warm memory and Firecracker state stay on the host.
+
+## Disk encryption
+
+- The key reaches `zfs load-key` and `systemd-creds` only through standard input, never through arguments or files.
+- An envelope must have version 1, the pool GUID of this host and a 32-byte key. `UnlockWithEnvelope` loads nothing when one check fails.
+- A host with a TPM seals the key to its TPM after each envelope unlock. `UnlockWithTPM` does nothing when the keys are loaded.
+- [Keystore tests](encryption/keystore_test.go) check each path.
 
 ## Rescue disk
 

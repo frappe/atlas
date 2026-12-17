@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import frappe
 from frappe.tests import IntegrationTestCase, UnitTestCase
 from frappe.utils import add_days, now_datetime
+from frappe.utils.password import set_encrypted_password
 
 from atlas.atlas.core.tls.certificate import create_private_key, serialize_private_key
 from atlas.atlas.core.tls.test_certificate import self_signed_certificate
@@ -143,6 +144,54 @@ class TestSignedURLExpiry(UnitTestCase):
 				AtlasSettings._validate_signed_url_expiry(
 					SimpleNamespace(object_storage_signed_url_expiry=value)
 				)
+
+
+class TestDiskEncryptionKey(UnitTestCase):
+	def test_only_the_access_key_can_change_after_the_kms_key_is_set(self) -> None:
+		settings = frappe.new_doc("Atlas Settings")
+		settings._doc_before_save = frappe._dict()
+		settings.disk_encryption_kms_key_arn = "arn:aws:kms:ap-south-1:1:key/first"
+		settings.disk_encryption_kms_public_key = "first"
+		settings._validate_disk_encryption_key_change()
+
+		settings._doc_before_save = frappe._dict(settings.as_dict())
+		settings.disk_encryption_access_key_id = "rotated"
+		settings._validate_disk_encryption_key_change()
+
+		for fieldname in ("disk_encryption_kms_key_arn", "disk_encryption_kms_public_key"):
+			settings.set(fieldname, "second")
+			with self.subTest(fieldname=fieldname), self.assertRaises(frappe.ValidationError):
+				settings._validate_disk_encryption_key_change()
+			settings.set(fieldname, settings._doc_before_save[fieldname])
+
+
+class TestDiskEncryptionAccess(IntegrationTestCase):
+	def setUp(self) -> None:
+		for fieldname, value in {
+			"disk_encryption_kms_key_arn": "arn:aws:kms:ap-south-1:1:key/first",
+			"disk_encryption_kms_public_key": "public",
+			"disk_encryption_access_key_id": "stored",
+		}.items():
+			frappe.db.set_single_value("Atlas Settings", fieldname, value)
+		set_encrypted_password(
+			"Atlas Settings", "Atlas Settings", "stored-secret", "disk_encryption_secret_access_key"
+		)
+		self.settings = frappe.get_doc("Atlas Settings")
+		self.settings.disk_encryption_secret_access_key = "*****"
+
+	def test_an_unchanged_masked_secret_does_not_call_kms(self) -> None:
+		with patch("atlas.metal_server.core.disk_unlock.KMSKey") as kms_key:
+			self.settings.check_disk_encryption_access()
+
+		kms_key.assert_not_called()
+
+	def test_a_new_access_key_is_checked_with_the_stored_secret(self) -> None:
+		self.settings.disk_encryption_access_key_id = "rotated"
+		with patch("atlas.metal_server.core.disk_unlock.KMSKey") as kms_key:
+			self.settings.check_disk_encryption_access()
+
+		kms_key.assert_called_once_with("arn:aws:kms:ap-south-1:1:key/first", "rotated", "stored-secret")
+		kms_key.return_value.check_access.assert_called_once_with("public")
 
 
 class TestPlacementStrategy(UnitTestCase):

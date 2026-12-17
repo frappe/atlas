@@ -34,6 +34,7 @@ import (
 	platform "github.com/frappe/atlas/metal/internal/platform"
 	"github.com/frappe/atlas/metal/internal/reconciler"
 	"github.com/frappe/atlas/metal/internal/storage"
+	"github.com/frappe/atlas/metal/internal/storage/encryption"
 	"github.com/frappe/atlas/metal/internal/telemetry"
 	"github.com/frappe/atlas/metal/internal/vm"
 	"github.com/frappe/atlas/metal/internal/vm/migration"
@@ -99,6 +100,9 @@ func main() {
 	}
 	if err == nil {
 		err = serve(options, logger)
+	}
+	if errors.Is(err, errDataUnlocked) {
+		os.Exit(1)
 	}
 	if err != nil {
 		logger.Error("metald stopped", "error", err)
@@ -293,6 +297,16 @@ func serve(options options, logger *slog.Logger) (serveError error) {
 		return fmt.Errorf("listen for Metal coordination on %s: %w", options.coordinationListen, err)
 	}
 
+	// Locked data holds the VM records and disks, so nothing else starts before the unlock.
+	keystore := encryption.NewKeystore(context.Background(), options.pool, logger)
+	isLocked, err := unlockDataWithTPM(context.Background(), keystore, logger)
+	if err != nil {
+		return fmt.Errorf("check the data encryption: %w", err)
+	}
+	if isLocked {
+		return serveUntilUnlocked(logger, keystore, descriptorStore, tlsConfigurations, listener, coordinationListener)
+	}
+
 	// Connect required host services.
 	var mesh *network.Mesh
 	if options.mesh.enabled {
@@ -473,6 +487,7 @@ func serve(options options, logger *slog.Logger) (serveError error) {
 	if compatibilityError != nil {
 		logger.WarnContext(daemonContext, "Host compatibility probe failed", "error", compatibilityError)
 	} else {
+		compatibility.HasTPM = keystore.HasTPM()
 		hostDependencies.Compatibility = &compatibility
 	}
 	// A nil *network.Mesh in the interface would not compare equal to nil.
