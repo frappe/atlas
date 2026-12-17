@@ -87,8 +87,12 @@ def sync_server(
 		values = get_usage_values(response.get("capacity"))
 		store_reported_states(server_name, response.get("virtual_machines"))
 		report_invalid_virtual_machines(server_name, response.get("invalid_virtual_machines") or [])
-	except MetalClientError:
-		log_sync_failure(server.name, f"Metal synchronization failed for Server {server.name}")
+	except MetalClientError as error:
+		# A locked host stores no capacity sample, so placement skips it until the unlock.
+		if error.is_disk_locked:
+			server.enqueue_disk_unlock()
+		else:
+			log_sync_failure(server.name, f"Metal synchronization failed for Server {server.name}")
 		return
 	except ValueError:
 		log_sync_failure(server.name, f"Invalid synchronization response from Server {server.name}")

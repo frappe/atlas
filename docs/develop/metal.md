@@ -29,6 +29,7 @@ For a VM change, start in `internal/api`, then follow `internal/vm` into the pac
 | VM records, generations, or cleanup | `internal/vm`, `internal/reconciler` | [Reconciliation](../compute/reconciliation.md) |
 | Boot, stop, console, or Firecracker | `internal/firecracker`, `internal/console`, `internal/platform` | [Runtime](../compute/runtime.md), [console](../compute/console.md) |
 | Disks, images, or snapshots | `internal/storage` | [Host storage](../storage/host-storage.md), [host layout](../storage/host-layout.md) |
+| Disk encryption and unlock | `internal/storage/encryption`, `cmd/metald/disk_encryption.go` | [Disk encryption](../storage/disk-encryption.md) |
 | Namespaces, routes, firewall, or mesh | `internal/network` | [Host networking](../networking/host-networking.md) |
 | Host inventory or capacity | `internal/host` | [Host sync](../region/host-sync.md) |
 | Moving a running VM | `internal/vm/migration` | [Host migration steps](../compute/migration-engine.md) |

@@ -21,6 +21,7 @@ flowchart LR
 | `<pool>/vms/<vm-id>` | One VM disk clone. The VM ID matches `machines/<vm-id>`. |
 | `<pool>/staging/<snapshot-id>` | Read-only image or sleep disk upload source. |
 | `<pool>/warm/<key>@ready` | Warm boot disk for one image and exact VM shape. |
+| `<pool>/data` | File system mounted at `/var/lib/metal/data` on a new host. It holds the VM records, kernels and image files, so [disk encryption](disk-encryption.md) covers them. |
 | `<pool>/state` | File system mounted at `/var/lib/metal`. Downloads, warm memory, and saved state use pool space, not the root disk. |
 
 ## Files on the host
