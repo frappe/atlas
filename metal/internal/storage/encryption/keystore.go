@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 
@@ -62,6 +63,9 @@ func NewKeystore(ctx context.Context, pool string, logger *slog.Logger) *Keystor
 
 func newKeystore(ctx context.Context, pool string, runner commandRunner, logger *slog.Logger) *Keystore {
 	_, err := runner.Output(ctx, "systemd-creds", "has-tpm2", "--quiet")
+	if _, deviceError := os.Stat("/dev/tpmrm0"); err != nil && deviceError == nil {
+		logger.Warn("the host has a TPM that systemd cannot use, see systemd-creds has-tpm2", "error", err)
+	}
 	return &Keystore{pool: pool, runner: runner, hasTPM: err == nil, logger: logger}
 }
 
