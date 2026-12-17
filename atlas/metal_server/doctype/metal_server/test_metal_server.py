@@ -201,9 +201,11 @@ class TestServer(UnitTestCase):
 
 	def test_bmc_power_state_shows_a_failed_read_in_the_form(self) -> None:
 		provider = Mock()
-		provider.read_bmc_power_state.side_effect = RedfishError("status 401")
+		provider.read_power_state.side_effect = RedfishError("status 401")
 		server = SimpleNamespace(
 			name="bmc-failure",
+			status="Running",
+			provider_server_id="server-id",
 			modified="2026-10-15 10:00:00",
 			settings=SimpleNamespace(server_provider_controller=provider),
 			set_onload=Mock(),
@@ -213,11 +215,25 @@ class TestServer(UnitTestCase):
 
 		server.set_onload.assert_called_once_with("bmc_power_error", "status 401")
 
+	def test_power_state_is_not_read_without_a_provider_server(self) -> None:
+		provider = Mock()
+		for change in ({"status": "Pending", "provider_server_id": None}, {"status": "Deleted"}):
+			server = SimpleNamespace(
+				**{"name": "no-host", "modified": None, "provider_server_id": "server-id"} | change,
+				settings=SimpleNamespace(server_provider_controller=provider),
+			)
+			with self.subTest(change):
+				self.assertIsNone(MetalServer.bmc_power_state.fget(server))
+
+		provider.read_power_state.assert_not_called()
+
 	def test_bmc_power_state_is_read_again_after_the_server_is_saved(self) -> None:
 		provider = Mock()
-		provider.read_bmc_power_state.side_effect = ["On", "Off"]
+		provider.read_power_state.side_effect = ["On", "Off"]
 		server = SimpleNamespace(
 			name="bmc-cache",
+			status="Running",
+			provider_server_id="server-id",
 			modified="2026-10-15 10:00:00",
 			settings=SimpleNamespace(server_provider_controller=provider),
 			set_onload=Mock(),
@@ -225,11 +241,11 @@ class TestServer(UnitTestCase):
 
 		self.assertEqual(MetalServer.bmc_power_state.fget(server), "On")
 		self.assertEqual(MetalServer.bmc_power_state.fget(server), "On")
-		self.assertEqual(provider.read_bmc_power_state.call_count, 1)
+		self.assertEqual(provider.read_power_state.call_count, 1)
 
 		server.modified = "2026-10-15 10:05:00"
 		self.assertEqual(MetalServer.bmc_power_state.fget(server), "Off")
-		self.assertEqual(provider.read_bmc_power_state.call_count, 2)
+		self.assertEqual(provider.read_power_state.call_count, 2)
 
 	def test_ensure_provider_server_identifies_the_host_by_name(self) -> None:
 		provider = SimpleNamespace(

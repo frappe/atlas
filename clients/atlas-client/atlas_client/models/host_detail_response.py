@@ -28,7 +28,8 @@ class HostDetailResponse:
 
         Attributes:
             id (str): Metal Server ID. Use it in the host routes.
-            power_state (None | str): Live power state from the BMC, such as `On` or `Off`. Null when Atlas cannot read it.
+            power_state (None | str): Live power state, such as `On`, `Off`, `PoweringOn` or `PoweringOff`. Null when Atlas
+                cannot read it.
             private_ipv4_address (None | str): IPv4 address in the private network of the region.
             public_ipv4_address (None | str): Public IPv4 address of the host.
             size (HostSizeResponse): The hardware size of one Metal host.

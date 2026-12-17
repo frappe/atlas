@@ -206,6 +206,11 @@ class ServerProvider(ABC):
 		...
 
 	@abstractmethod
+	def read_power_state(self, server: "MetalServer") -> str | None:
+		"""Read the live Redfish power state, such as `On` or `PoweringOff`, or None when it is unknown."""
+		...
+
+	@abstractmethod
 	def delete_server(self, provider_server_id: str, provider_metadata: Mapping[str, Any]) -> None:
 		"""Delete a provider server and its owned resources if they exist."""
 		...
@@ -217,10 +222,6 @@ class ServerProvider(ABC):
 	def get_bmc_client(self, server: "MetalServer", deadline: float | None = None) -> "RedfishClient":
 		"""Create a BMC client with an optional monotonic request deadline."""
 		raise UnsupportedProviderOperation("BMC access")
-
-	def read_bmc_power_state(self, server: "MetalServer") -> str | None:
-		"""Read BMC power state, or return None when BMC access is disabled."""
-		return None
 
 	def describe_volume(self, server: "MetalServer", kind: str) -> dict:
 		"""Describe a root or storage volume and its latest change."""

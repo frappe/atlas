@@ -1144,7 +1144,7 @@
                 "type": "null"
               }
             ],
-            "description": "Live power state from the BMC, such as `On` or `Off`. Null when Atlas cannot read it.",
+            "description": "Live power state, such as `On`, `Off`, `PoweringOn` or `PoweringOff`. Null when Atlas cannot read it.",
             "title": "Power State"
           },
           "private_ipv4_address": {

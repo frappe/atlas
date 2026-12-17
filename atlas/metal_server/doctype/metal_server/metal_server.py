@@ -142,16 +142,19 @@ class MetalServer(Document):
 
 	@property
 	def bmc_power_state(self) -> str | None:
-		"""Read BMC power state for Desk and expose failures in onload.
+		"""Read the live power state from the BMC or the provider API, and expose failures in onload.
 
 		Cache a good read for 10 seconds. A save changes `modified` and so starts a new cache entry.
 		"""
+		if not self.provider_server_id or self.status == "Deleted":
+			return None
+
 		key = f"atlas:bmc_power_state:{self.name}:{self.modified}"
 		if power_state := frappe.cache.get_value(key):
 			return power_state
 
 		try:
-			power_state = self.settings.server_provider_controller.read_bmc_power_state(self)
+			power_state = self.settings.server_provider_controller.read_power_state(self)
 		except ProviderOperationError as error:
 			self.set_onload("bmc_power_error", str(error))
 			return None

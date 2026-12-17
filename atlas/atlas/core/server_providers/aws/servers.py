@@ -35,6 +35,12 @@ class AwsServers:
 		ServerPowerAction.START: "start_instances",
 		ServerPowerAction.STOP: "stop_instances",
 	}
+	power_state_map: ClassVar[dict[str, str]] = {
+		"pending": "PoweringOn",
+		"running": "On",
+		"stopping": "PoweringOff",
+		"stopped": "Off",
+	}
 	live_states: ClassVar[frozenset[str]] = frozenset({"pending", "running", "stopping", "stopped"})
 	identity_tag_key: ClassVar[str] = "atlas-server"
 
@@ -164,6 +170,10 @@ class AwsServers:
 		self.client.call(
 			"ec2", self.power_operation_map[action.without_force], InstanceIds=[provider_server_id]
 		)
+
+	def read_power_state(self, provider_server_id: str) -> str | None:
+		"""Return the Redfish name of the AWS instance state."""
+		return self.power_state_map.get(self.fetch(provider_server_id).get("State", {}).get("Name"))
 
 	def delete(self, provider_server_id: str) -> None:
 		"""Delete one AWS instance if it exists."""

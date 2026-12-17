@@ -40,7 +40,7 @@ Host commands use [SSH Task](../atlas/doctype/ssh_task/) from the Atlas module.
 - `is_externally_managed` and `managed_by_tenant_id` together decide which tenant controls a host. An empty tenant ID reads as `0`, so read them only through `MetalServer.is_managed_by`. The flag change holds the placement lock of the host. See [externally managed hosts](../../docs/region/hosts-and-providers.md#externally-managed-hosts).
 - `MetalServer.run_power_action` is the one path for power actions from Desk and the tenant API. Each caller checks access first.
 - The Generic provider requires `bmc_url`, `bmc_username`, and `bmc_password` together or not at all. Desk shows these fields only when BMC access is enabled.
-- `bmc_power_state` is virtual and reads the provider at most once per request. Generic hosts need Redfish and a BMC URL. Read failures set `__onload.bmc_power_error` without failing the form load.
+- `bmc_power_state` is virtual and reads the host through `read_power_state()` of the provider, with a 10-second cache. Every provider returns Redfish names, such as `On`. Generic hosts need Redfish and a BMC URL. AWS and Scaleway hosts use the provider API. Read failures set `__onload.bmc_power_error` without failing the form load.
 
 ## Related
 

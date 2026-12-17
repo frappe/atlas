@@ -419,6 +419,20 @@ class TestAwsProvider(UnitTestCase):
 
 
 class TestAwsServers(UnitTestCase):
+	def test_power_state_uses_redfish_names(self) -> None:
+		servers = self.servers()
+		for state, expected in (
+			("pending", "PoweringOn"),
+			("running", "On"),
+			("stopping", "PoweringOff"),
+			("stopped", "Off"),
+			("terminated", None),
+		):
+			instance = {"InstanceId": "i-1", "State": {"Name": state}}
+			servers.client.call.return_value = {"Reservations": [{"Instances": [instance]}]}
+			with self.subTest(state):
+				self.assertEqual(servers.read_power_state("i-1"), expected)
+
 	def test_create_needs_every_stored_infrastructure_identity(self) -> None:
 		servers = self.servers()
 		servers.configuration = SimpleNamespace(

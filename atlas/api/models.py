@@ -1486,7 +1486,7 @@ class HostDetailResponse(HostResponse):
 	)
 
 	power_state: str | None = Field(
-		description="Live power state from the BMC, such as `On` or `Off`. Null when Atlas cannot read it."
+		description="Live power state, such as `On`, `Off`, `PoweringOn` or `PoweringOff`. Null when Atlas cannot read it."
 	)
 	size: HostSizeResponse = Field(description="Hardware size of the host.")
 	public_ipv4_address: str | None = Field(description="Public IPv4 address of the host.")
@@ -1497,7 +1497,7 @@ class HostDetailResponse(HostResponse):
 
 	@classmethod
 	def from_document(cls, server: MetalServer) -> HostDetailResponse:
-		"""Return the response for one Metal Server. This reads the power state from the BMC."""
+		"""Return the response for one Metal Server. This reads the power state from the BMC or the provider API."""
 		size = frappe.db.get_value(
 			"Metal Server Size", server.server_size, ["cpu_count", "memory_mib", "disk_gib"], as_dict=True
 		)

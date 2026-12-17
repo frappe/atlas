@@ -44,7 +44,9 @@ An operator can [assign a Metal host](../region/hosts-and-providers.md#externall
 
 `power-off` and `reboot` ask the operating system first. Send `{"force": true}` for a host that hangs. A provider without a forced action does the normal one.
 
-A power action returns `202` when the provider accepts it. Poll the host to see the new `power_state`. A `503` with the code `power_action_failed` means that the provider refused the action, and the Error Log has the reason. Each accepted action adds a comment with the tenant ID to the Metal Server.
+A power action returns `202` when the provider accepts it. Poll the host until `power_state` is `On` or `Off`. Atlas reads it live from the BMC, or from the API of AWS or Scaleway. It is null when a Generic host has no BMC, or when the read fails.
+
+A `503` with the code `power_action_failed` means that the provider refused the action, and the Error Log has the reason. Each accepted action adds a comment with the tenant ID to the Metal Server.
 
 A host that the tenant does not manage returns `404`, also for tenant `0`. Only the host list is different: tenant `0` gets every host, because it grants [people access to hosts](../region/host-access.md#people-access-through-warpgate).
 

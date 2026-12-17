@@ -100,7 +100,7 @@ class TestManagedHostRoutes(IntegrationTestCase):
 	def setUp(self) -> None:
 		self.addCleanup(frappe.db.rollback)
 		self.provider = Mock()
-		self.provider.read_bmc_power_state.return_value = "On"
+		self.provider.read_power_state.return_value = "On"
 		settings = Mock(server_provider_controller=self.provider)
 		self.enterContext(patch.object(MetalServer, "settings", settings))
 		self.enterContext(patch.object(MetalServer, "_validate_title"))
