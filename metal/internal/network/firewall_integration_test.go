@@ -3,6 +3,7 @@
 package network
 
 import (
+	"bufio"
 	"context"
 	"os"
 	"os/exec"
@@ -141,22 +142,44 @@ func TestARemovedRuleStopsAConnectionThatIsAlreadyOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ping := exec.Command("ip", "netns", "exec", client, "ping", "-c", "10", "-i", "0.2", "-W", "1", "10.99.2.2")
-	var output strings.Builder
-	ping.Stdout = &output
+	ping := exec.Command("ip", "netns", "exec", client, "stdbuf", "-oL", "ping", "-c", "15", "-i", "0.2", "-W", "1", "10.99.2.2")
+	stdout, err := ping.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := ping.Start(); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(700 * time.Millisecond)
+	defer func() {
+		_ = ping.Process.Kill()
+		_ = ping.Wait()
+	}()
+	replies := make(chan string)
+	go func() {
+		defer close(replies)
+		scanner := bufio.NewScanner(stdout)
+		for scanner.Scan() {
+			if strings.Contains(scanner.Text(), "icmp_seq=") {
+				replies <- scanner.Text()
+			}
+		}
+	}()
+	select {
+	case <-replies:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the ping got no reply while ICMP was allowed")
+	}
+
 	closed := open
 	closed.Inbound = nil
 	if err := ensureFirewall(context.Background(), router, closed); err != nil {
 		t.Fatal(err)
 	}
-	_ = ping.Wait()
-
-	if !strings.Contains(output.String(), "10 packets transmitted, ") || strings.Contains(output.String(), ", 10 received") {
-		t.Fatalf("the running ping passed the removed rule:\n%s", output.String())
+	removedAt := time.Now()
+	for reply := range replies {
+		if time.Since(removedAt) > 500*time.Millisecond {
+			t.Fatalf("the running ping passed the removed rule: %s", reply)
+		}
 	}
 	if reply, err := exec.Command("ip", "netns", "exec", guest, "ping", "-c", "2", "-W", "1", "10.99.1.1").CombinedOutput(); err != nil {
 		t.Fatalf("the firewall dropped the replies to an outbound ping: %v\n%s", err, reply)
