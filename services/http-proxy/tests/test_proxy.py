@@ -15,6 +15,7 @@ that the controller uses.
 """
 
 import json
+import socket
 import subprocess
 import threading
 import time
@@ -408,6 +409,22 @@ def test_abuse_events_reach_a_bucket_and_a_block_rejects_the_client():
 
 	assert "upstream=vm-a" in fetch("acme")[1]
 	assert client not in admin("GET", "/v1/abuse/buckets")[1]
+
+
+def test_a_request_without_a_uri_does_not_fail_the_abuse_count():
+	"""nginx answers a malformed request line with 400 before it parses the URI, and the log phase still runs."""
+	ip, _, port = HTTP.partition(":")
+	with socket.create_connection((ip, int(port)), timeout=5) as connection:
+		connection.sendall(b"GET\r\n\r\n")
+		response = b""
+		# nginx runs the log phase before it closes the connection.
+		while chunk := connection.recv(4096):
+			response += chunk
+	assert response.startswith(b"HTTP/1.1 400")
+
+	res = exec_proxy_text("grep", "-ac", "failed to run log_by_lua", "/var/log/nginx/error.log", check=False)
+	assert res.returncode in (0, 1), res.stderr
+	assert res.stdout.strip() == "0", res.stdout
 
 
 def test_a_block_removed_by_a_full_map_forgets_the_events_of_the_client():
