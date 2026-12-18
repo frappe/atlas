@@ -423,7 +423,8 @@ def test_a_request_without_a_uri_does_not_fail_the_abuse_count():
 	assert response.startswith(b"HTTP/1.1 400")
 
 	res = exec_proxy_text("grep", "-ac", "failed to run log_by_lua", "/var/log/nginx/error.log", check=False)
-	assert (res.stdout.strip() or "0") == "0", res.stdout
+	assert res.returncode in (0, 1), res.stderr
+	assert res.stdout.strip() == "0", res.stdout
 
 
 def test_a_block_removed_by_a_full_map_forgets_the_events_of_the_client():
