@@ -147,7 +147,11 @@ func configureHost(uplinkName, wireGuardName string, controller *[16]byte) error
 		return err
 	}
 
-	hooks := hostHooks(config, wireGuardName, vmInterfaces, tunnels)
+	hooks, err := hostHooks(config, wireGuardName, vmInterfaces, tunnels)
+	if err != nil {
+		candidate.cleanup()
+		return err
+	}
 	if err := replaceHooks(hooks, candidate.hash, oldHash, oldHashError == nil); err != nil {
 		candidate.cleanup()
 		return err
@@ -236,7 +240,7 @@ type programHook struct {
 }
 
 // hostHooks returns each live mesh hook once. The egress hook exists only in unicast mode.
-func hostHooks(config hostConfig, wireGuardName string, vmInterfaces map[[16]byte]string, tunnels []string) []programHook {
+func hostHooks(config hostConfig, wireGuardName string, vmInterfaces map[[16]byte]string, tunnels []string) ([]programHook, error) {
 	uplinkName := deviceName(config.UplinkIfIndex)
 	wanted := []programHook{
 		{interfaceName: uplinkName, program: uplinkIngressProgram, direction: "ingress"},
@@ -265,22 +269,24 @@ func hostHooks(config hostConfig, wireGuardName string, vmInterfaces map[[16]byt
 			continue
 		}
 		seen[key] = true
-		hook.wasAttached = isHookAttached(hook.interfaceName, hook.direction)
 		hooks = append(hooks, hook)
 	}
 
-	return hooks
+	return hooks, markAttachedHooks(hooks)
 }
 
 func replaceHooks(hooks []programHook, newHash, oldHash [32]byte, hasOldRelease bool) error {
+	attachments := make([]programAttachment, len(hooks))
 	for index, hook := range hooks {
 		if hook.wasAttached && !hasOldRelease {
 			return fmt.Errorf("%s %s has a mesh hook but no installed release", hook.interfaceName, hook.direction)
 		}
+		attachments[index] = programAttachment{interfaceName: hook.interfaceName, direction: hook.direction, path: programPathFor(newHash, hook.program)}
+	}
 
-		if err := attachProgram(hook.interfaceName, programPathFor(newHash, hook.program), hook.direction); err != nil {
-			return errors.Join(err, rollbackHooks(hooks[:index], oldHash, hasOldRelease))
-		}
+	// The batch continues after a failure, so roll back every hook.
+	if err := attachPrograms(attachments); err != nil {
+		return errors.Join(err, rollbackHooks(hooks, oldHash, hasOldRelease))
 	}
 
 	return nil
