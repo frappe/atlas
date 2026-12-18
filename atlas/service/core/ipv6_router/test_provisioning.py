@@ -57,11 +57,7 @@ class TestRouterReadiness(UnitTestCase):
 class TestRouterNetwork(UnitTestCase):
 	def configure(self, machine: Mock) -> None:
 		provisioner = IPv6RouterServerProvisioner(router())
-		with (
-			patch.object(provisioning.frappe, "get_doc", return_value=machine),
-			patch("atlas.vm.core.vm_service.VirtualMachineService") as service,
-		):
-			self.network_service = service
+		with patch.object(provisioning.frappe, "get_doc", return_value=machine):
 			provisioner.configure_network()
 
 	def test_the_vm_becomes_a_gateway_and_holds_the_block(self) -> None:
@@ -70,10 +66,9 @@ class TestRouterNetwork(UnitTestCase):
 		self.configure(machine)
 
 		machine.set_network_gateway.assert_called_once_with(True)
-		network_service = self.network_service.return_value
-		network_service.get_routes_with.assert_called_once_with(Route("2000::/3", "host"))
-		network_service.update_network.assert_called_once_with(
-			{"public_ipv6": "2001:db8::/64", "routes": network_service.get_routes_with.return_value}
+		machine.network.get_routes_with.assert_called_once_with(Route("2000::/3", "host"))
+		machine.network.write.assert_called_once_with(
+			{"public_ipv6": "2001:db8::/64", "routes": machine.network.get_routes_with.return_value}
 		)
 
 	# A retry after a later failure must not attach the block twice.
@@ -84,7 +79,7 @@ class TestRouterNetwork(UnitTestCase):
 		self.configure(machine)
 
 		machine.set_network_gateway.assert_not_called()
-		self.network_service.return_value.update_network.assert_not_called()
+		machine.network.write.assert_not_called()
 
 	def test_a_vm_with_another_block_is_refused(self) -> None:
 		machine = virtual_machine(is_network_gateway=1)
@@ -93,7 +88,7 @@ class TestRouterNetwork(UnitTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "holds IPv6 block"):
 			self.configure(machine)
 
-		self.network_service.return_value.update_network.assert_not_called()
+		machine.network.write.assert_not_called()
 
 
 class TestRouterInstallation(UnitTestCase):

@@ -31,7 +31,8 @@ func (manager *Manager) Metrics(ctx context.Context, identifier string) (metrics
 		DiskIOPSLimit:            desired.Specification.Disk.IOPS,
 	}}
 
-	if up {
+	hasGuest := !desired.Specification.IsInterface()
+	if up && hasGuest {
 		usage, err := manager.runtime.GetUsage(ctx, RuntimeMachine{ID: desired.ID})
 		if err != nil {
 			return metrics.Sample{}, err
@@ -44,7 +45,7 @@ func (manager *Manager) Metrics(ctx context.Context, identifier string) (metrics
 		}
 	}
 	// A paused guest cannot answer, so asking it would only wait for the timeout.
-	if observed.State == StateRunning {
+	if observed.State == StateRunning && hasGuest {
 		sample.Guest = manager.runtime.GetGuestUsage(ctx, RuntimeMachine{ID: desired.ID})
 	}
 
