@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/frappe/atlas/metal/internal/network"
 	platform "github.com/frappe/atlas/metal/internal/platform"
 )
 
@@ -42,6 +43,7 @@ type MigrationTLSConfig struct {
 	PrivateKeyFile  string
 	// ListenAddress is the node IP address. Each stream adds its own port.
 	ListenAddress string
+	Peers         network.MigrationPeers
 }
 
 // NewMigrationTransfer returns a transfer helper for one ZFS pool.
@@ -274,18 +276,18 @@ func (transfer *MigrationTransfer) validateTLS() error {
 	return nil
 }
 
-// serverTLSConfig requires a regional node certificate from both peers.
+// serverTLSConfig requires a regional node certificate from a migration peer.
 func (transfer *MigrationTransfer) serverTLSConfig() (*tls.Config, error) {
 	certificate, authority, err := transfer.loadTLSMaterial()
 	if err != nil {
 		return nil, err
 	}
-	return &tls.Config{
+	return transfer.tls.Peers.ServerTLS(&tls.Config{
 		Certificates: []tls.Certificate{certificate},
 		ClientCAs:    authority,
 		ClientAuth:   tls.RequireAndVerifyClientCert,
 		MinVersion:   tls.VersionTLS13,
-	}, nil
+	}), nil
 }
 
 // clientTLSConfig verifies the source certificate against its address.

@@ -276,7 +276,7 @@ func adoptConsoles(
 }
 
 func serve(options options, logger *slog.Logger) (serveError error) {
-	tlsConfigurations, err := loadTLS(options.tls)
+	tlsConfigurations, err := loadTLS(options.tls, network.NewMigrationPeers(wireGuardStatePath(options)))
 	if err != nil {
 		return err
 	}
@@ -517,6 +517,7 @@ func serve(options options, logger *slog.Logger) (serveError error) {
 			CertificateFile: options.tls.certificateFile,
 			PrivateKeyFile:  options.tls.privateKeyFile,
 			ListenAddress:   transferAddress,
+			Peers:           network.NewMigrationPeers(wireGuardStatePath(options)),
 		}),
 		stores.Images,
 		migrationCapacity,

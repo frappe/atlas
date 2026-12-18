@@ -287,12 +287,26 @@ class TestScalewayServers(UnitTestCase):
 	def test_set_power_state_uses_the_explicit_action(self) -> None:
 		servers = self.servers()
 
-		servers.set_power_state("server-id", ServerPowerAction.STOP)
+		for action in (ServerPowerAction.STOP, ServerPowerAction.FORCE_STOP):
+			servers.set_power_state("server-id", action)
 
-		self.assertEqual(
-			servers.client.request.call_args.args,
-			("POST", "/baremetal/v1/zones/fr-par-1/servers/server-id/stop"),
-		)
+			self.assertEqual(
+				servers.client.request.call_args.args,
+				("POST", "/baremetal/v1/zones/fr-par-1/servers/server-id/stop"),
+			)
+
+	def test_power_state_uses_redfish_names(self) -> None:
+		servers = self.servers()
+		for status, expected in (
+			("starting", "PoweringOn"),
+			("ready", "On"),
+			("stopping", "PoweringOff"),
+			("stopped", "Off"),
+			("error", None),
+		):
+			servers.client.request.return_value = {"id": "server-id", "status": status}
+			with self.subTest(status):
+				self.assertEqual(servers.read_power_state("server-id"), expected)
 
 	def test_delete_is_idempotent(self) -> None:
 		servers = self.servers()

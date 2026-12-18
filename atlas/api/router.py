@@ -66,7 +66,7 @@ kernels = atlas_router.subrouter(
 hosts = atlas_router.subrouter(
 	"hosts",
 	name="Hosts",
-	description="List Metal hosts and grant people temporary SSH access to them through Warpgate. Tenant 0 only.",
+	description="Read the Metal hosts that a tenant manages, control their power and change their tags. Tenant 0 also lists every host and grants people temporary SSH access through Warpgate.",
 )
 
 warpgate = atlas_router.subrouter(

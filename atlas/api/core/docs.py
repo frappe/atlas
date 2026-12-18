@@ -55,6 +55,7 @@ SECURITY_SCHEMES: dict[str, dict[str, str]] = {
 	},
 }
 PATH_PARAMETER_DESCRIPTIONS = {
+	"host_id": "Metal Server ID.",
 	"image_id": "Virtual machine image ID.",
 	"public_ip_id": "Public IP allocation ID.",
 	"virtual_machine_id": "Virtual machine ID.",

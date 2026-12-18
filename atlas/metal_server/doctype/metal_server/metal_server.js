@@ -9,7 +9,7 @@ frappe.ui.form.on("Metal Server", {
 
 		const power_error = frm.doc.__onload?.bmc_power_error;
 		frm.set_intro(
-			power_error && __("BMC power state: {0}", [frappe.utils.escape_html(power_error)]),
+			power_error && __("Power state: {0}", [frappe.utils.escape_html(power_error)]),
 			"red"
 		);
 
@@ -249,6 +249,7 @@ function show_drain_dialog(frm) {
 					filters: {
 						status: "Running",
 						is_provisioning_completed: 1,
+						is_externally_managed: 0,
 						name: ["!=", frm.doc.name],
 					},
 				}),

@@ -1108,8 +1108,134 @@
         "title": "HostAccessRevokePayload",
         "type": "object"
       },
+      "HostDetailResponse": {
+        "description": "One Metal host that the tenant manages.",
+        "examples": [
+          {
+            "id": "01a0f3e4-a305-77e1-9e93-18b07224f795",
+            "power_state": "On",
+            "private_ipv4_address": "10.0.0.10",
+            "public_ipv4_address": "203.0.113.10",
+            "size": {
+              "cpu_count": 64,
+              "disk_gib": 3500,
+              "memory_mib": 524288
+            },
+            "status": "running",
+            "tags": {
+              "rack": "r1"
+            },
+            "title": "metal-osa-2-1",
+            "wireguard_ip_address": "fdab:1:a305:77e1:9e93:18b0:7224:f795"
+          }
+        ],
+        "properties": {
+          "id": {
+            "description": "Metal Server ID. Use it in the host routes.",
+            "title": "Id",
+            "type": "string"
+          },
+          "power_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Live power state, such as `On`, `Off`, `PoweringOn` or `PoweringOff`. Null when Atlas cannot read it.",
+            "title": "Power State"
+          },
+          "private_ipv4_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "IPv4 address in the private network of the region.",
+            "title": "Private Ipv4 Address"
+          },
+          "public_ipv4_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Public IPv4 address of the host.",
+            "title": "Public Ipv4 Address"
+          },
+          "size": {
+            "$ref": "#/components/schemas/HostSizeResponse",
+            "description": "Hardware size of the host."
+          },
+          "status": {
+            "description": "Host lifecycle state.",
+            "title": "Status",
+            "type": "string"
+          },
+          "tags": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Host tags as key-value pairs.",
+            "title": "Tags",
+            "type": "object"
+          },
+          "title": {
+            "description": "Host name. People type it in `ssh <email>:<title>@warpgate.<domain>`.",
+            "title": "Title",
+            "type": "string"
+          },
+          "wireguard_ip_address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "IPv6 address in the WireGuard network between hosts.",
+            "title": "Wireguard Ip Address"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "status",
+          "tags",
+          "power_state",
+          "size",
+          "public_ipv4_address",
+          "private_ipv4_address",
+          "wireguard_ip_address"
+        ],
+        "title": "HostDetailResponse",
+        "type": "object"
+      },
+      "HostPowerPayload": {
+        "additionalProperties": false,
+        "description": "How to power off or reboot a host.",
+        "properties": {
+          "force": {
+            "default": false,
+            "description": "Cut the power instead of asking the operating system. Use it for a host that hangs. Unsaved data is lost. A provider without a forced action does the normal one.",
+            "title": "Force",
+            "type": "boolean"
+          }
+        },
+        "title": "HostPowerPayload",
+        "type": "object"
+      },
       "HostResponse": {
-        "description": "One Metal host that people can be granted SSH access to.",
+        "description": "One Metal host.",
         "examples": [
           {
             "id": "01a0f3e4-a305-77e1-9e93-18b07224f795",
@@ -1122,7 +1248,7 @@
         ],
         "properties": {
           "id": {
-            "description": "Metal Server ID. Use it in the access routes.",
+            "description": "Metal Server ID. Use it in the host routes.",
             "title": "Id",
             "type": "string"
           },
@@ -1152,6 +1278,54 @@
           "tags"
         ],
         "title": "HostResponse",
+        "type": "object"
+      },
+      "HostSizeResponse": {
+        "description": "The hardware size of one Metal host.",
+        "properties": {
+          "cpu_count": {
+            "description": "Number of CPU threads.",
+            "title": "Cpu Count",
+            "type": "integer"
+          },
+          "disk_gib": {
+            "description": "Storage in GiB.",
+            "title": "Disk Gib",
+            "type": "integer"
+          },
+          "memory_mib": {
+            "description": "Memory in MiB.",
+            "title": "Memory Mib",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cpu_count",
+          "memory_mib",
+          "disk_gib"
+        ],
+        "title": "HostSizeResponse",
+        "type": "object"
+      },
+      "HostTagsPayload": {
+        "additionalProperties": {
+          "anyOf": [
+            {
+              "maxLength": 1000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "description": "The host tags to change.",
+        "minProperties": 1,
+        "propertyNames": {
+          "maxLength": 128,
+          "minLength": 1
+        },
+        "title": "HostTagsPayload",
         "type": "object"
       },
       "ImageDownloadResponse": {
@@ -4048,7 +4222,7 @@
     },
     "/api/atlas/hosts": {
       "get": {
-        "description": "Returns the Metal hosts that are not deleted, with their tags, in title order. Pass `tag` to narrow them.",
+        "description": "Returns the Metal hosts that the tenant manages, with their tags, in title order. Tenant 0 gets every host that is not deleted. Pass `tag` to narrow them.",
         "operationId": "list_hosts",
         "parameters": [
           {
@@ -4167,13 +4341,97 @@
         ]
       }
     },
+    "/api/atlas/hosts/{host_id}": {
+      "get": {
+        "description": "Returns one host that the tenant manages, with its live power state.",
+        "operationId": "get_host",
+        "parameters": [
+          {
+            "description": "Metal Server ID.",
+            "in": "path",
+            "name": "host_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant that owns the resource, from 0 through 4294967295. A regional token must send the tenant of its own claim, and a Central token (tenant=*) names the tenant it acts for.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "required": true,
+            "schema": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostDetailResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication is required."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The caller cannot use this resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The resource does not exist."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request could not be completed."
+          }
+        },
+        "summary": "Get a host",
+        "tags": [
+          "Hosts"
+        ]
+      }
+    },
     "/api/atlas/hosts/{host_id}/access/grant": {
       "post": {
         "description": "Opens one host, or every host when the ID is `all`, to one person until `expires_at`. Atlas registers the person in Warpgate when needed, so they can sign in with Central afterwards.",
         "operationId": "grant_host_access",
         "parameters": [
           {
-            "description": "Host id.",
+            "description": "Metal Server ID.",
             "in": "path",
             "name": "host_id",
             "required": true,
@@ -4291,7 +4549,7 @@
         "operationId": "revoke_host_access",
         "parameters": [
           {
-            "description": "Host id.",
+            "description": "Metal Server ID.",
             "in": "path",
             "name": "host_id",
             "required": true,
@@ -4390,6 +4648,472 @@
           }
         },
         "summary": "Revoke host access",
+        "tags": [
+          "Hosts"
+        ]
+      }
+    },
+    "/api/atlas/hosts/{host_id}/actions/power-off": {
+      "post": {
+        "description": "Asks the operating system to shut down. With `force`, the host loses power at once. Poll the host route until `power_state` is `Off`.",
+        "operationId": "power_off_host",
+        "parameters": [
+          {
+            "description": "Metal Server ID.",
+            "in": "path",
+            "name": "host_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant that owns the resource, from 0 through 4294967295. A regional token must send the tenant of its own claim, and a Central token (tenant=*) names the tenant it acts for.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "required": true,
+            "schema": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "force": false
+              },
+              "schema": {
+                "$ref": "#/components/schemas/HostPowerPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostResponse"
+                }
+              }
+            },
+            "description": "The host accepted the action. Poll the host route."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request is not valid."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication is required."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The caller cannot use this resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The host does not exist, or the tenant does not manage it."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Atlas still sets up the host."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request could not be completed."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The host did not accept the action. `error.code` is `power_action_failed`."
+          }
+        },
+        "summary": "Power off a host",
+        "tags": [
+          "Hosts"
+        ]
+      }
+    },
+    "/api/atlas/hosts/{host_id}/actions/power-on": {
+      "post": {
+        "description": "Poll the host route until `power_state` is `On`.",
+        "operationId": "power_on_host",
+        "parameters": [
+          {
+            "description": "Metal Server ID.",
+            "in": "path",
+            "name": "host_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant that owns the resource, from 0 through 4294967295. A regional token must send the tenant of its own claim, and a Central token (tenant=*) names the tenant it acts for.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "required": true,
+            "schema": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostResponse"
+                }
+              }
+            },
+            "description": "The host accepted the action. Poll the host route."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication is required."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The caller cannot use this resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The host does not exist, or the tenant does not manage it."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Atlas still sets up the host."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request could not be completed."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The host did not accept the action. `error.code` is `power_action_failed`."
+          }
+        },
+        "summary": "Power on a host",
+        "tags": [
+          "Hosts"
+        ]
+      }
+    },
+    "/api/atlas/hosts/{host_id}/actions/reboot": {
+      "post": {
+        "description": "Asks the operating system to restart. With `force`, the host resets at once. `power_state` can stay `On` during a reboot.",
+        "operationId": "reboot_host",
+        "parameters": [
+          {
+            "description": "Metal Server ID.",
+            "in": "path",
+            "name": "host_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant that owns the resource, from 0 through 4294967295. A regional token must send the tenant of its own claim, and a Central token (tenant=*) names the tenant it acts for.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "required": true,
+            "schema": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "force": false
+              },
+              "schema": {
+                "$ref": "#/components/schemas/HostPowerPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostResponse"
+                }
+              }
+            },
+            "description": "The host accepted the action. Poll the host route."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request is not valid."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication is required."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The caller cannot use this resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The host does not exist, or the tenant does not manage it."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Atlas still sets up the host."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request could not be completed."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The host did not accept the action. `error.code` is `power_action_failed`."
+          }
+        },
+        "summary": "Reboot a host",
+        "tags": [
+          "Hosts"
+        ]
+      }
+    },
+    "/api/atlas/hosts/{host_id}/tags": {
+      "patch": {
+        "description": "A value adds or changes a tag, and `null` removes it. Tags that the request does not name stay.",
+        "operationId": "change_host_tags",
+        "parameters": [
+          {
+            "description": "Metal Server ID.",
+            "in": "path",
+            "name": "host_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Tenant that owns the resource, from 0 through 4294967295. A regional token must send the tenant of its own claim, and a Central token (tenant=*) names the tenant it acts for.",
+            "in": "header",
+            "name": "X-Tenant-ID",
+            "required": true,
+            "schema": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "old-label": null,
+                "role": "postgres"
+              },
+              "schema": {
+                "$ref": "#/components/schemas/HostTagsPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "A tag breaks a limit, or the request names no tag."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication is required."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The caller cannot use this resource."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The resource does not exist."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            },
+            "description": "The request could not be completed."
+          }
+        },
+        "summary": "Change host tags",
         "tags": [
           "Hosts"
         ]
@@ -8559,7 +9283,7 @@
       "name": "Kernels"
     },
     {
-      "description": "List Metal hosts and grant people temporary SSH access to them through Warpgate. Tenant 0 only.",
+      "description": "Read the Metal hosts that a tenant manages, control their power and change their tags. Tenant 0 also lists every host and grants people temporary SSH access through Warpgate.",
       "name": "Hosts"
     },
     {
