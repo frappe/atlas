@@ -130,8 +130,7 @@ func writeNodeTLSMaterial(t *testing.T) MigrationTLSConfig {
 		CAFile:          write("ca.crt", &pem.Block{Type: "CERTIFICATE", Bytes: authorityDER}),
 		CertificateFile: write("node.crt", &pem.Block{Type: "CERTIFICATE", Bytes: nodeDER}),
 		PrivateKeyFile:  write("node.key", &pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(nodeKey)}),
-		ListenAddress:   "[fdab::12]:9002",
-		TransferPort:    9002,
+		ListenAddress:   "fdab::12",
 	}
 }
 
@@ -218,7 +217,7 @@ func TestSnapshotRelayStopsWhenNoDestinationConnects(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The accept wait is bounded, so a destination that never dials cannot hold the
-	// fixed transfer port or keep the source lock looking busy.
+	// stream port or keep the source lock looking busy.
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 

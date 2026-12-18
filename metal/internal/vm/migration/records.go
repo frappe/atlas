@@ -220,6 +220,7 @@ type destinationRecord struct {
 	Intervals              []TransferProgress        `json:"intervals,omitempty"`
 	MemoryTransfer         *TransferProgress         `json:"memory_transfer,omitempty"`
 	SourceStopped          bool                      `json:"source_stopped,omitempty"`
+	StreamPort             int                       `json:"stream_port,omitempty"`
 
 	Error      *vm.OperationError `json:"error,omitempty"`
 	CreatedAt  time.Time          `json:"created_at"`
@@ -341,6 +342,7 @@ type sourceRecord struct {
 	AcknowledgedSequence    int         `json:"acknowledged_sequence,omitempty"`
 	FinalSequence           int         `json:"final_sequence,omitempty"`
 	TemporaryDiskLimitMiBps int         `json:"temporary_disk_limit_mibps,omitempty"`
+	StreamPort              int         `json:"stream_port,omitempty"`
 	// LastContactAt lets an idle source lock expire.
 	LastContactAt time.Time `json:"last_contact_at"`
 

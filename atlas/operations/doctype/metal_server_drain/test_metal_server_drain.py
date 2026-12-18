@@ -55,11 +55,12 @@ class TestMetalServerDrain(IntegrationTestCase):
 		with self.assertRaisesRegex(frappe.ValidationError, "only once"):
 			self.new_drain([self.destination, self.destination]).insert()
 
-	def test_requires_at_least_one_parallel_migration(self) -> None:
-		drain = self.new_drain([self.destination])
-		drain.parallel_migrations = 0
-		with self.assertRaisesRegex(frappe.ValidationError, "at least 1"):
-			drain.insert()
+	def test_limits_parallel_migrations_to_the_source_stream_ports(self) -> None:
+		for parallel_migrations in (0, 101):
+			drain = self.new_drain([self.destination])
+			drain.parallel_migrations = parallel_migrations
+			with self.assertRaisesRegex(frappe.ValidationError, "between 1 and 100"):
+				drain.insert()
 
 	def test_start_submits_a_drain_with_the_chosen_options(self) -> None:
 		drain = MetalServerDrain.start(
