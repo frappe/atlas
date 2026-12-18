@@ -442,6 +442,55 @@ def test_a_block_removed_by_a_full_map_forgets_the_events_of_the_client():
 	assert fetch("acme")[0] == 200
 
 
+def test_a_second_roll_in_one_tick_keeps_the_bucket():
+	"""ngx.timer.at rounds the delay down, so roll() can run twice in one tick. A fake clock forces this."""
+	config = """
+events {}
+http {
+	lua_package_path "/etc/nginx/lua/?.lua;;";
+	lua_shared_dict abuse_blocked 1m;
+	lua_shared_dict abuse_throttled 1m;
+	lua_shared_dict abuse_throttle_limiter 1m;
+	lua_shared_dict abuse_counts 1m;
+	lua_shared_dict abuse_buckets 1m;
+	init_by_lua_block {
+		local abuse = require("abuse")
+		local now = 1000
+		ngx.update_time = function() end
+		ngx.now = function() return now end
+		ngx.timer.at = function() return true end
+		local counts, buckets = ngx.shared.abuse_counts, ngx.shared.abuse_buckets
+		counts:set("98|2xx|client", 1)
+		abuse.roll(false)
+		now = 1009.999
+		abuse.roll(false)
+		counts:set("99|2xx|client", 2)
+		now = 1010
+		abuse.roll(false)
+		io.stderr:write(buckets:get(98), "\\n", buckets:get(99), "\\n")
+		os.exit(0)
+	}
+}
+"""
+	compose_exec("proxy", "sh", "-c", "mkdir -p /tmp/roll/logs && cat > /tmp/roll/nginx.conf", stdin=config)
+	res = exec_proxy_text(
+		"openresty",
+		"-p",
+		"/tmp/roll",
+		"-e",
+		"stderr",
+		"-c",
+		"/tmp/roll/nginx.conf",
+		"-g",
+		"daemon off; master_process off; pid /tmp/roll/nginx.pid;",
+	)
+
+	assert [json.loads(line) for line in res.stderr.splitlines()] == [
+		{"2xx": {"client": 1}},
+		{"2xx": {"client": 2}},
+	], res.stderr
+
+
 def test_a_gateway_error_does_not_count_as_a_5xx_of_the_site():
 	"""vm-bad sends a header that is not valid, so the 502 comes from nginx and not from the site."""
 	set_site("acme", VM_A)
