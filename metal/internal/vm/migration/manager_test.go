@@ -237,6 +237,8 @@ type fakeMigrationStorage struct {
 	datasetExists bool
 	resumeToken   string
 	received      int
+	receivePort   int
+	sendPorts     []int
 	aborts        int
 	sendErr       error
 	receiveErr    error
@@ -279,7 +281,8 @@ type fakeSourceStream struct {
 
 func (stream *fakeSourceStream) Wait() error { return <-stream.done }
 
-func (f *fakeMigrationStorage) StartSnapshotServer(ctx context.Context, _, name, base, token string) (storage.SourceStream, error) {
+func (f *fakeMigrationStorage) StartSnapshotServer(ctx context.Context, _, name, base, token string, port int) (storage.SourceStream, error) {
+	f.sendPorts = append(f.sendPorts, port)
 	f.sent = append(f.sent, name+"|"+base+"|"+token)
 	if f.sendStarted != nil {
 		f.sendStarted <- struct{}{}
@@ -299,8 +302,9 @@ func (f *fakeMigrationStorage) StartSnapshotServer(ctx context.Context, _, name,
 	return stream, nil
 }
 
-func (f *fakeMigrationStorage) ReceiveSnapshotTLS(ctx context.Context, _ string, _ string, _ *atomic.Int64) error {
+func (f *fakeMigrationStorage) ReceiveSnapshotTLS(ctx context.Context, _ string, _ string, port int, _ *atomic.Int64) error {
 	f.received++
+	f.receivePort = port
 	if f.receive != nil {
 		return f.receive(ctx)
 	}
@@ -344,9 +348,9 @@ type fakeSourceOperations struct {
 	kernelCalls int
 }
 
-func (c *fakeSourceOperations) PrepareSource(context.Context, string, string, string) (VirtualMachineDefinition, vm.State, error) {
+func (c *fakeSourceOperations) PrepareSource(context.Context, string, string, string) (SourceDescription, error) {
 	c.prepareCalls++
-	return c.prepareDefinition, c.prepareState, c.prepareError
+	return SourceDescription{Definition: c.prepareDefinition, ObservedState: c.prepareState, StreamPort: 9117}, c.prepareError
 }
 
 func (c *fakeSourceOperations) NextSnapshot(_ context.Context, _, _, _ string, receivedSequence int) (SourceSnapshot, error) {

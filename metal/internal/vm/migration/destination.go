@@ -68,10 +68,16 @@ func (m *Manager) AdvanceDestination(ctx context.Context, virtualMachineID strin
 		return nil
 	}
 
-	definition, observedState, err := m.source.PrepareSource(ctx, record.Source, record.ID, virtualMachineID)
+	source, err := m.source.PrepareSource(ctx, record.Source, record.ID, virtualMachineID)
+	if errors.Is(err, ErrNoFreeStreamPort) {
+		m.logger.Info("migration waits for a free source stream port", "migration_id", record.ID)
+		return nil
+	}
 	if err != nil {
 		return m.recordDestinationError(record, err)
 	}
+	definition, observedState := source.Definition, source.ObservedState
+	record.StreamPort = source.StreamPort
 	if definition.VirtualMachineID != virtualMachineID {
 		return m.recordDestinationError(record, fmt.Errorf("source returned definition for %s", definition.VirtualMachineID))
 	}

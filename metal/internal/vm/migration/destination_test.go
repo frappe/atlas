@@ -74,7 +74,7 @@ func TestAdvanceDestinationPreparesTheSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if record.Definition == nil {
+	if record.Definition == nil || record.StreamPort != 9117 {
 		t.Fatalf("record = %+v", record)
 	}
 
@@ -231,6 +231,22 @@ func TestAdvanceDestinationExpiresAStaleReservation(t *testing.T) {
 	}
 	if migrationManager.IsDestinationReserved("vm-1") {
 		t.Fatal("reservation kept after expiry")
+	}
+}
+
+func TestAdvanceDestinationWaitsForAFreeStreamPort(t *testing.T) {
+	manager, _, source := newMigrationManager(t)
+	source.prepareError = ErrNoFreeStreamPort
+	if _, err := manager.CreateDestination(t.Context(), "mig-1", "vm-1", "https://10.0.0.3:9000", nil, false, false); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := manager.AdvanceDestination(t.Context(), "vm-1"); err != nil {
+		t.Fatalf("advance = %v, want a quiet wait", err)
+	}
+	record, err := manager.DestinationStatus(t.Context(), "mig-1")
+	if err != nil || record.Phase != PhasePreparing || record.Error != nil {
+		t.Fatalf("record = %+v, %v", record, err)
 	}
 }
 

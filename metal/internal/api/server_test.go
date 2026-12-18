@@ -24,6 +24,7 @@ import (
 	"github.com/frappe/atlas/metal/internal/network"
 	"github.com/frappe/atlas/metal/internal/storage"
 	"github.com/frappe/atlas/metal/internal/vm"
+	"github.com/frappe/atlas/metal/internal/vm/migration"
 
 	"github.com/frappe/atlas/metal/internal/telemetry"
 	"github.com/labstack/echo/v5"
@@ -940,6 +941,7 @@ func TestPublicAPIErrorMapsUploadAndShutdownErrors(t *testing.T) {
 		code   string
 	}{
 		{name: "invalid upload", err: storage.ErrInvalidUpload, status: http.StatusBadRequest, code: "invalid_request"},
+		{name: "stream ports", err: migration.ErrNoFreeStreamPort, status: http.StatusTooManyRequests, code: "stream_ports_in_use"},
 		{name: "shutdown", err: storage.ErrShuttingDown, status: http.StatusServiceUnavailable, code: "unavailable"},
 		{name: "full host storage", err: fmt.Errorf("write record: %w", &os.PathError{Op: "write", Path: "config.json", Err: syscall.ENOSPC}), status: http.StatusInsufficientStorage, code: "host_storage_full"},
 	} {
