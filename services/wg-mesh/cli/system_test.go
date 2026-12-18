@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"os/exec"
 	"strings"
@@ -95,7 +96,17 @@ func TestRunTCBatchNumbersFailedLinesAcrossProcesses(t *testing.T) {
 	if len(failures) != 1 || !strings.HasPrefix(failures[2*tcBatchLines+5], "Cannot find device") {
 		t.Fatalf("runTCBatch returned failures %v", failures)
 	}
-	if arrays := strings.Count(output, "[]"); arrays != len(lines)-1 {
+	// Count the arrays, not their content, so filters on lo do not matter.
+	decoder := json.NewDecoder(strings.NewReader(output))
+	arrays := 0
+	for decoder.More() {
+		var filters []json.RawMessage
+		if err := decoder.Decode(&filters); err != nil {
+			t.Fatal(err)
+		}
+		arrays++
+	}
+	if arrays != len(lines)-1 {
 		t.Fatalf("runTCBatch printed %d arrays for %d successful lines", arrays, len(lines)-1)
 	}
 }
