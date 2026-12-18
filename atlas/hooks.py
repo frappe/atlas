@@ -226,6 +226,7 @@ scheduler_events = {
 		"* * * * * */5": [
 			"atlas.operations.doctype.metald_update.metald_update.run_metald_update_steps",
 			"atlas.operations.doctype.metal_server_drain.metal_server_drain.run_metal_server_drain_steps",
+			"atlas.vm.core.vm_migration.reconcile_migrations",
 		],
 		"* * * * * */10": [
 			"atlas.vm.core.reconciliation.reconcile_terminating_records",
@@ -259,7 +260,7 @@ scheduler_events = {
 			"atlas.metal_server.core.public_ip_service.replenish_direct_allocations",
 			"atlas.atlas.doctype.ssh_task.ssh_task.mark_timed_out_ssh_tasks",
 			"atlas.atlas.doctype.atlas_instance.atlas_instance.sync_atlas_instance_health",
-			"atlas.vm.core.vm_migration.reconcile_migrations",
+			"atlas.vm.core.vm_migration.discard_returned_destinations",
 			"atlas.vm.core.vm_sleep.enqueue_sleep_state_reconciliation",
 			"atlas.vm.core.sleepy_rebalance.enqueue_sleepy_host_rebalances",
 			"atlas.vm.core.reconciliation.reconcile_stale_drafts",
