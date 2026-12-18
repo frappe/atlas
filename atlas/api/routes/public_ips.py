@@ -49,6 +49,7 @@ def list_public_ips(query: PublicIPListQuery) -> Page[PublicIPResponse]:
 			"status",
 			"is_reserved",
 			"virtual_machine",
+			"virtual_interface",
 			"creation",
 		],
 		order_by="creation desc",

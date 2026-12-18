@@ -22,6 +22,7 @@ Tests sit beside the code as `test_*.py`.
 | People access to hosts | [Host access](../region/host-access.md#people-access-through-warpgate) | [Service module](../../atlas/service/SPEC.md) | [Warpgate](../../atlas/service/core/warpgate/), [host API](../../atlas/api/routes/hosts.py) |
 | Host sync | [Host sync](../region/host-sync.md) | [Metal Server module](../../atlas/metal_server/SPEC.md) | [Usage job](../../atlas/metal_server/usage.py) |
 | Public IPs | [Public IPs](../networking/public-ips.md) | [Metal Server module](../../atlas/metal_server/SPEC.md) | [Public IP service](../../atlas/metal_server/core/public_ip_service.py) |
+| Virtual Interfaces | [Virtual Interfaces](../networking/virtual-interfaces.md) | [VM module](../../atlas/vm/SPEC.md) | [Virtual network](../../atlas/vm/core/virtual_network.py), [interface service](../../atlas/vm/core/virtual_interface_service.py) |
 | Service VM lifecycle | [Service VMs](../region/service-vms.md) | [Service module](../../atlas/service/SPEC.md) | [Service records](../../atlas/service/doctype/) |
 | Proxy setup | [Provision a proxy](../networking/http-proxy/provisioning.md) | [Service module](../../atlas/service/SPEC.md) | [Proxy provisioner](../../atlas/service/core/proxy/provisioning.py) |
 | Cargo setup and bucket | [Cargo service](../region/cargo.md) | [Service module](../../atlas/service/SPEC.md) | [Cargo provisioner](../../atlas/service/core/cargo/provisioning.py), [bucket job](../../atlas/service/core/cargo/bucket.py) |

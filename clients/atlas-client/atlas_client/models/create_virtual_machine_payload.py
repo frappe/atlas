@@ -46,9 +46,9 @@ class CreateVirtualMachinePayload:
             firewall (FirewallPayload | Unset): The complete desired firewall configuration.
             hostname (str | Unset): Guest hostname. Default: ''.
             ipv4_internet_access (bool | Unset): Reach the IPv4 internet through host NAT. A public IPv4 address needs it.
-                Without it and without a public IPv6 address, the VM reaches only the mesh. Default: True.
+                Without it and without a public IPv6 address, only the mesh is reachable. Default: True.
             is_burstable (bool | Unset): Whether the VM can use CPU above its baseline. Default: False.
-            is_privileged (bool | Unset): Whether the guest can reach every tenant through the mesh. Default: False.
+            is_privileged (bool | Unset): Reach every tenant through the mesh. Only tenant 0 can set it. Default: False.
             is_termination_protected (bool | Unset): Whether deletion is blocked. Default: False.
             metadata (CreateVirtualMachinePayloadMetadata | Unset): Custom guest metadata.
             placement_rules (list[AffinityAllOfPayload | AffinityAnyOfPayload | AffinityRulePayload] | Unset): Rules that
