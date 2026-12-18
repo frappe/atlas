@@ -16,3 +16,43 @@ func TestIgnoreMissingAcceptsAnAlreadyDeletedRoute(t *testing.T) {
 		t.Fatal("ignoreMissing hid a real failure")
 	}
 }
+
+func TestReadAttachedHooksSkipsTheArrayOfAFailedLine(t *testing.T) {
+	// Output of tc -json -force -batch on a host, where the second interface does not exist.
+	output := `[{"protocol":"all","pref":10,"kind":"bpf","chain":0},{"protocol":"all","pref":10,"kind":"bpf","chain":0,"options":{"handle":"0x1","bpf_name":"handle_vm_packet:[*fsobj]","direct-action":true}}]
+[]
+`
+	errorOutput := "Cannot find device \"vh-gone\"\nCommand failed -:2\n"
+	hooks := []programHook{
+		{interfaceName: "vh-100000", direction: "ingress"},
+		{interfaceName: "vh-gone", direction: "ingress"},
+		{interfaceName: "bond0.2", direction: "egress"},
+	}
+
+	failures := readTCBatchFailures(errorOutput)
+	if failures[2] != `Cannot find device "vh-gone"` || len(failures) != 1 {
+		t.Fatalf("readTCBatchFailures returned %v", failures)
+	}
+	if err := readAttachedHooks(hooks, output, failures); err != nil {
+		t.Fatal(err)
+	}
+	if !hooks[0].wasAttached || hooks[1].wasAttached || hooks[2].wasAttached {
+		t.Fatalf("readAttachedHooks marked %+v", hooks)
+	}
+}
+
+func TestReadAttachedHooksFailsWhenAnArrayIsMissing(t *testing.T) {
+	hooks := []programHook{{interfaceName: "vh-1", direction: "ingress"}, {interfaceName: "vh-2", direction: "ingress"}}
+	if err := readAttachedHooks(hooks, "[]\n", map[int]string{}); err == nil {
+		t.Fatal("readAttachedHooks accepted output with one array for two lines")
+	}
+}
+
+func TestReadAttachedHooksFailsOnAnInterruptedDump(t *testing.T) {
+	// tc prints the array of an interrupted dump and still fails the line.
+	hooks := []programHook{{interfaceName: "vh-1", direction: "ingress"}, {interfaceName: "vh-2", direction: "ingress"}}
+	failures := readTCBatchFailures("Dump terminated\nCommand failed -:1\n")
+	if err := readAttachedHooks(hooks, "[]\n[]\n", failures); err == nil {
+		t.Fatal("readAttachedHooks accepted a failed dump")
+	}
+}
