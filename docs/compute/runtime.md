@@ -93,6 +93,8 @@ Before every resume from memory, Metal writes the host wall clock to the guest m
 
 Images built before this change ignore the key and wait for time sync.
 
+The host clock comes from `systemd-timesyncd`. `install-metald.sh` installs it in place of chrony and removes `networkd-dispatcher`, which chrony pulls in. `networkd-dispatcher` logs an error each time a VM link goes away before it can read the link. A host that was installed before this change keeps chrony until `install-metald.sh` runs again.
+
 ## Limits and recovery
 
 ### Daemon restart
