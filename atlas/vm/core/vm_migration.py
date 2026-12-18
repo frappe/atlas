@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import time
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
@@ -28,11 +27,7 @@ if TYPE_CHECKING:
 		VirtualMachineMigration,
 	)
 
-COPY_POLL_SECONDS = 5
-TRANSITION_POLL_SECONDS = 2
-TRANSITION_PHASES = frozenset({"stopping", "starting"})
-MAXIMUM_RUN_DURATION = timedelta(minutes=30)
-MIGRATION_JOB_TIMEOUT_SECONDS = int(MAXIMUM_RUN_DURATION.total_seconds()) + 120
+DESTINATION_SELECTION_RETRY = timedelta(minutes=1)
 DESTINATION_VISIBILITY_TIMEOUT = timedelta(minutes=10)
 # A copy slower than this throughput, plus the margin, is stuck. The margin covers Metal's
 # 30-minute incremental copy budget.
@@ -52,7 +47,6 @@ class MigrationService:
 
 	def __init__(self, migration: VirtualMachineMigration) -> None:
 		self.migration = migration
-		self.last_contact_at: datetime | None = None
 
 	@classmethod
 	@use_read_committed
@@ -160,7 +154,7 @@ class MigrationService:
 		)
 
 	def run(self) -> None:
-		"""Select a destination when needed, then drive it until it settles."""
+		"""Advance the migration by one step. The reconciler runs it again every 5 seconds."""
 		if self.migration.status in TERMINAL_STATUSES:
 			# A status edited by hand skips settle, so release a lock that it left on the VM.
 			self.release_virtual_machine()
@@ -169,41 +163,36 @@ class MigrationService:
 		if self.is_canceling and not self.migration.destination_metal_server:
 			self.settle("failed" if self.has_failed else "aborted")
 			return
-		if self.migration.status == "scheduled":
-			if not self.select_destination_metal_server():
-				return
-			frappe.db.commit()  # nosemgrep
-
-		# Metal bounds the copy and the cutover. At the deadline the reconciler starts a new run.
-		deadline = now_datetime() + MAXIMUM_RUN_DURATION
-		self.last_contact_at = now_datetime()
-		self.request_destination()
-		self.poll_until_settled(deadline)
-
-	def request_destination(self) -> None:
-		"""Ask the destination to continue or to abort. The poll loop retries a retryable error."""
-		if self.is_canceling:
-			self.request_destination_abort()
+		if self.migration.status == "scheduled" and not self.start():
 			return
+
+		status = self.poll()
+		if not self.advance(status):
+			self.fail_stuck_copy(status)
+
+	def start(self) -> bool:
+		"""Reserve a destination and ask it to pull the VM. Return False to retry later."""
+		if not self.is_selection_retry_due or not self.select_destination_metal_server():
+			return False
+		frappe.db.commit()  # nosemgrep
+
+		# A poll that finds no migration repeats a request that failed here.
 		try:
 			self.send_request()
 		except MetalClientError as error:
 			if not error.retryable:
 				raise
 			self.record_error(error)
+		return True
 
-	def poll_until_settled(self, deadline: datetime) -> None:
-		"""Poll Metal until the migration settles, and fail a copy that outlives its limit."""
+	def fail_stuck_copy(self, status: dict[str, Any]) -> None:
+		"""Fail a copy that nobody canceled and that outlived its limit."""
+		if self.status_from_response(status) not in COPY_STATUSES or self.is_canceling:
+			return
 		copy_deadline = self.copy_deadline()
-		while now_datetime() < deadline:
-			status = self.poll()
-			if self.advance(status):
-				return
-			is_copying = self.status_from_response(status) in COPY_STATUSES
-			if is_copying and not self.is_canceling and copy_deadline and now_datetime() > copy_deadline:
-				self.fail("copy_timeout", f"The copy did not reach cutover by {copy_deadline}.")
-				self.request_destination_abort()
-			time.sleep(self.poll_interval(status))
+		if copy_deadline and now_datetime() > copy_deadline:
+			self.fail("copy_timeout", f"The copy did not reach cutover by {copy_deadline}.")
+			self.request_destination_abort()
 
 	def select_destination_metal_server(self) -> bool:
 		"""Reserve the requested or an eligible destination. Return False to retry later."""
@@ -402,14 +391,8 @@ class MigrationService:
 					self.record_error(error)
 				return {"status": "missing"}
 			raise
-		self.last_contact_at = now_datetime()
 		self.store_progress(status)
 		return status
-
-	@staticmethod
-	def poll_interval(status: dict[str, Any]) -> int:
-		"""Return the wait time for one Metal migration state."""
-		return TRANSITION_POLL_SECONDS if status.get("phase") in TRANSITION_PHASES else COPY_POLL_SECONDS
 
 	def store_progress(self, response: dict[str, Any]) -> None:
 		"""Store one Metal response as typed parent fields and transfer rows."""
@@ -417,6 +400,7 @@ class MigrationService:
 		status = self.status_from_response(response)
 		values: dict[str, Any] = {
 			"duration_seconds": self.duration_seconds,
+			"last_contact_at": now_datetime(),
 		}
 		if status:
 			values["status"] = status
@@ -750,10 +734,19 @@ class MigrationService:
 	@property
 	def is_expired(self) -> bool:
 		"""Report whether the destination stayed silent for the visibility timeout."""
-		last_contact_at = self.last_contact_at or self.migration.started_at
+		last_contact_at = self.migration.last_contact_at or self.migration.started_at
 		return bool(
 			last_contact_at
 			and now_datetime() > get_datetime(last_contact_at) + DESTINATION_VISIBILITY_TIMEOUT
+		)
+
+	@property
+	def is_selection_retry_due(self) -> bool:
+		"""Return whether destination selection can run again after its last failure."""
+		last_attempt_at = self.migration.last_destination_metal_server_selection_at
+		return (
+			not last_attempt_at
+			or now_datetime() >= get_datetime(last_attempt_at) + DESTINATION_SELECTION_RETRY
 		)
 
 	def copy_deadline(self) -> datetime | None:
@@ -863,11 +856,10 @@ def memory_snapshot_skipped_message(reason: str) -> str:
 
 
 def reconcile_migration(migration_name: str) -> None:
-	"""Queue the worker that advances one migration. A second call is deduplicated."""
+	"""Queue one step of a migration. A second call is deduplicated."""
 	frappe.enqueue(
 		"atlas.vm.core.vm_migration.run_migration",
-		queue="long",
-		timeout=MIGRATION_JOB_TIMEOUT_SECONDS,
+		queue="short",
 		migration_name=migration_name,
 		job_id=f"atlas||vm-migration||{migration_name}",
 		deduplicate=True,
@@ -877,7 +869,7 @@ def reconcile_migration(migration_name: str) -> None:
 
 @run_as_admin
 def run_migration(migration_name: str) -> None:
-	"""Advance one migration until it completes or waits for destination capacity."""
+	"""Advance one migration by one step."""
 	frappe.db.sql("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED")
 	migration: VirtualMachineMigration = frappe.get_doc("Virtual Machine Migration", migration_name)
 	service = MigrationService(migration)
@@ -905,9 +897,9 @@ def reconcile_migrations() -> None:
 	"""Requeue every migration that still owns a VM action lock."""
 	for name in get_active_migrations():
 		reconcile_migration(name)
-	discard_returned_destinations()
 
 
+@run_as_admin
 def discard_returned_destinations() -> None:
 	"""Discard the destination of a migration whose source an operator restored, once its host reports again."""
 	migrations = frappe.get_all(
