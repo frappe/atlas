@@ -148,7 +148,7 @@ type programAttachment struct {
 	path          string
 }
 
-// attachPrograms attaches pinned programs in one tc batch.
+// attachPrograms attaches pinned programs in a tc batch.
 func attachPrograms(attachments []programAttachment) error {
 	lines := make([]string, 0, 2*len(attachments))
 	for _, attachment := range attachments {
@@ -162,7 +162,11 @@ func attachPrograms(attachments []programAttachment) error {
 		return err
 	}
 
-	// clsact may exist already, so only a failed filter line counts.
+	return attachFailures(attachments, failures)
+}
+
+// attachFailures reports the failed filter lines of an attach batch. clsact may exist already, so its line does not count.
+func attachFailures(attachments []programAttachment, failures map[int]string) error {
 	var attachErrors []error
 	for index, attachment := range attachments {
 		if message, failed := failures[2*index+2]; failed {
@@ -230,7 +234,10 @@ func readAttachedHooks(hooks []programHook, output string, failures map[int]stri
 	return nil
 }
 
-// runTCBatch runs tc once, because each tc start reads every host link. It returns the message of each failed line by number.
+// tcBatchLines bounds one tc process, which keeps a descriptor open for each program it attaches.
+const tcBatchLines = 512
+
+// runTCBatch runs tc in few processes, because each tc start reads every host link. It returns the message of each failed line by number.
 func runTCBatch(lines []string, options ...string) (string, map[int]string, error) {
 	// tc stops the whole batch on these characters without a failed line number.
 	for _, line := range lines {
@@ -239,6 +246,24 @@ func runTCBatch(lines []string, options ...string) (string, map[int]string, erro
 		}
 	}
 
+	var output strings.Builder
+	failures := make(map[int]string)
+	for start := 0; start < len(lines); start += tcBatchLines {
+		chunkOutput, chunkFailures, err := runTCProcess(lines[start:min(start+tcBatchLines, len(lines))], options)
+		if err != nil {
+			return "", nil, err
+		}
+
+		output.WriteString(chunkOutput)
+		for number, message := range chunkFailures {
+			failures[start+number] = message
+		}
+	}
+
+	return output.String(), failures, nil
+}
+
+func runTCProcess(lines []string, options []string) (string, map[int]string, error) {
 	command := exec.Command("tc", append(options, "-force", "-batch", "-")...)
 	command.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
 	var output, errorOutput strings.Builder

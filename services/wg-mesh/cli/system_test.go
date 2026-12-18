@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -54,5 +55,22 @@ func TestReadAttachedHooksFailsOnAnInterruptedDump(t *testing.T) {
 	failures := readTCBatchFailures("Dump terminated\nCommand failed -:1\n")
 	if err := readAttachedHooks(hooks, "[]\n[]\n", failures); err == nil {
 		t.Fatal("readAttachedHooks accepted a failed dump")
+	}
+}
+
+func TestAttachFailuresCountsOnlyFilterLines(t *testing.T) {
+	attachments := []programAttachment{
+		{interfaceName: "vh-1", direction: "ingress", path: "/sys/fs/bpf/vm"},
+		{interfaceName: "vh-2", direction: "ingress", path: "/sys/fs/bpf/vm"},
+	}
+
+	// Line 1 and 3 add clsact, which exists already. Line 4 attaches to vh-2.
+	err := attachFailures(attachments, map[int]string{1: "Exclusivity flag on", 3: "Exclusivity flag on", 4: "No such file or directory"})
+	if err == nil || !strings.Contains(err.Error(), "vh-2") || strings.Contains(err.Error(), "vh-1") {
+		t.Fatalf("attachFailures returned %v", err)
+	}
+
+	if err := attachFailures(attachments, map[int]string{1: "Exclusivity flag on"}); err != nil {
+		t.Fatalf("attachFailures failed on an existing clsact: %v", err)
 	}
 }
