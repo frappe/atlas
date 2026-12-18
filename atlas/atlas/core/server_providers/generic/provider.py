@@ -72,7 +72,7 @@ class GenericProvider(ServerProvider):
 		)
 
 	@override
-	def read_bmc_power_state(self, server: "MetalServer") -> str | None:
+	def read_power_state(self, server: "MetalServer") -> str | None:
 		"""Read power state when Redfish and the host's BMC URL are set."""
 		if not (self.has_bmc_driver and server.bmc_url):
 			return None

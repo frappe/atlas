@@ -14,12 +14,13 @@ from frappe.utils import add_days, cint, flt, now_datetime
 from frappe.utils.background_jobs import is_job_enqueued
 
 from atlas.atlas.core.background_jobs import run_as_admin
+from atlas.atlas.core.exceptions import AtlasConflictError
 from atlas.atlas.core.server_providers.base import (
 	ProviderOperationError,
 	ServerCreateRequest,
 	ServerPowerAction,
 )
-from atlas.atlas.core.tags import validate_tags
+from atlas.atlas.core.tags import read_tags, validate_tags
 from atlas.atlas.core.telemetry.datum import get_datum_url
 from atlas.atlas.core.tls.metal import CERTIFICATE_RENEWAL_WINDOW_DAYS, is_certificate_authority_expiring
 from atlas.atlas.doctype.ssh_task.ssh_task import SSHTask
@@ -39,6 +40,8 @@ from atlas.metal_server.core.host_installation import (
 from atlas.metal_server.core.provisioning import ServerProvisioner
 from atlas.metal_server.usage import enqueue_server_sync
 from atlas.operations.doctype.metal_server_drain.metal_server_drain import MetalServerDrain
+from atlas.vm.core.placement.affinity import RESERVED_MIGRATION_STATUSES
+from atlas.vm.core.placement.context import PlacementContext
 
 if TYPE_CHECKING:
 	from atlas.atlas.doctype.atlas_settings.atlas_settings import AtlasSettings
@@ -69,9 +72,11 @@ class MetalServer(Document):
 		host_compatibility_report: DF.Code | None
 		is_cpu_pinning_enabled: DF.Check
 		is_cpu_template_disabled: DF.Check
+		is_externally_managed: DF.Check
 		is_in_maintenance: DF.Check
 		is_provisioning_completed: DF.Check
 		is_sleepy_vm_host: DF.Check
+		managed_by_tenant_id: DF.Int
 		metald_tls_certificate: DF.Password | None
 		metald_tls_expires_on: DF.Datetime | None
 		metald_tls_private_key: DF.Password | None
@@ -137,16 +142,19 @@ class MetalServer(Document):
 
 	@property
 	def bmc_power_state(self) -> str | None:
-		"""Read BMC power state for Desk and expose failures in onload.
+		"""Read the live power state from the BMC or the provider API, and expose failures in onload.
 
 		Cache a good read for 10 seconds. A save changes `modified` and so starts a new cache entry.
 		"""
+		if not self.provider_server_id or self.status == "Deleted":
+			return None
+
 		key = f"atlas:bmc_power_state:{self.name}:{self.modified}"
 		if power_state := frappe.cache.get_value(key):
 			return power_state
 
 		try:
-			power_state = self.settings.server_provider_controller.read_bmc_power_state(self)
+			power_state = self.settings.server_provider_controller.read_power_state(self)
 		except ProviderOperationError as error:
 			self.set_onload("bmc_power_error", str(error))
 			return None
@@ -199,6 +207,7 @@ class MetalServer(Document):
 		self._validate_title()
 		validate_tags(self)
 		self._validate_cpu_template()
+		self._validate_externally_managed()
 		self._set_wireguard_ip_address_if_not_set()
 
 	def _validate_cpu_template(self) -> None:
@@ -206,6 +215,24 @@ class MetalServer(Document):
 		report = frappe.parse_json((self.get_doc_before_save() or self).host_compatibility_report or "{}")
 		if not self.is_cpu_template_disabled and (error := report.get("default_cpu_template_error")):
 			frappe.throw(_("Metal Server {0} needs Disable CPU Template: {1}.").format(self.name, error))
+
+	def _validate_externally_managed(self) -> None:
+		"""Refuse to hand a host with VMs to a tenant."""
+		if not self.is_externally_managed or not self.has_value_changed("is_externally_managed"):
+			return
+
+		# Locking reads also see what a placement committed after this transaction started. A migration
+		# locks its own row before the VM, so read them in that order.
+		PlacementContext.lock_host_for_transaction(self.name)
+		incoming_migration = {
+			"destination_metal_server": self.name,
+			"status": ["in", RESERVED_MIGRATION_STATUSES],
+		}
+		if frappe.db.get_value("Virtual Machine Migration", incoming_migration, for_update=True):
+			frappe.throw(_("A Virtual Machine migrates to {0} now.").format(self.name))
+
+		if frappe.db.get_value("Virtual Machine", {"server": self.name}, for_update=True):
+			frappe.throw(_("Delete or migrate every Virtual Machine on {0} first.").format(self.name))
 
 	def before_save(self) -> None:
 		"""Preserve synced host facts from the locked database row."""
@@ -289,29 +316,43 @@ class MetalServer(Document):
 	@frappe.whitelist(methods=["POST"])
 	def reboot_server(self) -> None:
 		"""Reboot the provider server."""
-		self._validate_power_action()
-		self.settings.server_provider_controller.set_power_state(
-			self._provider_server_id(), ServerPowerAction.REBOOT
-		)
+		frappe.only_for("System Manager")
+		self.run_power_action(ServerPowerAction.REBOOT)
 
 	@frappe.whitelist(methods=["POST"])
 	def poweroff_server(self) -> None:
 		"""Stop the provider server."""
-		self._validate_power_action()
-		self.settings.server_provider_controller.set_power_state(
-			self._provider_server_id(), ServerPowerAction.STOP
-		)
-		self.db_set("status", "Stopped")
+		frappe.only_for("System Manager")
+		self.run_power_action(ServerPowerAction.STOP)
 
 	@frappe.whitelist(methods=["POST"])
 	def poweron_server(self) -> None:
 		"""Start the provider server."""
+		frappe.only_for("System Manager")
+		self.run_power_action(ServerPowerAction.START)
+
+	def run_power_action(self, action: ServerPowerAction) -> None:
+		"""Send one power action to the provider and store the status that follows it. The caller checks access."""
 		self._validate_power_action()
-		self.settings.server_provider_controller.set_power_state(
-			self._provider_server_id(), ServerPowerAction.START
-		)
-		if self.is_provisioning_completed:
+		self.settings.server_provider_controller.set_power_state(self._provider_server_id(), action)
+
+		if action in (ServerPowerAction.STOP, ServerPowerAction.FORCE_STOP):
+			self.db_set("status", "Stopped")
+		elif action == ServerPowerAction.START and self.is_provisioning_completed:
 			self.db_set("status", "Running")
+
+	def is_managed_by(self, tenant_id: int) -> bool:
+		"""Return whether a tenant manages this host. An empty tenant ID reads as 0, so the flag decides too."""
+		if self.status == "Deleted" or not self.is_externally_managed:
+			return False
+
+		return self.managed_by_tenant_id == tenant_id
+
+	def change_tags(self, changes: dict[str, str | None]) -> None:
+		"""Add or change each named tag, remove the ones with no value, and keep every other tag."""
+		tags = {**read_tags(self), **changes}
+		self.set("tags", [{"key": key, "value": value} for key, value in tags.items() if value is not None])
+		self.save(ignore_permissions=True)
 
 	@frappe.whitelist(methods=["POST"])
 	def archive_server(self) -> None:
@@ -671,17 +712,20 @@ class MetalServer(Document):
 
 	def _validate_power_action(self) -> None:
 		"""Check that a power action can run for this Server."""
-		frappe.only_for("System Manager")
 		if self.status == "Deleted":
 			frappe.throw(_("Metal Server {0} is deleted.").format(self.name))
 
 		if is_job_enqueued(self.setup_job_id):
-			frappe.throw(_("Metal Server setup still runs for {0}.").format(self.name))
+			frappe.throw(
+				_("Metal Server setup still runs for {0}.").format(self.name), exc=AtlasConflictError
+			)
 
 	def _provider_server_id(self) -> str:
 		"""Return the provider server ID for a remote operation."""
 		if not self.provider_server_id:
-			frappe.throw(_("Metal Server {0} has no provider server ID.").format(self.name))
+			frappe.throw(
+				_("Metal Server {0} has no provider server ID.").format(self.name), exc=AtlasConflictError
+			)
 		return self.provider_server_id
 
 	def _set_storage_pool_device(self, storage_pool_device: str | None) -> None:

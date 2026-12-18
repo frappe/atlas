@@ -29,12 +29,12 @@ FROM (
     INNER JOIN (
         SELECT labels['server'] AS server, argMax(labels['sleepy'], last_ts) AS sleepy,
                argMax(labels['architecture'], last_ts) AS architecture, argMax(labels['status'], last_ts) AS status,
-               argMax(labels['maintenance'], last_ts) AS maintenance
+               argMax(labels['maintenance'], last_ts) AS maintenance, argMax(labels['external'], last_ts) AS external
         FROM datum.latest_value(metric = 'atlas_metal_server_info', window = 900)
         WHERE resource_id = 'atlas'
         GROUP BY server
     ) AS i ON i.server = c.server
-    WHERE i.status = 'Running' AND i.maintenance != 'true'
+    WHERE i.status = 'Running' AND i.maintenance != 'true' AND i.external != 'true'
       AND c.server IN (
         SELECT labels['server'] AS server
         FROM datum.latest_value(metric = 'atlas_host_sync_age_seconds', window = 900)

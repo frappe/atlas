@@ -122,8 +122,8 @@ def sync_detailed(
 ) -> Response[ApiErrorResponse | PageHostResponse]:
     """ List hosts
 
-     Returns the Metal hosts that are not deleted, with their tags, in title order. Pass `tag` to narrow
-    them.
+     Returns the Metal hosts that the tenant manages, with their tags, in title order. Tenant 0 gets
+    every host that is not deleted. Pass `tag` to narrow them.
 
     Args:
         offset (int | Unset): Number of matching resources to skip. Default: 0.
@@ -166,8 +166,8 @@ def sync(
 ) -> ApiErrorResponse | PageHostResponse | None:
     """ List hosts
 
-     Returns the Metal hosts that are not deleted, with their tags, in title order. Pass `tag` to narrow
-    them.
+     Returns the Metal hosts that the tenant manages, with their tags, in title order. Tenant 0 gets
+    every host that is not deleted. Pass `tag` to narrow them.
 
     Args:
         offset (int | Unset): Number of matching resources to skip. Default: 0.
@@ -205,8 +205,8 @@ async def asyncio_detailed(
 ) -> Response[ApiErrorResponse | PageHostResponse]:
     """ List hosts
 
-     Returns the Metal hosts that are not deleted, with their tags, in title order. Pass `tag` to narrow
-    them.
+     Returns the Metal hosts that the tenant manages, with their tags, in title order. Tenant 0 gets
+    every host that is not deleted. Pass `tag` to narrow them.
 
     Args:
         offset (int | Unset): Number of matching resources to skip. Default: 0.
@@ -249,8 +249,8 @@ async def asyncio(
 ) -> ApiErrorResponse | PageHostResponse | None:
     """ List hosts
 
-     Returns the Metal hosts that are not deleted, with their tags, in title order. Pass `tag` to narrow
-    them.
+     Returns the Metal hosts that the tenant manages, with their tags, in title order. Tenant 0 gets
+    every host that is not deleted. Pass `tag` to narrow them.
 
     Args:
         offset (int | Unset): Number of matching resources to skip. Default: 0.

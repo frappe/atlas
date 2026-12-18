@@ -5,9 +5,10 @@ from contextlib import nullcontext
 from datetime import datetime
 from types import MethodType, SimpleNamespace
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 import frappe
-from frappe.tests import UnitTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from atlas.atlas.core.server_providers.base import ProviderServer, ServerPowerAction, ServerProvider
 from atlas.atlas.core.server_providers.generic import RedfishError
@@ -136,6 +137,7 @@ class TestServer(UnitTestCase):
 			get=lambda fieldname: tags,
 			_validate_title=Mock(),
 			_validate_cpu_template=Mock(),
+			_validate_externally_managed=Mock(),
 			_set_wireguard_ip_address_if_not_set=Mock(),
 		)
 
@@ -199,9 +201,11 @@ class TestServer(UnitTestCase):
 
 	def test_bmc_power_state_shows_a_failed_read_in_the_form(self) -> None:
 		provider = Mock()
-		provider.read_bmc_power_state.side_effect = RedfishError("status 401")
+		provider.read_power_state.side_effect = RedfishError("status 401")
 		server = SimpleNamespace(
 			name="bmc-failure",
+			status="Running",
+			provider_server_id="server-id",
 			modified="2026-10-15 10:00:00",
 			settings=SimpleNamespace(server_provider_controller=provider),
 			set_onload=Mock(),
@@ -211,11 +215,25 @@ class TestServer(UnitTestCase):
 
 		server.set_onload.assert_called_once_with("bmc_power_error", "status 401")
 
+	def test_power_state_is_not_read_without_a_provider_server(self) -> None:
+		provider = Mock()
+		for change in ({"status": "Pending", "provider_server_id": None}, {"status": "Deleted"}):
+			server = SimpleNamespace(
+				**{"name": "no-host", "modified": None, "provider_server_id": "server-id"} | change,
+				settings=SimpleNamespace(server_provider_controller=provider),
+			)
+			with self.subTest(change):
+				self.assertIsNone(MetalServer.bmc_power_state.fget(server))
+
+		provider.read_power_state.assert_not_called()
+
 	def test_bmc_power_state_is_read_again_after_the_server_is_saved(self) -> None:
 		provider = Mock()
-		provider.read_bmc_power_state.side_effect = ["On", "Off"]
+		provider.read_power_state.side_effect = ["On", "Off"]
 		server = SimpleNamespace(
 			name="bmc-cache",
+			status="Running",
+			provider_server_id="server-id",
 			modified="2026-10-15 10:00:00",
 			settings=SimpleNamespace(server_provider_controller=provider),
 			set_onload=Mock(),
@@ -223,11 +241,11 @@ class TestServer(UnitTestCase):
 
 		self.assertEqual(MetalServer.bmc_power_state.fget(server), "On")
 		self.assertEqual(MetalServer.bmc_power_state.fget(server), "On")
-		self.assertEqual(provider.read_bmc_power_state.call_count, 1)
+		self.assertEqual(provider.read_power_state.call_count, 1)
 
 		server.modified = "2026-10-15 10:05:00"
 		self.assertEqual(MetalServer.bmc_power_state.fget(server), "Off")
-		self.assertEqual(provider.read_bmc_power_state.call_count, 2)
+		self.assertEqual(provider.read_power_state.call_count, 2)
 
 	def test_ensure_provider_server_identifies_the_host_by_name(self) -> None:
 		provider = SimpleNamespace(
@@ -1410,6 +1428,7 @@ class TestServer(UnitTestCase):
 		server._set_wireguard_ip_address_if_not_set = MethodType(
 			MetalServer._set_wireguard_ip_address_if_not_set, server
 		)
+		server.run_power_action = MethodType(MetalServer.run_power_action, server)
 		server._validate_power_action = MethodType(MetalServer._validate_power_action, server)
 		server._provider_server_id = MethodType(MetalServer._provider_server_id, server)
 		return server
@@ -1499,3 +1518,51 @@ class TestExpiringCertificateRenewal(UnitTestCase):
 			renew_expiring_tls_certificates()
 
 		log_error.assert_called_once()
+
+
+class TestExternallyManagedFlag(IntegrationTestCase):
+	def setUp(self) -> None:
+		self.addCleanup(frappe.db.rollback)
+		self.enterContext(patch.object(MetalServer, "settings", Mock()))
+		self.enterContext(patch.object(MetalServer, "_validate_title"))
+		self.host_name = str(uuid4())
+		frappe.get_doc(
+			doctype="Metal Server",
+			name=self.host_name,
+			title=f"metal-test-{self.host_name[:8]}",
+			status="Running",
+			provider_server_id=f"provider-{self.host_name}",
+			is_cpu_template_disabled=1,
+			wireguard_ip_address="fdab::7",
+		).db_insert()
+
+	def assign_to_a_tenant(self) -> None:
+		server = frappe.get_doc("Metal Server", self.host_name)
+		server.is_externally_managed = 1
+		server.flags.ignore_links = True
+		server.flags.ignore_mandatory = True
+		server.save()
+
+	def test_a_host_with_a_vm_is_refused(self) -> None:
+		frappe.get_doc(
+			doctype="Virtual Machine", name=str(uuid4()), tenant_id=7, server=self.host_name
+		).db_insert()
+
+		with self.assertRaisesRegex(frappe.ValidationError, "every Virtual Machine"):
+			self.assign_to_a_tenant()
+
+	def test_a_host_with_an_incoming_migration_is_refused(self) -> None:
+		frappe.get_doc(
+			doctype="Virtual Machine Migration",
+			name=str(uuid4()),
+			destination_metal_server=self.host_name,
+			status="copying",
+		).db_insert()
+
+		with self.assertRaisesRegex(frappe.ValidationError, "migrates to"):
+			self.assign_to_a_tenant()
+
+	def test_an_empty_host_is_accepted(self) -> None:
+		self.assign_to_a_tenant()
+
+		self.assertEqual(frappe.db.get_value("Metal Server", self.host_name, "is_externally_managed"), 1)

@@ -13,12 +13,14 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/frappe/atlas/metal/internal/network"
 )
 
 func TestLoadTLSBuildsAPIAndMutualTLSConfigurations(t *testing.T) {
 	options := writeTLSFiles(t)
 
-	configurations, err := loadTLS(options)
+	configurations, err := loadTLS(options, network.MigrationPeers{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +42,7 @@ func TestLoadTLSNeedsTheAtlasCommonName(t *testing.T) {
 	options := writeTLSFiles(t)
 	options.atlasCommonName = ""
 
-	if _, err := loadTLS(options); err == nil {
+	if _, err := loadTLS(options, network.MigrationPeers{}); err == nil {
 		t.Fatal("a missing tls.atlas_common_name was accepted")
 	}
 }
@@ -63,7 +65,7 @@ func TestLoadTLSRejectsACertificateFromAnotherCA(t *testing.T) {
 	other := writeTLSFiles(t)
 	options.caFile = other.caFile
 
-	if _, err := loadTLS(options); err == nil {
+	if _, err := loadTLS(options, network.MigrationPeers{}); err == nil {
 		t.Fatal("certificate from another CA was accepted")
 	}
 }
