@@ -198,3 +198,18 @@ func TestUploadCompletionDoesNotEvictAMigrationSource(t *testing.T) {
 		t.Fatalf("upload changed a migration source: %+v, %v", information, err)
 	}
 }
+
+func TestTheSleepUploadLoopSkipsAVMWithoutASleepRecordWithoutItsLock(t *testing.T) {
+	manager, _, _, _ := sleepyManager(t)
+	unlock, err := manager.operationLocks.Lock(t.Context(), "vm-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := manager.OffloadSleepArtifacts(ctx, "vm-1"); err != nil {
+		t.Fatalf("the upload loop waited for the VM lock of a VM with nothing to upload: %v", err)
+	}
+}

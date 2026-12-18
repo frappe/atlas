@@ -6,15 +6,13 @@ import frappe
 from frappe.tests import UnitTestCase
 
 from atlas.atlas.core.exceptions import AtlasConflictError
+from atlas.metal_server.core.public_ip_service import PublicIPService
 from atlas.vm.core.metal_client import MetalClientError
+from atlas.vm.core.metal_record_service import InsufficientHostCapacity, MetalOperationError
 from atlas.vm.core.models import Route, VirtualMachineCreateRequest
 from atlas.vm.core.placement import OutOfCapacity, PlacementStrategy
-from atlas.vm.core.vm_service import (
-	InsufficientHostCapacity,
-	MetalOperationError,
-	VirtualMachineCreateError,
-	VirtualMachineService,
-)
+from atlas.vm.core.virtual_network import VirtualNetwork
+from atlas.vm.core.vm_service import VirtualMachineCreateError, VirtualMachineService
 from atlas.vm.doctype.virtual_machine_image.virtual_machine_image import VirtualMachineImage
 
 AFFINITY_RULES = [{"resource": "virtual_machine", "operator": "has_not", "tags": {"role": "cargo-server"}}]
@@ -322,18 +320,22 @@ class TestVirtualMachineDisk(UnitTestCase):
 
 
 class TestVirtualMachineNetworkChanges(UnitTestCase):
-	def build_service(self, attached: str | None) -> VirtualMachineService:
-		"""Return a service for a managed virtual machine."""
+	def build_network(self, attached: str = "") -> VirtualNetwork:
+		"""Return the network of a managed virtual machine, with one attached public IPv4 prefix."""
 		virtual_machine = SimpleNamespace(
-			name="VM-00001", validate_network_change=Mock(), is_network_gateway=0
+			doctype="Virtual Machine", name="VM-00001", validate_network_change=Mock(), is_network_gateway=0
 		)
-		service = VirtualMachineService(virtual_machine)
-		service.get_ipv4_address_name = Mock(return_value=attached)
-		service.get_public_ipv6 = Mock(return_value="")
-		return service
+		get_prefix = patch.object(
+			PublicIPService,
+			"get_prefix",
+			side_effect=lambda _record, version: attached if version == 4 else "",
+		)
+		get_prefix.start()
+		self.addCleanup(get_prefix.stop)
+		return VirtualNetwork(VirtualMachineService(virtual_machine))
 
 	def test_termination_detaches_all_public_ip_allocations(self) -> None:
-		virtual_machine = SimpleNamespace(name="VM-00001", db_set=Mock())
+		virtual_machine = SimpleNamespace(doctype="Virtual Machine", name="VM-00001", db_set=Mock())
 		service = VirtualMachineService(virtual_machine)
 		allocations = {"allocation-4": Mock(), "allocation-6": Mock()}
 
@@ -352,26 +354,28 @@ class TestVirtualMachineNetworkChanges(UnitTestCase):
 
 	def test_a_concurrent_network_change_gets_a_conflict(self) -> None:
 		with (
-			patch("atlas.vm.core.vm_service.CHANGE_LOCK_TIMEOUT_SECONDS", 0),
-			self.build_service(None).change_lock("network"),
+			patch("atlas.vm.core.metal_record_service.CHANGE_LOCK_TIMEOUT_SECONDS", 0),
+			self.build_network().service.change_lock("network"),
 			self.assertRaises(AtlasConflictError),
 		):
-			self.build_service(None).set_routes([])
+			self.build_network().set_routes([])
 
 	# An allocation job can run before Metal stores a new VM. An empty route list
 	# would then replace the create routes, so the read must fail and retry.
 	def test_a_route_edit_fails_until_metal_holds_the_vm(self) -> None:
-		service = self.build_service(None)
+		network = self.build_network()
 
 		with (
-			patch.object(service, "get_information", return_value=None),
-			patch.object(service, "require_information", side_effect=frappe.ValidationError("not found")),
+			patch.object(network.service, "get_information", return_value=None),
+			patch.object(
+				network.service, "require_information", side_effect=frappe.ValidationError("not found")
+			),
 			self.assertRaises(frappe.ValidationError),
 		):
-			service.get_routes_with(Route("2000::/3", "fdaa:1::56"))
+			network.get_routes_with(Route("2000::/3", "fdaa:1::56"))
 
 	def test_ipv4_internet_access_adds_and_removes_only_the_ipv4_host_route(self) -> None:
-		service = self.build_service(None)
+		network = self.build_network()
 		gateway_route = Route("2000::/3", "fdaa:1::56")
 
 		for enabled, routes in (
@@ -379,53 +383,53 @@ class TestVirtualMachineNetworkChanges(UnitTestCase):
 			(False, [gateway_route, Route("0.0.0.0/0", "host")]),
 		):
 			with (
-				patch.object(service, "get_routes", return_value=routes),
-				patch.object(service, "update_network", return_value={}) as update_network,
+				patch.object(network, "get_routes", return_value=routes),
+				patch.object(network, "write", return_value={}) as write,
 			):
-				service.apply_network_changes({"ipv4_internet_access": enabled})
+				network.update({"ipv4_internet_access": enabled})
 
-			sent = update_network.call_args.args[0]["routes"]
+			sent = write.call_args.args[0]["routes"]
 			self.assertIn(gateway_route.as_dict(), sent)
 			self.assertEqual({"destination": "0.0.0.0/0", "via": "host"} in sent, enabled)
 
 	def test_an_invalid_route_is_rejected(self) -> None:
-		service = self.build_service(None)
+		network = self.build_network()
 
-		with patch.object(service, "update_network") as update_network:
+		with patch.object(network, "write") as write:
 			with self.assertRaises(frappe.ValidationError):
-				service.apply_network_changes({"routes": [{"destination": "0.0.0.0/0", "via": "server"}]})
+				network.update({"routes": [{"destination": "0.0.0.0/0", "via": "server"}]})
 
-			update_network.assert_not_called()
+			write.assert_not_called()
 
 	def test_an_attached_ipv4_address_keeps_its_host_route(self) -> None:
-		service = self.build_service("203.0.113.10")
+		network = self.build_network("203.0.113.10")
 
 		for routes in ([], [{"destination": "10.0.0.0/8", "via": "host"}]):
-			with patch.object(service, "update_network") as update_network:
+			with patch.object(network, "write") as write:
 				with self.assertRaisesRegex(frappe.ValidationError, "Detach the public IPv4"):
-					service.apply_network_changes({"routes": routes})
+					network.update({"routes": routes})
 
-				update_network.assert_not_called()
+				write.assert_not_called()
 
 	def test_ipv4_internet_access_stays_on_while_a_public_ipv4_is_attached(self) -> None:
-		service = self.build_service("203.0.113.10")
+		network = self.build_network("203.0.113.10")
 
 		with (
-			patch.object(service, "get_routes", return_value=[Route("0.0.0.0/0", "host")]),
-			patch.object(service, "update_network") as update_network,
+			patch.object(network, "get_routes", return_value=[Route("0.0.0.0/0", "host")]),
+			patch.object(network, "write") as write,
 			self.assertRaises(AtlasConflictError),
 		):
-			service.apply_network_changes({"ipv4_internet_access": False})
+			network.update({"ipv4_internet_access": False})
 
-		update_network.assert_not_called()
+		write.assert_not_called()
 
 	def test_a_limit_change_needs_no_address_check(self) -> None:
-		service = self.build_service("203.0.113.10")
+		network = self.build_network("203.0.113.10")
 
-		with patch.object(service, "update_network", return_value={}) as update_network:
-			service.apply_network_changes({"public_network_throughput_mibps": 25})
+		with patch.object(network, "write", return_value={}) as write:
+			network.update({"public_network_throughput_mibps": 25})
 
-		update_network.assert_called_once_with({"public_network_throughput_mibps": 25})
+		write.assert_called_once_with({"public_network_throughput_mibps": 25})
 
 
 class TestVirtualMachineRescueMode(UnitTestCase):

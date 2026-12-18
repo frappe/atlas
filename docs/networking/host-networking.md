@@ -55,7 +55,7 @@ Metal installs namespace filtering before public or mesh attachment.
 | Firewall state | Behavior |
 | --- | --- |
 | Disabled | Permits all traffic and retains stored rules. |
-| Enabled | Permits established traffic, then checks allow rules. |
+| Enabled | Permits replies of open connections. Checks every other packet against the allow rules, so a removed rule also stops open connections. |
 | Enabled with no rules in a direction | Blocks new traffic in that direction. |
 
 Rules support `any`, `tcp`, `udp`, and `icmp`. Each rule has one destination port or range and canonical IPv4 or IPv6 prefixes. Each firewall allows at most **50 prefix entries**.
@@ -68,7 +68,7 @@ Changed rules apply on the next pass. Metal audits unchanged filter tables once 
 
 1. Atlas sends the complete `firewall` value with the VM network request. Metal validates protocols, ports, and prefixes before it saves the new specification and generation.
 2. Reconciliation calls `LinuxAllocator.Ensure`. It creates the namespace base, then applies the firewall **before** public addresses or mesh registration.
-3. Metal renders separate IPv4 and IPv6 `filter` tables. An enabled firewall drops new forwarded traffic except for its allow rules and permits established traffic.
+3. Metal renders separate IPv4 and IPv6 `filter` tables. An enabled firewall permits replies of open connections and drops every other forwarded packet that no allow rule matches.
 4. Metal replaces only a table that differs. If the second family fails, it restores the first family's old table. It checks a changed firewall at once and audits unchanged tables at least once a minute.
 
 To change validation, start with [Metal network request validation](../../metal/internal/api/vm_request.go). For host rules, read [firewall rendering](../../metal/internal/network/firewall.go) and [network convergence](../../metal/internal/network/linux_allocator.go). Check the [unit tests](../../metal/internal/network/firewall_test.go) and [host tests](../../metal/internal/network/firewall_integration_test.go).

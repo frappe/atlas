@@ -41,6 +41,7 @@ An operator can [assign a Metal host](../region/hosts-and-providers.md#externall
 | List and read its hosts | `GET /api/atlas/hosts`, `GET /api/atlas/hosts/{id}` |
 | Control the power | `POST /api/atlas/hosts/{id}/actions/power-on`, `power-off` or `reboot` |
 | Change the tags | `PATCH /api/atlas/hosts/{id}/tags` |
+| Give a process on the host [the network of a VM](../networking/virtual-interfaces.md) | `POST /api/atlas/virtual-interfaces` |
 
 `power-off` and `reboot` ask the operating system first. Send `{"force": true}` for a host that hangs. A provider without a forced action does the normal one.
 

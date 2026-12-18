@@ -42,6 +42,7 @@ from atlas.metal_server.usage import enqueue_server_sync
 from atlas.operations.doctype.metal_server_drain.metal_server_drain import MetalServerDrain
 from atlas.vm.core.placement.affinity import RESERVED_MIGRATION_STATUSES
 from atlas.vm.core.placement.context import PlacementContext
+from atlas.vm.core.placement.transaction import use_read_committed
 
 if TYPE_CHECKING:
 	from atlas.atlas.doctype.atlas_settings.atlas_settings import AtlasSettings
@@ -217,11 +218,15 @@ class MetalServer(Document):
 			frappe.throw(_("Metal Server {0} needs Disable CPU Template: {1}.").format(self.name, error))
 
 	def _validate_externally_managed(self) -> None:
-		"""Refuse to hand a host with VMs to a tenant."""
-		if not self.is_externally_managed or not self.has_value_changed("is_externally_managed"):
-			return
+		"""Refuse to hand a host with VMs to a tenant, or to take a host with Virtual Interfaces from one."""
+		if self.has_value_changed("is_externally_managed") or self.has_value_changed("managed_by_tenant_id"):
+			self._ensure_no_virtual_interface()
+		if self.is_externally_managed and self.has_value_changed("is_externally_managed"):
+			self._ensure_no_virtual_machine()
 
-		# Locking reads also see what a placement committed after this transaction started. A migration
+	def _ensure_no_virtual_machine(self) -> None:
+		"""Refuse a host with a VM on it or on its way, and stop new placements until the transaction ends."""
+		# A plain read can miss what a placement committed after this transaction started. A migration
 		# locks its own row before the VM, so read them in that order.
 		PlacementContext.lock_host_for_transaction(self.name)
 		incoming_migration = {
@@ -233,6 +238,11 @@ class MetalServer(Document):
 
 		if frappe.db.get_value("Virtual Machine", {"server": self.name}, for_update=True):
 			frappe.throw(_("Delete or migrate every Virtual Machine on {0} first.").format(self.name))
+
+	def _ensure_no_virtual_interface(self) -> None:
+		"""Refuse a host with the network of a running process on it."""
+		if frappe.db.get_value("Virtual Interface", {"server": self.name}, for_update=True):
+			frappe.throw(_("Delete every Virtual Interface on {0} first.").format(self.name))
 
 	def before_save(self) -> None:
 		"""Preserve synced host facts from the locked database row."""
@@ -364,13 +374,23 @@ class MetalServer(Document):
 		if is_job_enqueued(self.setup_job_id):
 			frappe.throw(_("Metal Server setup is still running for {0}.").format(self.name))
 
-		if frappe.db.exists("Virtual Machine", {"server": self.name}):
-			frappe.throw(_("Delete or migrate every Virtual Machine on {0} first.").format(self.name))
-
+		self._close_empty_host()
 		self.settings.server_provider_controller.delete_server(
 			self._provider_server_id(), self._provider_metadata(self.provider_metadata)
 		)
 		self.db_set({"status": "Deleted", "is_provisioning_completed": 0})
+
+	@use_read_committed
+	def _close_empty_host(self) -> None:
+		"""Put an empty host in maintenance, so it stays empty while the provider deletes it.
+
+		The commit releases the locks before the provider call. The host stays in maintenance when that call fails.
+		"""
+		# This update locks the host row, which a Virtual Interface create also locks.
+		self.db_set("is_in_maintenance", 1)
+		self._ensure_no_virtual_machine()
+		self._ensure_no_virtual_interface()
+		frappe.db.commit()  # nosemgrep
 
 	@frappe.whitelist(methods=["POST"])
 	def sync_disks(self) -> None:

@@ -9,6 +9,10 @@ This file identifies code owners and rules that a code change must preserve. The
 | Code | Owns |
 | --- | --- |
 | `doctype/virtual_machine/` | VM identity, tenant permissions, and form actions. |
+| `doctype/virtual_interface/` and `core/virtual_interface_service.py` | A host process network, stored in Metal as a VM record of kind `interface`. See [Virtual Interfaces](../../docs/networking/virtual-interfaces.md). |
+| `core/metal_record_service.py` | Creation state, termination, change locks and every Metal call of a Virtual Machine or Virtual Interface. |
+| `core/virtual_network.py` | Every network change of both, as `document.network`. `update` validates a user change and takes the lock. `write` sends values under a lock that the caller holds. |
+| `core/metal_record_document.py` and `public/js/metal_record_form.js` | Form fields and actions shared by both. |
 | `core/vm_service.py` | Changes that span an Atlas record and a Metal host. |
 | `core/reconciliation.py` | Draft and termination checks after an uncertain Metal result. |
 | `core/vm_sleep.py` | Scheduled idle-threshold checks, offload requests, and recovery URL refresh. |
@@ -30,7 +34,7 @@ This file identifies code owners and rules that a code change must preserve. The
 
 - `MigrationService` compares Metal Server compatibility reports for memory and offloaded migrations. Offloaded checkpoints cannot use disk-only fallback or resize. URL refresh runs before placement locks. See [migration checks](../../docs/compute/migration.md#compatibility-before-transfer).
 - Migration writes lock the VM before the migration record. Cancellation survives progress polling and prevents ownership commit. After ownership commit, failures retry finish. Failed rollback retains the VM action lock until Metal confirms recovery.
-- The VM record name is the Metal VM ID from the `vm-<tenant ID>-.####` series, one counter for each tenant. The number after the last dash is the VM number in the mesh address, from 1 to 65,535 within the tenant. See [address formats](../../docs/networking/address-formats.md). A deleted name is never reused.
+- The VM record name is the Metal VM ID from the `vm-<tenant ID>-.####` series, one counter for each tenant. The number after the last dash is the VM number in the mesh address, from 1 to 65,535 within the tenant. See [address formats](../../docs/networking/address-formats.md). A deleted name is never reused. A Virtual Interface takes its number from the same series and is named `vif-<tenant ID>-<number>`.
 - `VirtualMachineService.create` commits a draft and any public address request before it calls Metal. An uncertain response keeps the draft. Only confirmed Metal absence removes it.
 - Metal is the authority for current host state. `Virtual Machine State` is a cache for lists and image checks. A failed Metal read must not appear as a guest state. Its CPU Burst fields are virtual: `VirtualMachineState.get_cpu_burst_status` reads them from Metal when the form loads, only for a burstable VM, and a save does not read them.
 - `snapshot_upload_percent` is a read-only virtual field that uses the request-cached Metal response. It is absent outside an active HTTP upload. See [upload progress in Desk](../../docs/compute/sleepy-vms.md#upload-saved-snapshots).
