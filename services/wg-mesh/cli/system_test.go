@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -72,5 +73,29 @@ func TestAttachFailuresCountsOnlyFilterLines(t *testing.T) {
 
 	if err := attachFailures(attachments, map[int]string{1: "Exclusivity flag on"}); err != nil {
 		t.Fatalf("attachFailures failed on an existing clsact: %v", err)
+	}
+}
+
+func TestRunTCBatchNumbersFailedLinesAcrossProcesses(t *testing.T) {
+	if _, err := exec.LookPath("tc"); err != nil {
+		t.Skip("tc is not installed")
+	}
+
+	// Filter dumps need no privileges. The missing device sits in the third tc process.
+	lines := make([]string, 2*tcBatchLines+10)
+	for index := range lines {
+		lines[index] = "filter show dev lo ingress"
+	}
+	lines[2*tcBatchLines+4] = "filter show dev missing0 ingress"
+
+	output, failures, err := runTCBatch(lines, "-json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(failures) != 1 || !strings.HasPrefix(failures[2*tcBatchLines+5], "Cannot find device") {
+		t.Fatalf("runTCBatch returned failures %v", failures)
+	}
+	if arrays := strings.Count(output, "[]"); arrays != len(lines)-1 {
+		t.Fatalf("runTCBatch printed %d arrays for %d successful lines", arrays, len(lines)-1)
 	}
 }
