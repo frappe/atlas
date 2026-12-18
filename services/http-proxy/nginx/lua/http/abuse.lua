@@ -160,14 +160,19 @@ end
 
 -- Move the counts of the tick before the last one into its bucket, then wait for the next tick boundary.
 -- No worker counts into that tick any more, so a worker with a late clock cannot lose an event.
-local function roll(premature)
+function abuse.roll(premature)
 	if premature then
 		return
 	end
 	ngx.update_time()
-	ngx.timer.at(TICK_SECONDS - ngx.now() % TICK_SECONDS, roll)
+	ngx.timer.at(TICK_SECONDS - ngx.now() % TICK_SECONDS, abuse.roll)
 
 	local tick = math.floor(ngx.now() / TICK_SECONDS) - 2
+	-- ngx.timer.at rounds the delay down to a millisecond, so a timer can fire just before the boundary and see
+	-- the tick that it rolled last time. A second roll of that tick would replace its bucket with an empty one.
+	if buckets:get(tick) then
+		return
+	end
 	local prefix = tick .. "|"
 	local bucket = {}
 	for _, key in ipairs(counts:get_keys(0)) do
@@ -187,7 +192,7 @@ end
 -- One worker rolls the counts, so each tick has one bucket.
 function abuse.start()
 	if ngx.worker.id() == 0 then
-		ngx.timer.at(TICK_SECONDS - ngx.now() % TICK_SECONDS, roll)
+		ngx.timer.at(TICK_SECONDS - ngx.now() % TICK_SECONDS, abuse.roll)
 	end
 end
 
