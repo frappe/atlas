@@ -26,7 +26,7 @@ from pathlib import Path
 FORMAL = Path(__file__).resolve().parent
 OUTPUT = FORMAL / ".tmp"
 TLA_TOOLS_URL = "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"
-TLA_TOOLS_SHA256 = "05d7411488abe0abaa2a9f6c8cbb2a1cfa5003e25775b3b8e4c80999bb32f63e"
+TLA_TOOLS_SHA256 = "b6cd3c359d6b9f5ee8af6699fb8e0e87606cbbff644954fbe79fd8f4b68da6f7"
 CHART_STATE_LIMIT = 40
 DOCUMENTATION = FORMAL.parents[1] / "docs" / "develop" / "formal-models.md"
 
