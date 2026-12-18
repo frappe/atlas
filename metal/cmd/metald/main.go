@@ -183,6 +183,8 @@ func connectMesh(options options) (*network.Mesh, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), meshSetupTimeout)
 	defer cancel()
+	// The setup can outlast WatchdogSec on a host with many VMs.
+	go platform.RunWatchdog(ctx)
 	if err := mesh.EnsureHost(ctx); err != nil {
 		return nil, fmt.Errorf("configure Atlas WG Mesh host: %w", err)
 	}
