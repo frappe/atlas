@@ -168,6 +168,11 @@ local function roll(premature)
 	ngx.timer.at(TICK_SECONDS - ngx.now() % TICK_SECONDS, roll)
 
 	local tick = math.floor(ngx.now() / TICK_SECONDS) - 2
+	-- ngx.timer.at rounds the delay down to a millisecond, so a timer can fire just before the boundary and see
+	-- the tick that it rolled last time. A second roll of that tick would replace its bucket with an empty one.
+	if buckets:get(tick) then
+		return
+	end
 	local prefix = tick .. "|"
 	local bucket = {}
 	for _, key in ipairs(counts:get_keys(0)) do
