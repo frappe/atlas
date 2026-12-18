@@ -171,7 +171,7 @@ class TestServerUsage(UnitTestCase):
 		log_error.assert_not_called()
 
 	def test_sync_logs_an_invalid_capacity_response(self) -> None:
-		server = SimpleNamespace(name="server-1", storage_overcommit_factor=1.0)
+		server = SimpleNamespace(is_externally_managed=0, name="server-1", storage_overcommit_factor=1.0)
 		client = Mock()
 		client.sync.return_value = {"capacity": {}}
 
@@ -186,7 +186,7 @@ class TestServerUsage(UnitTestCase):
 		self.assertEqual(log_error.call_args.args[1], "Invalid synchronization response from Server server-1")
 
 	def test_sync_logs_an_invalid_virtual_machine_response(self) -> None:
-		server = SimpleNamespace(name="server-1", storage_overcommit_factor=1.0)
+		server = SimpleNamespace(is_externally_managed=0, name="server-1", storage_overcommit_factor=1.0)
 		client = Mock()
 		client.sync.return_value = {"capacity": CAPACITY, "virtual_machines": {"vm-00001": {}}}
 
@@ -200,6 +200,23 @@ class TestServerUsage(UnitTestCase):
 			sync_server("server-1", [], [], False)
 
 		self.assertEqual(log_error.call_args.args[1], "Invalid synchronization response from Server server-1")
+
+	def test_sync_sends_images_only_to_a_host_that_atlas_manages(self) -> None:
+		images = [{"ref": "sha256:image"}]
+		for is_externally_managed, expected in ((0, images), (1, [])):
+			server = Mock(is_externally_managed=is_externally_managed)
+			with (
+				patch("atlas.metal_server.usage.frappe.get_doc", return_value=server),
+				patch("atlas.metal_server.usage.frappe.db.get_single_value", return_value=1),
+				patch("atlas.metal_server.usage.get_desired_images", return_value=images),
+				patch("atlas.metal_server.usage.get_wireguard_gateway_routes", return_value=[]),
+				patch("atlas.metal_server.usage.log_sync_failure"),
+				patch("atlas.metal_server.usage.MetalClient") as metal_client,
+			):
+				metal_client.return_value.sync.side_effect = ValueError
+				sync_server("server-1", [], [], False)
+
+			self.assertEqual(metal_client.return_value.sync.call_args.args[1], expected)
 
 	def test_enqueue_uses_one_exchange_per_server(self) -> None:
 		peers = [{"node": "server-1"}]
@@ -275,7 +292,18 @@ class TestServerUsage(UnitTestCase):
 				private_ipv4_address="10.0.0.7",
 				port=51820,
 				private_network_mac_address="aa:bb:cc:dd:ee:07",
-			)
+				is_externally_managed=0,
+			),
+			frappe._dict(
+				name="01a0c05f-e209-70ad-a183-dda2a727cd8c",
+				wireguard_public_key="key-2",
+				wireguard_ip_address="fdab:1:e209:70ad:a183:dda2:a727:cd8c",
+				public_ipv4_address="203.0.113.8",
+				private_ipv4_address="10.0.0.8",
+				port=51820,
+				private_network_mac_address="aa:bb:cc:dd:ee:08",
+				is_externally_managed=1,
+			),
 		]
 
 		with patch("atlas.metal_server.usage.frappe.get_all", return_value=rows):
@@ -292,7 +320,18 @@ class TestServerUsage(UnitTestCase):
 					"public_address": "203.0.113.7",
 					"private_address": "10.0.0.7",
 					"private_network_mac_address": "aa:bb:cc:dd:ee:07",
-				}
+					"is_migration_allowed": True,
+				},
+				{
+					"node": "01a0c05f-e209-70ad-a183-dda2a727cd8c",
+					"mesh_address": "fdab:1:e209:70ad:a183:dda2:a727:cd8c",
+					"public_key": "key-2",
+					"address": "10.0.0.8:51820",
+					"public_address": "203.0.113.8",
+					"private_address": "10.0.0.8",
+					"private_network_mac_address": "aa:bb:cc:dd:ee:08",
+					"is_migration_allowed": False,
+				},
 			],
 		)
 

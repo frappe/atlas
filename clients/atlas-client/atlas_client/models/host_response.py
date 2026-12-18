@@ -23,10 +23,10 @@ T = TypeVar("T", bound="HostResponse")
 
 @_attrs_define
 class HostResponse:
-    """ One Metal host that people can be granted SSH access to.
+    """ One Metal host.
 
         Attributes:
-            id (str): Metal Server ID. Use it in the access routes.
+            id (str): Metal Server ID. Use it in the host routes.
             status (str): Host lifecycle state.
             tags (HostResponseTags): Host tags as key-value pairs.
             title (str): Host name. People type it in `ssh <email>:<title>@warpgate.<domain>`.

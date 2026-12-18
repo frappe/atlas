@@ -15,6 +15,7 @@ from pydantic import (
 	ConfigDict,
 	Discriminator,
 	Field,
+	RootModel,
 	StringConstraints,
 	Tag,
 	model_validator,
@@ -47,6 +48,7 @@ from atlas.vm.core.models import (
 from atlas.vm.core.placement.affinity import AffinityOperator, AffinityResource, AffinityRules
 
 if TYPE_CHECKING:
+	from atlas.metal_server.doctype.metal_server.metal_server import MetalServer
 	from atlas.metal_server.doctype.public_ip_allocation.public_ip_allocation import (
 		PublicIPAllocation,
 	)
@@ -1428,7 +1430,7 @@ class ConsoleTokenResponse(BaseModel):
 
 
 class HostResponse(BaseModel):
-	"""One Metal host that people can be granted SSH access to."""
+	"""One Metal host."""
 
 	model_config = ConfigDict(
 		json_schema_extra={
@@ -1443,10 +1445,90 @@ class HostResponse(BaseModel):
 		}
 	)
 
-	id: str = Field(description="Metal Server ID. Use it in the access routes.")
+	id: str = Field(description="Metal Server ID. Use it in the host routes.")
 	title: str = Field(description="Host name. People type it in `ssh <email>:<title>@warpgate.<domain>`.")
 	status: str = Field(description="Host lifecycle state.")
 	tags: dict[str, str] = Field(description="Host tags as key-value pairs.")
+
+	@classmethod
+	def from_document(cls, server: MetalServer) -> HostResponse:
+		"""Return the response for one Metal Server."""
+		return cls(id=server.name, title=server.title, status=server.status.lower(), tags=read_tags(server))
+
+
+class HostSizeResponse(BaseModel):
+	"""The hardware size of one Metal host."""
+
+	cpu_count: int = Field(description="Number of CPU threads.")
+	memory_mib: int = Field(description="Memory in MiB.")
+	disk_gib: int = Field(description="Storage in GiB.")
+
+
+class HostDetailResponse(HostResponse):
+	"""One Metal host that the tenant manages."""
+
+	model_config = ConfigDict(
+		json_schema_extra={
+			"examples": [
+				{
+					"id": "01a0f3e4-a305-77e1-9e93-18b07224f795",
+					"title": "metal-osa-2-1",
+					"status": "running",
+					"tags": {"rack": "r1"},
+					"power_state": "On",
+					"size": {"cpu_count": 64, "memory_mib": 524288, "disk_gib": 3500},
+					"public_ipv4_address": "203.0.113.10",
+					"private_ipv4_address": "10.0.0.10",
+					"wireguard_ip_address": "fdab:1:a305:77e1:9e93:18b0:7224:f795",
+				}
+			]
+		}
+	)
+
+	power_state: str | None = Field(
+		description="Live power state, such as `On`, `Off`, `PoweringOn` or `PoweringOff`. Null when Atlas cannot read it."
+	)
+	size: HostSizeResponse = Field(description="Hardware size of the host.")
+	public_ipv4_address: str | None = Field(description="Public IPv4 address of the host.")
+	private_ipv4_address: str | None = Field(description="IPv4 address in the private network of the region.")
+	wireguard_ip_address: str | None = Field(
+		description="IPv6 address in the WireGuard network between hosts."
+	)
+
+	@classmethod
+	def from_document(cls, server: MetalServer) -> HostDetailResponse:
+		"""Return the response for one Metal Server. This reads the power state from the BMC or the provider API."""
+		size = frappe.db.get_value(
+			"Metal Server Size", server.server_size, ["cpu_count", "memory_mib", "disk_gib"], as_dict=True
+		)
+		return cls(
+			**HostResponse.from_document(server).model_dump(),
+			power_state=server.bmc_power_state,
+			size=HostSizeResponse(**size),
+			public_ipv4_address=server.public_ipv4_address or None,
+			private_ipv4_address=server.private_ipv4_address or None,
+			wireguard_ip_address=server.wireguard_ip_address or None,
+		)
+
+
+class HostPowerPayload(StrictModel):
+	"""How to power off or reboot a host."""
+
+	force: bool = Field(
+		default=False,
+		description="Cut the power instead of asking the operating system. Use it for a host that hangs. Unsaved data is lost. A provider without a forced action does the normal one.",
+	)
+
+
+class HostTagsPayload(RootModel):
+	"""The host tags to change."""
+
+	root: dict[
+		Annotated[
+			str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAXIMUM_TAG_KEY_LENGTH)
+		],
+		Annotated[str, StringConstraints(max_length=MAXIMUM_TAG_VALUE_LENGTH)] | None,
+	] = Field(min_length=1, description="Tag values by key. A null value removes the tag.")
 
 
 class BeaconResource(BaseModel):
