@@ -89,6 +89,9 @@ func TestRunTransferCopiesAFullInterval(t *testing.T) {
 	source.nextQueue = []SourceSnapshot{{Sequence: 1, SizeBytes: 1000, GUID: "g"}}
 	transfer.guid = "g"
 	store := writeCopyingDestination(t, machines, vm.StateRunning)
+	if _, err := migrationManager.mutateDestination(t.Context(), "vm-1", func(record *destinationRecord) { record.StreamPort = 9117 }); err != nil {
+		t.Fatal(err)
+	}
 
 	migrationManager.runTransfer(context.Background(), "vm-1")
 
@@ -102,8 +105,8 @@ func TestRunTransferCopiesAFullInterval(t *testing.T) {
 	if len(record.Intervals) != 1 || !record.Intervals[0].Completed || record.Intervals[0].BytesTransferred != 1000 {
 		t.Fatalf("intervals = %+v", record.Intervals)
 	}
-	if transfer.received != 1 {
-		t.Fatalf("received count = %d", transfer.received)
+	if transfer.received != 1 || transfer.receivePort != 9117 {
+		t.Fatalf("received count = %d on port %d", transfer.received, transfer.receivePort)
 	}
 }
 

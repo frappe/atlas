@@ -72,7 +72,7 @@ The first live interval has no temporary disk limit. Later intervals lower the c
 
 Metal never raises a lower configured disk limit. Abort restores the configured limit. See the [copy scenarios](migration.md#what-can-happen-during-copy) for cutover and timeout rules.
 
-Control calls use mutual TLS on the source's [migration network](../region/metald.md#three-connection-roles) address. TLS means Transport Layer Security. The default address is the private IPv4 address. Disk bytes use a separate TLS stream on port `9002`:
+Control calls use mutual TLS on the source's [migration network](../region/metald.md#three-connection-roles) address. TLS means Transport Layer Security. The default address is the private IPv4 address. Disk bytes use a separate TLS stream on a port from `9100` to `9199`:
 
 ```text
 Source zfs send -> Go TLS connection -> Destination zfs receive
@@ -80,7 +80,7 @@ Source zfs send -> Go TLS connection -> Destination zfs receive
 
 The source sends disk blocks as ZFS stores them, with `zfs send --compressed`, so it does not decompress them. ZFS stores all-zero blocks as holes, so the stream skips them. Transfer sizes are compressed sizes.
 
-The source permits one outbound disk stream per host because streams share a fixed port. A listener closes after 2 minutes without a connection or progress. The source stream context has a 30-minute limit.
+The source reserves one port for each migration until it unlocks or removes the VM. When no port is free, it refuses a new migration with `429` before it locks the VM, and the destination tries again. A listener closes after 2 minutes without a connection or progress. The source stream context has a 30-minute limit.
 
 Default source control calls have a 60-second timeout. Stop calls have a 120-second timeout. Memory downloads have a 30-minute timeout. See the [Metal API reference](/api/metal/) for operations and schemas.
 
