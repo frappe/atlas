@@ -163,14 +163,14 @@ class MigrationService:
 		if self.is_canceling and not self.migration.destination_metal_server:
 			self.settle("failed" if self.has_failed else "aborted")
 			return
-		if self.migration.status == "scheduled" and not self.start():
+		if self.migration.status == "scheduled" and not self._start():
 			return
 
 		status = self.poll()
 		if not self.advance(status):
-			self.fail_stuck_copy(status)
+			self._fail_stuck_copy(status)
 
-	def start(self) -> bool:
+	def _start(self) -> bool:
 		"""Reserve a destination and ask it to pull the VM. Return False to retry later."""
 		if not self.is_selection_retry_due or not self.select_destination_metal_server():
 			return False
@@ -185,7 +185,7 @@ class MigrationService:
 			self.record_error(error)
 		return True
 
-	def fail_stuck_copy(self, status: dict[str, Any]) -> None:
+	def _fail_stuck_copy(self, status: dict[str, Any]) -> None:
 		"""Fail a copy that nobody canceled and that outlived its limit."""
 		if self.status_from_response(status) not in COPY_STATUSES or self.is_canceling:
 			return
