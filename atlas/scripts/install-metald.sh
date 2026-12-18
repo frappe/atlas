@@ -123,6 +123,18 @@ else
 	skip "packages"
 fi
 
+step "time sync"
+# chrony pulls in networkd-dispatcher, which logs an error for each VM link that goes away. timesyncd replaces chrony.
+if ! dpkg-query -W -f='${Status}' systemd-timesyncd 2>/dev/null | grep -q "ok installed"; then
+	export DEBIAN_FRONTEND=noninteractive
+	apt update -qq
+	apt install -y -qq systemd-timesyncd
+fi
+if dpkg-query -W -f='${Status}' networkd-dispatcher 2>/dev/null | grep -q "ok installed"; then
+	DEBIAN_FRONTEND=noninteractive apt remove -y -qq networkd-dispatcher
+fi
+systemctl enable --now systemd-timesyncd.service
+
 
 step "install firecracker and jailer"
 if [ -x /usr/bin/firecracker ] && [ -x /usr/bin/jailer ]; then
