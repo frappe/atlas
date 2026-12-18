@@ -25,6 +25,8 @@ def migration_doc(**overrides: object) -> SimpleNamespace:
 		"destination_metal_server": "metal-2",
 		"status": "preparing",
 		"started_at": None,
+		"last_contact_at": None,
+		"last_destination_metal_server_selection_at": None,
 		"progress_percent": 0,
 		"destination_metal_server_selection_attempts": 0,
 		"target_cpu_millicores": 0,
@@ -589,22 +591,45 @@ class TestMigrationRunResilience(UnitTestCase):
 	def test_a_recent_answer_keeps_an_old_migration_visible(self) -> None:
 		service = MigrationService(migration_doc(started_at="2026-09-21 12:00:00"))
 		self.assertTrue(service.is_expired)
-		service.last_contact_at = now_datetime()
+		service.migration.last_contact_at = now_datetime()
 		self.assertFalse(service.is_expired)
 
-	def test_a_run_survives_an_unreachable_destination_and_its_deadline(self) -> None:
+	def test_a_run_survives_an_unreachable_destination(self) -> None:
 		service = MigrationService(migration_doc(status="copying"))
+		client = Mock()
+		client.get_migration.side_effect = MetalClientError("offline", retryable=True)
 		with (
-			patch("atlas.vm.core.vm_migration.MAXIMUM_RUN_DURATION", timedelta(0)),
+			patch.object(MigrationService, "destination_client", client),
 			patch.object(service, "send_request", side_effect=MetalClientError("offline", retryable=True)),
 			patch.object(service, "record_error") as record_error,
 			patch.object(service, "fail") as fail,
 			patch.object(service, "request_destination_abort") as abort,
 		):
 			service.run()
-		record_error.assert_called_once()
+		self.assertEqual(record_error.call_count, 2)
 		fail.assert_not_called()
 		abort.assert_not_called()
+
+	def test_a_scheduled_migration_selects_a_destination_at_most_once_a_minute(self) -> None:
+		for last_attempt_at, is_selected in (
+			(None, True),
+			(datetime(2026, 9, 21, 11, 59, 30), False),
+			(datetime(2026, 9, 21, 11, 59), True),
+		):
+			service = MigrationService(
+				migration_doc(
+					status="scheduled",
+					destination_metal_server=None,
+					last_destination_metal_server_selection_at=last_attempt_at,
+				)
+			)
+			with (
+				self.subTest(last_attempt_at=last_attempt_at),
+				patch("atlas.vm.core.vm_migration.now_datetime", return_value=datetime(2026, 9, 21, 12)),
+				patch.object(service, "select_destination_metal_server", return_value=False) as select,
+			):
+				service.run()
+			self.assertEqual(select.called, is_selected)
 
 	def test_only_a_stuck_copy_that_nobody_canceled_fails(self) -> None:
 		for status, phase, is_failed in (
@@ -619,18 +644,14 @@ class TestMigrationRunResilience(UnitTestCase):
 				self.subTest(status=status, phase=phase),
 				patch("atlas.vm.core.vm_migration.frappe.db.get_value", return_value=102400),
 				patch("atlas.vm.core.vm_migration.now_datetime", return_value=datetime(2026, 9, 21, 14, 18)),
-				patch("atlas.vm.core.vm_migration.MAXIMUM_RUN_DURATION", timedelta(hours=1)),
-				patch.object(service, "send_request"),
 				patch.object(service, "poll", return_value=response),
-				patch.object(service, "advance", side_effect=[False, True]),
+				patch.object(service, "advance", return_value=False),
 				patch.object(service, "fail") as fail,
 				patch.object(service, "request_destination_abort") as abort,
-				patch("atlas.vm.core.vm_migration.time.sleep"),
 			):
 				service.run()
 			self.assertEqual(fail.called, is_failed)
-			# A canceling run asks the destination to abort before it polls.
-			self.assertEqual(abort.called, is_failed or status == "canceling")
+			self.assertEqual(abort.called, is_failed)
 
 	def test_only_a_definite_worker_error_fails_the_migration(self) -> None:
 		for error, is_failed in (
