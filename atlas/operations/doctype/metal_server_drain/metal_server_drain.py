@@ -114,8 +114,9 @@ class MetalServerDrain(Document):
 			frappe.throw(_("The Source Metal Server cannot be a destination."))
 		if len(destinations) != len(set(destinations)):
 			frappe.throw(_("Each destination can be in the drain only once."))
-		if self.parallel_migrations < 1:
-			frappe.throw(_("Parallel Migrations must be at least 1."))
+		# A source host has 100 migration stream ports.
+		if not 1 <= self.parallel_migrations <= 100:
+			frappe.throw(_("Parallel Migrations must be between 1 and 100."))
 
 	def validate_virtual_machines(self) -> None:
 		"""Require distinct, eligible VMs from the source when selection is enabled."""

@@ -18,7 +18,9 @@ from atlas.operations.investigator.agents import get_agents
 
 class TestInvestigation(IntegrationTestCase):
 	def setUp(self) -> None:
-		session = frappe.get_doc({"doctype": "Flow Session", "agent": "Flow", "title": "Disk alert on waw-1"})
+		session = frappe.get_doc(
+			{"doctype": "Flow Session", "agent": "Flow", "model": "model", "title": "Disk alert on waw-1"}
+		)
 		session.flags.ignore_validate = session.flags.ignore_links = True
 		session.insert(ignore_permissions=True)
 		self.session = session

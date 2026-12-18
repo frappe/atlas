@@ -78,17 +78,17 @@ func (c *SourceClient) postJSON(ctx context.Context, client *http.Client, addres
 	return c.do(request, client)
 }
 
-// PrepareSource asks the source to lock the VM and return its definition and state.
-func (c *SourceClient) PrepareSource(ctx context.Context, address, migrationID, virtualMachineID string) (VirtualMachineDefinition, vm.State, error) {
+// PrepareSource asks the source to lock the VM and return its definition, state, and stream port.
+func (c *SourceClient) PrepareSource(ctx context.Context, address, migrationID, virtualMachineID string) (SourceDescription, error) {
 	body, err := c.call(ctx, http.MethodPut, address, sourcePath(migrationID, virtualMachineID, "/source")+"&sleep_state=true")
 	if err != nil {
-		return VirtualMachineDefinition{}, "", err
+		return SourceDescription{}, err
 	}
 	var response SourceDescription
 	if err := json.Unmarshal(body, &response); err != nil {
-		return VirtualMachineDefinition{}, "", fmt.Errorf("decode source description: %w", err)
+		return SourceDescription{}, fmt.Errorf("decode source description: %w", err)
 	}
-	return response.Definition, response.ObservedState, nil
+	return response, nil
 }
 
 // StopSource stops the VM and returns its final snapshot.
@@ -153,6 +153,9 @@ func (c *SourceClient) do(request *http.Request, client *http.Client) ([]byte, e
 	}
 	if response.StatusCode == http.StatusConflict {
 		return nil, fmt.Errorf("source %s %s: %w", request.Method, request.URL.Path, vm.ErrConflict)
+	}
+	if response.StatusCode == http.StatusTooManyRequests {
+		return nil, fmt.Errorf("source %s %s: %w", request.Method, request.URL.Path, ErrNoFreeStreamPort)
 	}
 	if response.StatusCode == http.StatusUnprocessableEntity {
 		var failure struct {

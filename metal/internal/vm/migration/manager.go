@@ -21,8 +21,8 @@ import (
 
 // sourceOperations changes migration state on the source host.
 type sourceOperations interface {
-	// PrepareSource locks the source and returns its definition and state.
-	PrepareSource(ctx context.Context, address, migrationID, virtualMachineID string) (VirtualMachineDefinition, vm.State, error)
+	// PrepareSource locks the source and returns its definition, state, and stream port.
+	PrepareSource(ctx context.Context, address, migrationID, virtualMachineID string) (SourceDescription, error)
 	// NextSnapshot acknowledges a sequence and asks for the next snapshot.
 	NextSnapshot(ctx context.Context, address, migrationID, virtualMachineID string, receivedSequence int) (SourceSnapshot, error)
 	// StartSnapshotStream asks the source to start one snapshot listener.
@@ -49,8 +49,8 @@ type migrationStorage interface {
 	EstimateStreamBytes(ctx context.Context, virtualMachineID, snapshotName, baseSnapshotName string) (int64, error)
 	DestinationDatasetExists(ctx context.Context, virtualMachineID string) (bool, error)
 	ReceiveResumeToken(ctx context.Context, virtualMachineID string) (string, error)
-	StartSnapshotServer(ctx context.Context, virtualMachineID, snapshotName, baseSnapshotName, resumeToken string) (storage.SourceStream, error)
-	ReceiveSnapshotTLS(ctx context.Context, virtualMachineID, sourceAddress string, received *atomic.Int64) error
+	StartSnapshotServer(ctx context.Context, virtualMachineID, snapshotName, baseSnapshotName, resumeToken string, port int) (storage.SourceStream, error)
+	ReceiveSnapshotTLS(ctx context.Context, virtualMachineID, sourceAddress string, port int, received *atomic.Int64) error
 	AbortReceive(ctx context.Context, virtualMachineID string) error
 }
 
@@ -147,6 +147,9 @@ type Manager struct {
 	sourceStreamsMutex     sync.Mutex
 	sourceStreams          map[string]*backgroundOperation
 	sourceStreamsWaitGroup sync.WaitGroup
+
+	// streamPortMutex covers the choice of a free port and the record write that reserves it.
+	streamPortMutex sync.Mutex
 
 	// receivedBytes maps a VM to the byte count of its interval in flight.
 	receivedBytes sync.Map

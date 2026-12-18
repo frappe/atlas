@@ -29,6 +29,9 @@ var ErrNoMemoryToSave = errors.New("source has no guest memory to save")
 // ErrSourceWoke reports a sleeping source that received traffic before it stopped.
 var ErrSourceWoke = errors.New("sleeping source received traffic")
 
+// ErrNoFreeStreamPort reports a source host whose stream ports are all in use.
+var ErrNoFreeStreamPort = errors.New("source host has no free stream port")
+
 // backgroundOperation cancels one VM's background worker and signals its exit.
 type backgroundOperation struct {
 	cancel context.CancelFunc
@@ -331,7 +334,7 @@ func (m *Manager) streamInterval(ctx context.Context, record destinationRecord, 
 	received := new(atomic.Int64)
 	m.receivedBytes.Store(record.VirtualMachineID, received)
 	defer m.receivedBytes.Delete(record.VirtualMachineID)
-	if err := m.disks.ReceiveSnapshotTLS(ctx, record.VirtualMachineID, record.Source, received); err != nil {
+	if err := m.disks.ReceiveSnapshotTLS(ctx, record.VirtualMachineID, record.Source, record.StreamPort, received); err != nil {
 		return 0, err
 	}
 	return snapshot.SizeBytes, nil
