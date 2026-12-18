@@ -38,8 +38,13 @@ from .health_check import HealthCheck
 from .host_access_grant_payload import HostAccessGrantPayload
 from .host_access_response import HostAccessResponse
 from .host_access_revoke_payload import HostAccessRevokePayload
+from .host_detail_response import HostDetailResponse
+from .host_detail_response_tags import HostDetailResponseTags
+from .host_power_payload import HostPowerPayload
 from .host_response import HostResponse
 from .host_response_tags import HostResponseTags
+from .host_size_response import HostSizeResponse
+from .host_tags_payload import HostTagsPayload
 from .image_download_response import ImageDownloadResponse
 from .image_download_response_artifact import ImageDownloadResponseArtifact
 from .image_response import ImageResponse
@@ -148,8 +153,13 @@ __all__ = (
     "HostAccessGrantPayload",
     "HostAccessResponse",
     "HostAccessRevokePayload",
+    "HostDetailResponse",
+    "HostDetailResponseTags",
+    "HostPowerPayload",
     "HostResponse",
     "HostResponseTags",
+    "HostSizeResponse",
+    "HostTagsPayload",
     "ImageDownloadResponse",
     "ImageDownloadResponseArtifact",
     "ImageResponse",

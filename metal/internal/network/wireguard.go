@@ -46,6 +46,7 @@ type WireGuardPeer struct {
 	PublicAddress     string `json:"public_address"`
 	PrivateAddress    string `json:"private_address"`
 	PrivateNetworkMAC string `json:"private_network_mac_address"`
+	MigrationAllowed  *bool  `json:"is_migration_allowed,omitempty"`
 }
 
 // WireGuardConfig identifies the interface and persistent peer state.

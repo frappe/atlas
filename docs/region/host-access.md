@@ -99,6 +99,8 @@ Atlas reads the VM host for each connection. The guest needs no public address f
 | SSH for recovery | The private network on the private uplink. |
 | ICMP, DHCP, and replies | Any address. |
 
+metald also checks each connection to the migration ports. The source must be the mesh or private address of a host in the last sync peer list. The client certificate must list that address. Atlas marks an externally managed host as `is_migration_allowed: false` in that list, so other hosts refuse its connections.
+
 The Metal network setup drops guest packets to the private network CIDR, on any interface, and adds the IPv4 masquerade for guests without a public IPv4 address. `metal.service` runs it at start, and the `metal-network-setup.timer` runs it again every 30 seconds, so the rules come back after a firewall reload. Guest public addresses, NAT, and mesh traffic do not change.
 
 ## Internal URL

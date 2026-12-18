@@ -52,6 +52,7 @@ Frappe permission hooks enforce tenant access:
 
 - `permission_query_conditions` filters lists.
 - `has_permission` checks VM, image, and public IP allocation documents.
+- A tenant reads and controls a Metal Server only when the host is [externally managed](../region/hosts-and-providers.md#externally-managed-hosts) by that tenant. Responses never contain BMC details.
 - A request for another tenant's record returns `404`.
 - Outside an Atlas API identity, callers without System Manager access read nothing.
 
