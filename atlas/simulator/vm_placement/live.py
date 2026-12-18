@@ -363,7 +363,7 @@ class LiveTrial:
 				raise TimeoutError("Timed out waiting for VM deletion. Resources remain in the report.")
 			for name in self.report["virtual_machines"]:
 				if frappe.db.exists("Virtual Machine", name):
-					reconcile_terminating(name)
+					reconcile_terminating("Virtual Machine", name)
 			frappe.db.commit()
 			frappe.db.rollback()
 			time.sleep(self.arguments.poll_seconds)
