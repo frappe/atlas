@@ -70,11 +70,15 @@ end
 -- Replace all blocks with a cluster snapshot. A full dictionary drops the oldest blocks, like a new block does,
 -- so a snapshot that is larger than the dictionary still installs.
 function abuse.replace_blocks(desired)
+	local removed = {}
 	for _, key in ipairs(blocked:get_keys(0)) do
 		if desired[key] == nil then
-			abuse.unblock(key)
+			blocked:delete(key)
+			removed[#removed + 1] = key
 		end
 	end
+	abuse.forget_many(removed)
+
 	for key, reason in pairs(desired) do
 		local ok, err = abuse.block(key, reason)
 		if not ok then
@@ -84,28 +88,46 @@ function abuse.replace_blocks(desired)
 	return true
 end
 
--- Remove the events of a client from the counts and the buckets, so the control daemon does not block it again
--- for events from before its block. An empty bucket stays, because the daemon replaces only the ticks it gets.
 function abuse.forget(key)
+	abuse.forget_many({ key })
+end
+
+-- Remove the events of clients from the counts and the buckets, so the control daemon does not block them again
+-- for events from before their block. Each bucket is decoded and encoded once for all the clients.
+-- An empty bucket stays, because the daemon replaces only the ticks it gets.
+function abuse.forget_many(keys)
+	if #keys == 0 then
+		return
+	end
+
+	local forgotten = {}
 	ngx.update_time()
 	local current_tick = math.floor(ngx.now() / TICK_SECONDS)
 
 	-- A count key expires after COUNT_TTL_SECONDS, so only the latest ticks can hold one.
-	for offset = 0, COUNT_TTL_SECONDS / TICK_SECONDS do
-		for kind in pairs(FORGOTTEN_KINDS) do
-			counts:delete((current_tick - offset) .. "|" .. kind .. "|" .. key)
+	for _, key in ipairs(keys) do
+		forgotten[key] = true
+
+		for offset = 0, COUNT_TTL_SECONDS / TICK_SECONDS do
+			for kind in pairs(FORGOTTEN_KINDS) do
+				counts:delete((current_tick - offset) .. "|" .. kind .. "|" .. key)
+			end
 		end
 	end
 
 	for _, tick in ipairs(buckets:get_keys(0)) do
 		local bucket = cjson.decode(buckets:get(tick) or "{}") or {}
 		local is_changed = false
+
 		for kind in pairs(FORGOTTEN_KINDS) do
-			if bucket[kind] and bucket[kind][key] then
-				bucket[kind][key] = nil
-				is_changed = true
+			for client in pairs(bucket[kind] or {}) do
+				if forgotten[client] then
+					bucket[kind][client] = nil
+					is_changed = true
+				end
 			end
 		end
+
 		local ttl = buckets:ttl(tick)
 		if is_changed and ttl and ttl > 0 then
 			buckets:set(tick, cjson.encode(bucket), ttl)
