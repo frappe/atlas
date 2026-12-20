@@ -5,6 +5,8 @@ local persist = require("persist")
 local TICK_SECONDS = 10
 -- A count of a tick that roll() missed expires.
 local COUNT_TTL_SECONDS = 4 * TICK_SECONDS
+-- The kinds that lead to a block. An unblock deletes their counts.
+local FORGOTTEN_KINDS = { ["4xx"] = true, ["5xx"] = true, bot_scan = true }
 -- Two minutes of buckets, so a late poll from the control daemon still finds every tick.
 local BUCKET_TTL_SECONDS = 120
 -- A throttled client goes through a leaky bucket of 20 requests a second with a burst of 40.
@@ -85,19 +87,22 @@ end
 -- Remove the events of a client from the counts and the buckets, so the control daemon does not block it again
 -- for events from before its block. An empty bucket stays, because the daemon replaces only the ticks it gets.
 function abuse.forget(key)
-	local suffix = "|" .. key
-	for _, count_key in ipairs(counts:get_keys(0)) do
-		if count_key:sub(-#suffix) == suffix then
-			counts:delete(count_key)
+	ngx.update_time()
+	local current_tick = math.floor(ngx.now() / TICK_SECONDS)
+
+	-- A count key expires after COUNT_TTL_SECONDS, so only the latest ticks can hold one.
+	for offset = 0, COUNT_TTL_SECONDS / TICK_SECONDS do
+		for kind in pairs(FORGOTTEN_KINDS) do
+			counts:delete((current_tick - offset) .. "|" .. kind .. "|" .. key)
 		end
 	end
 
 	for _, tick in ipairs(buckets:get_keys(0)) do
 		local bucket = cjson.decode(buckets:get(tick) or "{}") or {}
 		local is_changed = false
-		for _, clients in pairs(bucket) do
-			if clients[key] then
-				clients[key] = nil
+		for kind in pairs(FORGOTTEN_KINDS) do
+			if bucket[kind] and bucket[kind][key] then
+				bucket[kind][key] = nil
 				is_changed = true
 			end
 		end

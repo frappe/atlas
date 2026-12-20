@@ -66,7 +66,7 @@ curl -H "Authorization: Bearer $ATLAS_PROXY_CONTROL_TOKEN" "$ATLAS_PROXY_CONTROL
 curl -H "Authorization: Bearer $ATLAS_PROXY_CONTROL_TOKEN" -X DELETE "$ATLAS_PROXY_CONTROL_URL/v1/blocks/203.0.113.7"
 ```
 
-When a block is removed, each node also deletes the abuse counts of that client. Thus the daemon does not block the client again for the events from before its block. A block that a leader snapshot removes also deletes the counts.
+When a block is removed, each node also deletes the `4xx`, `5xx` and `bot_scan` counts of that client. Thus the daemon does not block the client again for the events from before its block. A block that a leader snapshot removes also deletes the counts.
 
 A client is an IPv4 address, or an IPv6 `/64` with 4 groups and no shortening, such as `2001:db8:0:1::/64`. Use the form that `GET /v1/blocks` returns.
 
