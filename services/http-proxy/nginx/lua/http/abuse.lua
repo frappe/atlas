@@ -5,6 +5,8 @@ local persist = require("persist")
 local TICK_SECONDS = 10
 -- A count of a tick that roll() missed expires.
 local COUNT_TTL_SECONDS = 4 * TICK_SECONDS
+-- The kinds that lead to a block. An unblock deletes their counts.
+local FORGOTTEN_KINDS = { ["4xx"] = true, ["5xx"] = true, bot_scan = true }
 -- Two minutes of buckets, so a late poll from the control daemon still finds every tick.
 local BUCKET_TTL_SECONDS = 120
 -- A throttled client goes through a leaky bucket of 20 requests a second with a burst of 40.
@@ -19,6 +21,16 @@ local counts = ngx.shared.abuse_counts
 local buckets = ngx.shared.abuse_buckets
 
 local abuse = {}
+
+local full_counts_warning_tick
+
+-- A full dictionary removes the least recently used entries to save a new one.
+local function save_bucket(key, value, ttl)
+	local ok, err, forcible = buckets:set(key, value, ttl)
+	if not ok or forcible then
+		ngx.log(ngx.WARN, "abuse: the buckets dictionary is full, a bucket is lost: ", err or "older buckets were removed")
+	end
+end
 
 abuse.blocks = persist.new(blocked, "/var/lib/nginx/blocked.json")
 
@@ -68,11 +80,15 @@ end
 -- Replace all blocks with a cluster snapshot. A full dictionary drops the oldest blocks, like a new block does,
 -- so a snapshot that is larger than the dictionary still installs.
 function abuse.replace_blocks(desired)
+	local removed = {}
 	for _, key in ipairs(blocked:get_keys(0)) do
 		if desired[key] == nil then
-			abuse.unblock(key)
+			blocked:delete(key)
+			removed[#removed + 1] = key
 		end
 	end
+	abuse.forget_many(removed)
+
 	for key, reason in pairs(desired) do
 		local ok, err = abuse.block(key, reason)
 		if not ok then
@@ -82,30 +98,57 @@ function abuse.replace_blocks(desired)
 	return true
 end
 
--- Remove the events of a client from the counts and the buckets, so the control daemon does not block it again
--- for events from before its block. An empty bucket stays, because the daemon replaces only the ticks it gets.
 function abuse.forget(key)
-	local suffix = "|" .. key
-	for _, count_key in ipairs(counts:get_keys(0)) do
-		if count_key:sub(-#suffix) == suffix then
-			counts:delete(count_key)
-		end
-	end
+	abuse.forget_many({ key })
+end
 
-	for _, tick in ipairs(buckets:get_keys(0)) do
-		local bucket = cjson.decode(buckets:get(tick) or "{}") or {}
-		local is_changed = false
-		for _, clients in pairs(bucket) do
-			if clients[key] then
-				clients[key] = nil
-				is_changed = true
+-- A count key expires after COUNT_TTL_SECONDS, so only the latest ticks can hold one.
+local function forget_counts(keys)
+	ngx.update_time()
+	local current_tick = math.floor(ngx.now() / TICK_SECONDS)
+	for _, key in ipairs(keys) do
+		for offset = 0, COUNT_TTL_SECONDS / TICK_SECONDS do
+			for kind in pairs(FORGOTTEN_KINDS) do
+				counts:delete((current_tick - offset) .. "|" .. kind .. "|" .. key)
 			end
 		end
-		local ttl = buckets:ttl(tick)
-		if is_changed and ttl and ttl > 0 then
-			buckets:set(tick, cjson.encode(bucket), ttl)
+	end
+end
+
+-- Each bucket entry of a block kind is decoded and encoded once for all the clients.
+local function forget_in_buckets(forgotten)
+	for _, key in ipairs(buckets:get_keys(0)) do
+		if FORGOTTEN_KINDS[key:match("^%d+|(.+)$")] then
+			local clients = cjson.decode(buckets:get(key) or "{}") or {}
+			local is_changed = false
+			for client in pairs(clients) do
+				if forgotten[client] then
+					clients[client] = nil
+					is_changed = true
+				end
+			end
+
+			local ttl = buckets:ttl(key)
+			if is_changed and ttl and ttl > 0 then
+				save_bucket(key, cjson.encode(clients), ttl)
+			end
 		end
 	end
+end
+
+-- Remove the events of clients from the counts and the buckets, so the control daemon does not block them again
+-- for events from before their block. An empty bucket stays, because the daemon replaces only the ticks it gets.
+function abuse.forget_many(keys)
+	if #keys == 0 then
+		return
+	end
+
+	local forgotten = {}
+	for _, key in ipairs(keys) do
+		forgotten[key] = true
+	end
+	forget_counts(keys)
+	forget_in_buckets(forgotten)
 end
 
 function abuse.is_throttled()
@@ -155,7 +198,12 @@ end
 -- The control daemon decides on a block or a throttle.
 function abuse.count(kind)
 	local tick = math.floor(ngx.now() / TICK_SECONDS)
-	counts:incr(tick .. "|" .. kind .. "|" .. abuse.get_client_key(), 1, 0, COUNT_TTL_SECONDS)
+	local _, err, forcible = counts:incr(tick .. "|" .. kind .. "|" .. abuse.get_client_key(), 1, 0, COUNT_TTL_SECONDS)
+	-- Each worker warns once a tick, so a full dictionary does not fill the log.
+	if (err or forcible) and tick ~= full_counts_warning_tick then
+		full_counts_warning_tick = tick
+		ngx.log(ngx.WARN, "abuse: the counts dictionary is full, counts are lost: ", err or "older counts were removed")
+	end
 end
 
 -- Move the counts of the tick before the last one into its bucket, then wait for the next tick boundary.
@@ -186,7 +234,13 @@ function abuse.roll(premature)
 			end
 		end
 	end
-	buckets:set(tick, cjson.encode(bucket), BUCKET_TTL_SECONDS)
+
+	-- Each kind has its own entry, so forget_many() does not decode the large 2xx counts. The tick entry goes
+	-- last, so get_buckets() never returns a tick without all of its kinds.
+	for kind, clients in pairs(bucket) do
+		save_bucket(prefix .. kind, cjson.encode(clients), BUCKET_TTL_SECONDS)
+	end
+	save_bucket(tostring(tick), true, BUCKET_TTL_SECONDS)
 end
 
 -- One worker rolls the counts, so each tick has one bucket.
@@ -196,11 +250,22 @@ function abuse.start()
 	end
 end
 
--- Return [{tick, counts = {kind = {client = count}}}], oldest first.
-function abuse.get_buckets()
+-- Return [{tick, counts = {kind = {client = count}}}], oldest first. With since, return only the later ticks.
+function abuse.get_buckets(since)
 	local result = setmetatable({}, cjson.array_mt)
-	for _, tick in ipairs(buckets:get_keys(0)) do
-		result[#result + 1] = { tick = tonumber(tick), counts = cjson.decode(buckets:get(tick) or "{}") }
+	local keys = buckets:get_keys(0)
+	local by_tick = {}
+	for _, key in ipairs(keys) do
+		if not key:find("|", 1, true) and tonumber(key) > (since or -1) then
+			by_tick[key] = { tick = tonumber(key), counts = {} }
+			result[#result + 1] = by_tick[key]
+		end
+	end
+	for _, key in ipairs(keys) do
+		local tick, kind = key:match("^(%d+)|(.+)$")
+		if tick and by_tick[tick] then
+			by_tick[tick].counts[kind] = cjson.decode(buckets:get(key) or "{}")
+		end
 	end
 	table.sort(result, function(first, second)
 		return first.tick < second.tick
