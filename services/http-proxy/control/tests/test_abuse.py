@@ -91,10 +91,13 @@ class _RecordingClient:
 		self.buckets = buckets
 		self.bucket_paths = []
 		self.requests = []
+		self.on_bucket_request = None
 
 	async def request(self, method, path, body=None):
 		if path.startswith("/v1/abuse/buckets"):
 			self.bucket_paths.append(path)
+			if self.on_bucket_request:
+				self.on_bucket_request()
 			return 200, self.buckets
 		self.requests.append((method, path, body))
 		return 204, None
@@ -165,6 +168,18 @@ def test_a_removed_block_stops_waiting_for_the_cluster(tmp_path):
 
 	assert cluster.mutations == []
 	assert json.loads(path.read_text()) == {}
+
+
+def test_an_unblock_during_a_poll_removes_the_events_of_the_client_from_the_answer(tmp_path):
+	client = _RecordingClient(_buckets(100, [10, 10, 10, 10, 20, 10]))
+	cluster = _RecordingCluster()
+	monitor = AbuseMonitor(client, cluster, tmp_path / "waiting.json")
+	client.on_bucket_request = lambda: monitor.forget_client(CLIENT)
+
+	asyncio.run(monitor.check())
+
+	assert cluster.mutations == []
+	assert client.requests == []
 
 
 def test_a_failed_save_of_the_waiting_blocks_does_not_stop_the_check(tmp_path):
