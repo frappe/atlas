@@ -244,13 +244,13 @@ function abuse.start()
 	end
 end
 
--- Return [{tick, counts = {kind = {client = count}}}], oldest first.
-function abuse.get_buckets()
+-- Return [{tick, counts = {kind = {client = count}}}], oldest first. With since, return only the later ticks.
+function abuse.get_buckets(since)
 	local result = setmetatable({}, cjson.array_mt)
 	local keys = buckets:get_keys(0)
 	local by_tick = {}
 	for _, key in ipairs(keys) do
-		if not key:find("|", 1, true) then
+		if not key:find("|", 1, true) and tonumber(key) > (since or -1) then
 			by_tick[key] = { tick = tonumber(key), counts = {} }
 			result[#result + 1] = by_tick[key]
 		end
