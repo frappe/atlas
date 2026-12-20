@@ -380,6 +380,18 @@ def test_socketio_upgrade():
 	assert "upgrade: websocket" in headers.lower()
 
 
+def abuse_buckets(path: str = "/v1/abuse/buckets") -> list[dict]:
+	"""Read the abuse buckets from the admin socket."""
+	return json.loads(admin("GET", path)[1])
+
+
+def kinds_with(client: str) -> set[str]:
+	"""Return the kinds of events that the buckets hold for the client."""
+	return {
+		kind for bucket in abuse_buckets() for kind, clients in bucket["counts"].items() if client in clients
+	}
+
+
 def test_abuse_events_reach_a_bucket_and_a_block_rejects_the_client():
 	"""OpenResty only counts. The control daemon decides and blocks through the admin socket.
 
@@ -408,7 +420,8 @@ def test_abuse_events_reach_a_bucket_and_a_block_rejects_the_client():
 		assert admin("DELETE", f"/v1/blocks/{client}")[0] == 204
 
 	assert "upstream=vm-a" in fetch("acme")[1]
-	assert client not in admin("GET", "/v1/abuse/buckets")[1]
+	# An unblock forgets the events that lead to a block. The 2xx events lead only to a throttle and stay.
+	assert kinds_with(client) == {"2xx"}
 
 
 def test_a_request_without_a_uri_does_not_fail_the_abuse_count():
@@ -437,7 +450,7 @@ def test_a_block_removed_by_a_full_map_forgets_the_events_of_the_client():
 	assert admin("PUT", "/v1/blocks", json.dumps({client: "bot_scan"}))[0] == 200
 	assert admin("PUT", "/v1/blocks", json.dumps({}))[0] == 200
 
-	assert client not in admin("GET", "/v1/abuse/buckets")[1]
+	assert not kinds_with(client) & {"4xx", "5xx", "bot_scan"}
 	set_site("acme", VM_A)
 	assert fetch("acme")[0] == 200
 
