@@ -55,7 +55,11 @@ class AbuseMonitor:
 				logger.error("Cannot check abuse counts: %s", error)
 
 	async def check(self) -> None:
-		status, buckets = await self.proxy.request("GET", "/v1/abuse/buckets")
+		# OpenResty sends only the ticks after the last checked one. The older ticks stay in memory.
+		path = "/v1/abuse/buckets"
+		if self.last_checked_tick:
+			path += f"?since={self.last_checked_tick}"
+		status, buckets = await self.proxy.request("GET", path)
 		if status != 200:
 			logger.error("OpenResty returned %s for the abuse buckets", status)
 			return
@@ -96,8 +100,14 @@ class AbuseMonitor:
 		self._write_waiting_blocks()
 		logger.warning("Blocked %s for %s", client, kind)
 
-	def cancel_block(self, client: str) -> None:
-		"""Stop sending a waiting block, because the cluster removed the block of the client."""
+	def forget_client(self, client: str) -> None:
+		"""Stop sending a waiting block and remove the block events of the client, because the cluster removed its block.
+
+		OpenResty removes the same events from its buckets, but the daemon does not read those ticks again."""
+		for counts in self.buckets.values():
+			for kind, clients in counts.items():
+				if kind not in THROTTLED_KINDS:
+					clients.pop(client, None)
 		if self.waiting_blocks.pop(client, None):
 			self._write_waiting_blocks()
 

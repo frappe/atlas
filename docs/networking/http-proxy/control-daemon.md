@@ -68,6 +68,8 @@ curl -H "Authorization: Bearer $ATLAS_PROXY_CONTROL_TOKEN" -X DELETE "$ATLAS_PRO
 
 When a block is removed, each node also deletes the `4xx`, `5xx` and `bot_scan` counts of that client. Thus the daemon does not block the client again for the events from before its block. A block that a leader snapshot removes also deletes the counts.
 
+The daemon reads only new ticks from OpenResty, so it also removes the block events of the client from the ticks that it keeps in memory. The `2xx` events stay, as in OpenResty.
+
 A client is an IPv4 address, or an IPv6 `/64` with 4 groups and no shortening, such as `2001:db8:0:1::/64`. Use the form that `GET /v1/blocks` returns.
 
 ## API reference

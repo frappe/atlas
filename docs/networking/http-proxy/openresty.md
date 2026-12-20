@@ -126,7 +126,7 @@ The counts move through these steps:
 
 1. OpenResty adds 1 to the count of the client for each event.
 2. Every 10 seconds, one worker moves the counts of the tick before the last one into a bucket for that 10 second tick. No worker counts into that tick any more. A bucket expires after 2 minutes.
-3. Every 65 seconds, the control daemon reads the buckets from `GET /v1/abuse/buckets` on the admin socket. It keeps the last 12 ticks and adds each window of 6 consecutive ticks that it did not check before. The first read checks only its newest window.
+3. Every 65 seconds, the control daemon reads the buckets from `GET /v1/abuse/buckets?since=<tick>` on the admin socket. OpenResty sends only the ticks after `since`, the last tick that the daemon checked. The first read has no `since` and gets all buckets. The daemon keeps the last 12 ticks and adds each window of 6 consecutive ticks that it did not check before. The first read checks only its newest window.
 4. For each client above a block limit in a window, the daemon sends a block to every node of the cluster. For a client above the throttle limit, it calls `PUT /v1/throttles/<client>` on its local OpenResty.
 
 Every node holds the same blocks. Each node keeps its own throttles. [Control daemon abuse protection](control-daemon.md#abuse-protection) explains how a block reaches every node and how to remove it.
