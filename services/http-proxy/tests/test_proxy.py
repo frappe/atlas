@@ -455,6 +455,19 @@ def test_a_block_removed_by_a_full_map_forgets_the_events_of_the_client():
 	assert fetch("acme")[0] == 200
 
 
+def test_the_abuse_buckets_after_a_tick_hold_only_the_later_ticks():
+	"""The control daemon reads only the ticks after the last one that it checked."""
+	time.sleep(21)  # OpenResty writes a tick entry every 10 seconds
+	ticks = [bucket["tick"] for bucket in abuse_buckets()]
+	assert len(ticks) >= 2
+
+	later = [bucket["tick"] for bucket in abuse_buckets(f"/v1/abuse/buckets?since={ticks[-2]}")]
+	assert later[0] == ticks[-1]
+	assert all(tick > ticks[-2] for tick in later)
+	assert abuse_buckets(f"/v1/abuse/buckets?since={ticks[-1] + 1000}") == []
+	assert admin("GET", "/v1/abuse/buckets?since=abc")[0] == 400
+
+
 def test_a_second_roll_in_one_tick_keeps_the_bucket():
 	"""ngx.timer.at rounds the delay down, so roll() can run twice in one tick. A fake clock forces this."""
 	config = """
