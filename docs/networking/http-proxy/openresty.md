@@ -133,6 +133,8 @@ Every node holds the same blocks. Each node keeps its own throttles. [Control da
 
 When the `abuse_blocked` dictionary is full, a new block removes the least recently used block and OpenResty logs a warning. A cluster snapshot with more blocks than the dictionary holds installs the same way.
 
+The `abuse_counts` and `abuse_buckets` dictionaries have 64 MB each, enough for about 170,000 clients with one kind of event in each tick. When one of them is full, OpenResty removes the least recently used entries and logs a warning. The removed events are lost, so the daemon can miss a client above a limit.
+
 To find and remove a throttle on a node:
 
 ```sh

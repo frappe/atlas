@@ -22,6 +22,16 @@ local buckets = ngx.shared.abuse_buckets
 
 local abuse = {}
 
+local full_counts_warning_tick
+
+-- A full dictionary removes the least recently used entries to save a new one.
+local function save_bucket(key, value, ttl)
+	local ok, err, forcible = buckets:set(key, value, ttl)
+	if not ok or forcible then
+		ngx.log(ngx.WARN, "abuse: the buckets dictionary is full, a bucket is lost: ", err or "older buckets were removed")
+	end
+end
+
 abuse.blocks = persist.new(blocked, "/var/lib/nginx/blocked.json")
 
 -- One IPv6 client usually holds a complete /64, so the key covers the prefix.
@@ -129,7 +139,7 @@ function abuse.forget_many(keys)
 
 			local ttl = buckets:ttl(key)
 			if is_changed and ttl and ttl > 0 then
-				buckets:set(key, cjson.encode(clients), ttl)
+				save_bucket(key, cjson.encode(clients), ttl)
 			end
 		end
 	end
@@ -182,7 +192,12 @@ end
 -- The control daemon decides on a block or a throttle.
 function abuse.count(kind)
 	local tick = math.floor(ngx.now() / TICK_SECONDS)
-	counts:incr(tick .. "|" .. kind .. "|" .. abuse.get_client_key(), 1, 0, COUNT_TTL_SECONDS)
+	local _, err, forcible = counts:incr(tick .. "|" .. kind .. "|" .. abuse.get_client_key(), 1, 0, COUNT_TTL_SECONDS)
+	-- Each worker warns once a tick, so a full dictionary does not fill the log.
+	if (err or forcible) and tick ~= full_counts_warning_tick then
+		full_counts_warning_tick = tick
+		ngx.log(ngx.WARN, "abuse: the counts dictionary is full, counts are lost: ", err or "older counts were removed")
+	end
 end
 
 -- Move the counts of the tick before the last one into its bucket, then wait for the next tick boundary.
@@ -217,9 +232,9 @@ function abuse.roll(premature)
 	-- Each kind has its own entry, so forget_many() does not decode the large 2xx counts. The tick entry goes
 	-- last, so get_buckets() never returns a tick without all of its kinds.
 	for kind, clients in pairs(bucket) do
-		buckets:set(prefix .. kind, cjson.encode(clients), BUCKET_TTL_SECONDS)
+		save_bucket(prefix .. kind, cjson.encode(clients), BUCKET_TTL_SECONDS)
 	end
-	buckets:set(tostring(tick), true, BUCKET_TTL_SECONDS)
+	save_bucket(tostring(tick), true, BUCKET_TTL_SECONDS)
 end
 
 -- One worker rolls the counts, so each tick has one bucket.
