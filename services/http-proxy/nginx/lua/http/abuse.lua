@@ -115,22 +115,22 @@ function abuse.forget_many(keys)
 		end
 	end
 
-	for _, tick in ipairs(buckets:get_keys(0)) do
-		local bucket = cjson.decode(buckets:get(tick) or "{}") or {}
-		local is_changed = false
+	for _, key in ipairs(buckets:get_keys(0)) do
+		if FORGOTTEN_KINDS[key:match("^%d+|(.+)$")] then
+			local clients = cjson.decode(buckets:get(key) or "{}") or {}
+			local is_changed = false
 
-		for kind in pairs(FORGOTTEN_KINDS) do
-			for client in pairs(bucket[kind] or {}) do
+			for client in pairs(clients) do
 				if forgotten[client] then
-					bucket[kind][client] = nil
+					clients[client] = nil
 					is_changed = true
 				end
 			end
-		end
 
-		local ttl = buckets:ttl(tick)
-		if is_changed and ttl and ttl > 0 then
-			buckets:set(tick, cjson.encode(bucket), ttl)
+			local ttl = buckets:ttl(key)
+			if is_changed and ttl and ttl > 0 then
+				buckets:set(key, cjson.encode(clients), ttl)
+			end
 		end
 	end
 end
@@ -213,7 +213,13 @@ function abuse.roll(premature)
 			end
 		end
 	end
-	buckets:set(tick, cjson.encode(bucket), BUCKET_TTL_SECONDS)
+
+	-- Each kind has its own entry, so forget_many() does not decode the large 2xx counts. The tick entry goes
+	-- last, so get_buckets() never returns a tick without all of its kinds.
+	for kind, clients in pairs(bucket) do
+		buckets:set(prefix .. kind, cjson.encode(clients), BUCKET_TTL_SECONDS)
+	end
+	buckets:set(tostring(tick), true, BUCKET_TTL_SECONDS)
 end
 
 -- One worker rolls the counts, so each tick has one bucket.
@@ -226,8 +232,19 @@ end
 -- Return [{tick, counts = {kind = {client = count}}}], oldest first.
 function abuse.get_buckets()
 	local result = setmetatable({}, cjson.array_mt)
-	for _, tick in ipairs(buckets:get_keys(0)) do
-		result[#result + 1] = { tick = tonumber(tick), counts = cjson.decode(buckets:get(tick) or "{}") }
+	local keys = buckets:get_keys(0)
+	local by_tick = {}
+	for _, key in ipairs(keys) do
+		if not key:find("|", 1, true) then
+			by_tick[key] = { tick = tonumber(key), counts = {} }
+			result[#result + 1] = by_tick[key]
+		end
+	end
+	for _, key in ipairs(keys) do
+		local tick, kind = key:match("^(%d+)|(.+)$")
+		if tick and by_tick[tick] then
+			by_tick[tick].counts[kind] = cjson.decode(buckets:get(key) or "{}")
+		end
 	end
 	table.sort(result, function(first, second)
 		return first.tick < second.tick

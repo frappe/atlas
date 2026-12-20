@@ -467,7 +467,7 @@ http {
 		counts:set("99|2xx|client", 2)
 		now = 1010
 		abuse.roll(false)
-		io.stderr:write(buckets:get(98), "\\n", buckets:get(99), "\\n")
+		io.stderr:write(buckets:get("98|2xx"), "\\n", buckets:get("99|2xx"), "\\n")
 		os.exit(0)
 	}
 }
@@ -486,8 +486,8 @@ http {
 	)
 
 	assert [json.loads(line) for line in res.stderr.splitlines()] == [
-		{"2xx": {"client": 1}},
-		{"2xx": {"client": 2}},
+		{"client": 1},
+		{"client": 2},
 	], res.stderr
 
 
