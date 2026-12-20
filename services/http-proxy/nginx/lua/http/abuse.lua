@@ -102,34 +102,25 @@ function abuse.forget(key)
 	abuse.forget_many({ key })
 end
 
--- Remove the events of clients from the counts and the buckets, so the control daemon does not block them again
--- for events from before their block. Each bucket is decoded and encoded once for all the clients.
--- An empty bucket stays, because the daemon replaces only the ticks it gets.
-function abuse.forget_many(keys)
-	if #keys == 0 then
-		return
-	end
-
-	local forgotten = {}
+-- A count key expires after COUNT_TTL_SECONDS, so only the latest ticks can hold one.
+local function forget_counts(keys)
 	ngx.update_time()
 	local current_tick = math.floor(ngx.now() / TICK_SECONDS)
-
-	-- A count key expires after COUNT_TTL_SECONDS, so only the latest ticks can hold one.
 	for _, key in ipairs(keys) do
-		forgotten[key] = true
-
 		for offset = 0, COUNT_TTL_SECONDS / TICK_SECONDS do
 			for kind in pairs(FORGOTTEN_KINDS) do
 				counts:delete((current_tick - offset) .. "|" .. kind .. "|" .. key)
 			end
 		end
 	end
+end
 
+-- Each bucket entry of a block kind is decoded and encoded once for all the clients.
+local function forget_in_buckets(forgotten)
 	for _, key in ipairs(buckets:get_keys(0)) do
 		if FORGOTTEN_KINDS[key:match("^%d+|(.+)$")] then
 			local clients = cjson.decode(buckets:get(key) or "{}") or {}
 			local is_changed = false
-
 			for client in pairs(clients) do
 				if forgotten[client] then
 					clients[client] = nil
@@ -143,6 +134,21 @@ function abuse.forget_many(keys)
 			end
 		end
 	end
+end
+
+-- Remove the events of clients from the counts and the buckets, so the control daemon does not block them again
+-- for events from before their block. An empty bucket stays, because the daemon replaces only the ticks it gets.
+function abuse.forget_many(keys)
+	if #keys == 0 then
+		return
+	end
+
+	local forgotten = {}
+	for _, key in ipairs(keys) do
+		forgotten[key] = true
+	end
+	forget_counts(keys)
+	forget_in_buckets(forgotten)
 end
 
 function abuse.is_throttled()
