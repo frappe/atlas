@@ -64,7 +64,7 @@ print(name, mesh)  # site-lpc8lqa.example.com fdaa:1:0:2::b
 
 :::
 
-The proxy accepts only configured host prefixes and a canonical lowercase label. The label has at most 10 digits and no leading zero. Values larger than 48 bits and unsupported prefixes do not route. The control daemon reserves matching site keys so a stored route cannot override an auto-proxy name.
+The proxy accepts only configured host prefixes and a canonical lowercase label. The label has at most 10 digits and no leading zero. Values larger than 48 bits and unsupported prefixes do not route. A site-map entry for an auto-proxy name counts only when it is a redirect URL, so a stored route cannot send the name to another VM.
 
 ::: info Static route, live destination
 The name encodes tenant and VM identity, not a host location. WG Mesh finds the VM's current Metal host after a move. An auto-proxy name alone does not grant access through tenant or guest firewall rules.
