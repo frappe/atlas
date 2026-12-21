@@ -245,6 +245,7 @@ class Setup:
 				"libbpf-dev",
 				"linux-libc-dev",
 				"squashfs-tools",
+				"xz-utils",
 				"zstd",
 				"e2fsprogs",
 				"wireguard-tools",
@@ -432,6 +433,7 @@ class Setup:
 		builders = (
 			self.configuration.image_builder_path,
 			self.configuration.image_builder_path.with_name("build_ubuntu_rescue_image.sh"),
+			self.configuration.image_builder_path.with_name("build_debian_server_image.sh"),
 		)
 		self.install_grant(
 			self.image_builder_grant,
@@ -446,11 +448,11 @@ class Setup:
 		for version, architecture, minimal in configuration.images:
 			step(f"image {version} {architecture} {'minimal' if minimal else 'server'}")
 			arguments = (
-				f"--version {version} --architecture {architecture} --storage site-file --skip-existing"
+				f"--image ubuntu-{version} --architecture {architecture} --storage site-file --skip-existing"
 			)
 			if minimal:
 				arguments += " --minimal"
-			self.pilot(f"frappe --site {configuration.site} build-ubuntu-base-image {arguments}")
+			self.pilot(f"frappe --site {configuration.site} build-base-image {arguments}")
 		self.pilot(
 			f"frappe --site {configuration.site} build-ubuntu-rescue-image"
 			" --storage site-file --skip-existing"

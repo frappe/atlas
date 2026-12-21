@@ -7,9 +7,10 @@ import frappe
 from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from atlas.vm.core.image_builder import (
+	build_base_image,
 	build_ubuntu_image,
-	get_available_ubuntu_images,
-	publish_ubuntu_image,
+	get_available_system_images,
+	publish_system_image,
 )
 from atlas.vm.core.multipart_upload import MEBIBYTE
 
@@ -37,16 +38,32 @@ class TestUbuntuImageBuilder(UnitTestCase):
 		self.assertEqual(kernel_path.name, "vmlinux-ubuntu-24.04-minimal-server")
 		run.assert_called_once_with(command, check=True)
 
+	def test_debian_base_image_uses_the_debian_script(self) -> None:
+		with (
+			TemporaryDirectory() as temporary_directory,
+			patch("atlas.vm.core.image_builder.IS_MACOS", False),
+			patch("atlas.vm.core.image_builder.os.geteuid", return_value=0),
+			patch("atlas.vm.core.image_builder.build_guest_agent", return_value=Path("atlas-guest-agent")),
+			patch("atlas.vm.core.image_builder.subprocess.run") as run,
+		):
+			image_path, _ = build_base_image("debian-13", "amd64", False, Path(temporary_directory))
+
+		command = run.call_args.args[0]
+		self.assertTrue(str(command[0]).endswith("vm/scripts/build_debian_server_image.sh"))
+		self.assertEqual(command[command.index("--version") + 1], "13")
+		self.assertEqual(image_path.name, "debian-13-amd64.ext4")
+
 	def test_publish_keeps_an_unchanged_image_record(self) -> None:
 		existing = SimpleNamespace(image_sha256="a" * 64, kernel="b" * 64)
 		with (
 			patch("atlas.vm.core.image_builder.get_sha256", side_effect=["a" * 64, "b" * 64]) as sha256,
-			patch("atlas.vm.core.image_builder.get_available_ubuntu_images", return_value=[existing]),
+			patch("atlas.vm.core.image_builder.get_available_system_images", return_value=[existing]),
 			patch("atlas.vm.core.image_builder.frappe.get_single") as get_single,
 			patch("atlas.vm.core.image_builder.VirtualMachineImageDeletionService") as deletion,
 		):
-			publish_ubuntu_image(
+			publish_system_image(
 				"Ubuntu 24.04",
+				"Ubuntu",
 				"24.04",
 				"amd64",
 				Path("rootfs.img"),
@@ -63,7 +80,7 @@ class TestUbuntuImageBuilder(UnitTestCase):
 
 		with (
 			patch("atlas.vm.core.image_builder.get_sha256", side_effect=["a" * 64, "b" * 64]),
-			patch("atlas.vm.core.image_builder.get_available_ubuntu_images", return_value=[previous]),
+			patch("atlas.vm.core.image_builder.get_available_system_images", return_value=[previous]),
 			patch("atlas.vm.core.image_builder.frappe.generate_hash", return_value="new-image"),
 			patch("atlas.vm.core.image_builder.frappe.get_single"),
 			patch("atlas.vm.core.image_builder.store_kernel") as store_kernel,
@@ -78,7 +95,9 @@ class TestUbuntuImageBuilder(UnitTestCase):
 			),
 			patch("atlas.vm.core.image_builder.VirtualMachineImageDeletionService") as deletion,
 		):
-			publish_ubuntu_image("ubuntu-24.04-minimal", "24.04", "amd64", Path("rootfs.img"), Path("kernel"))
+			publish_system_image(
+				"ubuntu-24.04-minimal", "Ubuntu", "24.04", "amd64", Path("rootfs.img"), Path("kernel")
+			)
 
 		self.assertEqual(created["set_name"], "new-image")
 		self.assertNotIn("version", created)
@@ -97,7 +116,7 @@ class TestUbuntuImageBuilder(UnitTestCase):
 
 		with (
 			patch("atlas.vm.core.image_builder.get_sha256", side_effect=["a" * 64, "b" * 64]),
-			patch("atlas.vm.core.image_builder.get_available_ubuntu_images", return_value=[]),
+			patch("atlas.vm.core.image_builder.get_available_system_images", return_value=[]),
 			patch("atlas.vm.core.image_builder.frappe.generate_hash", return_value="site-image"),
 			patch("atlas.vm.core.image_builder.frappe.get_single") as get_single,
 			patch("atlas.vm.core.image_builder.frappe.db.exists", return_value=False),
@@ -114,9 +133,10 @@ class TestUbuntuImageBuilder(UnitTestCase):
 				),
 			),
 		):
-			publish_ubuntu_image(
-				"Ubuntu 24.04",
-				"24.04",
+			publish_system_image(
+				"debian-13",
+				"Debian",
+				"13",
 				"amd64",
 				Path("rootfs.ext4"),
 				Path("kernel"),
@@ -137,7 +157,7 @@ class TestUbuntuImageBuilder(UnitTestCase):
 		self.assertNotIn("image_object_key", created)
 		self.assertEqual(
 			{tag["key"]: tag["value"] for tag in created["tags"]},
-			{"purpose": "base", "os": "Ubuntu", "os_version": "24.04", "minimal": "false"},
+			{"purpose": "base", "os": "Debian", "os_version": "13", "minimal": "false"},
 		)
 
 
@@ -150,7 +170,9 @@ class TestUbuntuImageBuilderIntegration(IntegrationTestCase):
 			patch("atlas.vm.core.image_builder.frappe.get_single"),
 			patch("atlas.vm.core.image_builder.upload_with_progress") as upload,
 		):
-			publish_ubuntu_image(title, "24.04", "amd64", Path("rootfs.img"), Path("kernel"), purpose=purpose)
+			publish_system_image(
+				title, "Ubuntu", "24.04", "amd64", Path("rootfs.img"), Path("kernel"), purpose=purpose
+			)
 		return upload
 
 	def test_each_build_retires_the_protected_build_before_it(self) -> None:
@@ -198,8 +220,8 @@ class TestUbuntuImageBuilderIntegration(IntegrationTestCase):
 		self.assertEqual(len(images), 3)
 		for image in images:
 			self.assertEqual((image.status, image.is_termination_protected), ("Available", 1))
-		self.assertEqual(len(get_available_ubuntu_images(title, "amd64", "rescue")), 2)
-		self.assertEqual(len(get_available_ubuntu_images(title, "amd64", "base")), 1)
+		self.assertEqual(len(get_available_system_images(title, "amd64", "rescue")), 2)
+		self.assertEqual(len(get_available_system_images(title, "amd64", "base")), 1)
 
 		selectable = frappe.get_list(
 			"Virtual Machine Image",

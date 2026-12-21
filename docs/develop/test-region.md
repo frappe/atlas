@@ -104,13 +104,15 @@ On Linux, the build needs `curl`, `sha256sum`, `unsquashfs`, `mkfs.ext4`, `trunc
 Build and publish the Ubuntu 24.04 guest image:
 
 ```sh
-pilot --site <site> build-ubuntu-base-image \
-  --version 24.04 --architecture amd64
+pilot --site <site> build-base-image \
+  --image ubuntu-24.04 --architecture amd64
 ```
 
 The command uploads the root file system and kernel to object storage. It then creates an Available **Virtual Machine Image**.
 
 After all target sites commit, the command removes the raw image, compressed image, kernel, and kernel release file from `--output-directory` (default: `./dist`). If a build or publication fails, the command keeps its output files.
+
+To build a Debian image, use `--image debian-13` or `--image debian-14`. The build also needs `xz`, `partx` and root access for a loop mount. See [Images](../storage/image-records.md#system-images).
 
 Without object storage credentials, add `--storage site-file` to serve both artifacts from the site itself. Atlas moves the image into object storage after you set the credentials in Atlas Settings. See [Images](../storage/image-records.md#artifact-storage).
 

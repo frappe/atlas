@@ -9,7 +9,7 @@ architecture=""
 version=""
 minimal=false
 script_directory=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-source "$script_directory/ubuntu_image_functions.sh"
+source "$script_directory/image_functions.sh"
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
@@ -47,5 +47,5 @@ if $minimal; then
 fi
 
 prepare_build
-build_rootfs
+build_ubuntu_rootfs
 package_rootfs

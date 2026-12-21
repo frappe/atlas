@@ -340,7 +340,7 @@ class TestVirtualMachineImage(UnitTestCase):
 		self.assertIs(self.latest_base_image(images), images["newer"])
 
 	def test_an_image_that_is_not_a_base_image_is_never_chosen(self) -> None:
-		with self.assertRaisesRegex(frappe.ValidationError, "build-ubuntu-base-image"):
+		with self.assertRaisesRegex(frappe.ValidationError, "build-base-image"):
 			self.latest_base_image({"custom": self.base_image("26.04", purpose="custom")})
 
 

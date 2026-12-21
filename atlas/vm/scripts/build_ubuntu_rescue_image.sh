@@ -6,7 +6,7 @@ output=""
 kernel_output=""
 guest_agent=""
 script_directory=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-source "$script_directory/ubuntu_image_functions.sh"
+source "$script_directory/image_functions.sh"
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
@@ -131,7 +131,7 @@ reset_host_identities() {
 }
 
 prepare_build
-build_rootfs
+build_ubuntu_rootfs
 
 install_repair_packages
 install_repair_menu

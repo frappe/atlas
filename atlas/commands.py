@@ -22,11 +22,14 @@ from atlas.metal_server.core.development_listener import DevelopmentListener, De
 from atlas.metal_server.doctype.metal_server.metal_server import MetalServer
 from atlas.service.core.service_package import SERVICE_PACKAGES
 from atlas.vm.core.image_builder import (
+	BASE_IMAGES,
 	ImagePurpose,
-	build_ubuntu_image,
+	OperatingSystem,
+	build_base_image,
 	build_ubuntu_rescue_image,
-	get_available_ubuntu_images,
-	publish_ubuntu_image,
+	get_available_system_images,
+	get_base_image_release,
+	publish_system_image,
 )
 
 
@@ -117,10 +120,10 @@ def build_service_packages(context: CliCtxObj) -> None:
 			frappe.destroy()
 
 
-@click.command("build-ubuntu-base-image")
-@click.option("--version", type=click.Choice(["24.04", "26.04"]), required=True)
-@click.option("--architecture", type=click.Choice(["amd64"]), default="amd64", show_default=True)
+@click.command("build-base-image")
+@click.option("--image", type=click.Choice(BASE_IMAGES), required=True)
 @click.option("--minimal", is_flag=True, help="Build the Ubuntu minimal cloud image.")
+@click.option("--architecture", type=click.Choice(["amd64"]), default="amd64", show_default=True)
 @click.option("--title")
 @click.option(
 	"--skip-existing",
@@ -138,21 +141,24 @@ def build_service_packages(context: CliCtxObj) -> None:
 	"--output-directory", type=click.Path(path_type=Path), default=Path("./dist"), show_default=True
 )
 @pass_context
-def build_ubuntu_base_image(
+def build_base_image_command(
 	context: CliCtxObj,
-	version: str,
-	architecture: str,
+	image: str,
 	minimal: bool,
+	architecture: str,
 	title: str | None,
 	skip_existing: bool,
 	storage: str,
 	output_directory: Path,
 ) -> None:
-	"""Build and publish a public Ubuntu server cloud image."""
+	"""Build and publish a public base image, such as ubuntu-24.04 or debian-13."""
+	operating_system, version = get_base_image_release(image)
+	if minimal and operating_system != "Ubuntu":
+		raise click.UsageError("--minimal works only with an Ubuntu image.")
 	if not context.sites:
 		raise SiteNotSpecifiedError
 
-	title = title or f"ubuntu-{version}" + ("-minimal" if minimal else "")
+	title = title or image + ("-minimal" if minimal else "")
 	target_sites = context.sites
 	if skip_existing:
 		target_sites = [site for site in context.sites if not is_image_available(site, title, architecture)]
@@ -161,9 +167,17 @@ def build_ubuntu_base_image(
 		return
 
 	click.echo(f"Building {title} for {architecture}")
-	image_path, kernel_path = build_ubuntu_image(version, architecture, minimal, output_directory)
+	image_path, kernel_path = build_base_image(image, architecture, minimal, output_directory)
 	_publish_image_to_sites(
-		target_sites, title, version, architecture, image_path, kernel_path, storage, minimal=minimal
+		target_sites,
+		title,
+		operating_system,
+		version,
+		architecture,
+		image_path,
+		kernel_path,
+		storage,
+		minimal=minimal,
 	)
 
 
@@ -203,13 +217,14 @@ def build_ubuntu_rescue_image_command(
 		click.echo(f"Building {title} for amd64")
 		image_path, kernel_path = build_ubuntu_rescue_image(output_directory)
 		_publish_image_to_sites(
-			target_sites, title, "24.04", "amd64", image_path, kernel_path, storage, "rescue"
+			target_sites, title, "Ubuntu", "24.04", "amd64", image_path, kernel_path, storage, "rescue"
 		)
 
 
 def _publish_image_to_sites(
 	target_sites: list[str],
 	title: str,
+	operating_system: OperatingSystem,
 	version: str,
 	architecture: str,
 	image_path: Path,
@@ -225,8 +240,9 @@ def _publish_image_to_sites(
 			frappe.connect()
 			click.echo(f"Publishing files to {site}")
 			try:
-				publish_ubuntu_image(
+				publish_system_image(
 					title,
+					operating_system,
 					version,
 					architecture,
 					image_path,
@@ -256,7 +272,7 @@ def is_image_available(site: str, title: str, architecture: str, purpose: ImageP
 	try:
 		frappe.init(site)
 		frappe.connect()
-		return bool(get_available_ubuntu_images(title, architecture, purpose))
+		return bool(get_available_system_images(title, architecture, purpose))
 	finally:
 		frappe.destroy()
 
@@ -368,7 +384,7 @@ commands = [
 	build_metald,
 	build_wg_mesh,
 	build_service_packages,
-	build_ubuntu_base_image,
+	build_base_image_command,
 	build_ubuntu_rescue_image_command,
 	configure_atlas_wireguard,
 	deploy_dev_gateway,

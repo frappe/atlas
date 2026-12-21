@@ -36,15 +36,27 @@ sudo apt-get install --no-install-recommends linux-modules-7.0.0-44-generic
 
 To go back, change to the earlier kernel. The old modules stay on the disk.
 
+A Debian image does not have this unit, because the Debian archive does not have Ubuntu kernel modules. After a kernel change, a Debian VM has only the modules of the kernel that its image installed.
+
 ## System images
 
-The Ubuntu builder publishes a kernel and root filesystem as a new Available System image. Each build gets a new record and its own rootfs path. A build with an unchanged kernel reuses its kernel record.
+`build-base-image --image <name>` builds and publishes a kernel and root filesystem as a new Available System image. The names are `ubuntu-24.04`, `ubuntu-26.04`, `debian-13` and `debian-14`. Add `--minimal` for the Ubuntu minimal cloud image. The default title is the name, with `-minimal` for a minimal image. Each build gets a new record and its own rootfs path. A build with an unchanged kernel reuses its kernel record.
 
 Each Ubuntu image build uses the latest Ubuntu cloud image release and the newest kernel that Ubuntu supports for that release: the HWE (hardware enablement) kernel for 24.04, and the generic kernel for 26.04. The rescue image uses the 24.04 steps. The build log shows the download URLs.
 
+A Debian image build uses the newest Debian generic cloud image. Debian 13 (trixie) uses its latest release. Debian 14 (forky) uses its latest daily build until it has a release. The image boots the Ubuntu 26.04 kernel and its modules, not a Debian kernel. Firecracker boots without an initrd. The Debian kernels build the virtio disk and network drivers as modules, so a Debian kernel cannot find its root disk. The Debian images share one kernel record with each other, and with Ubuntu 26.04 images that have the same kernel.
+
+The Debian build mounts the root partition of the cloud image disk with a read-only loop device, so it needs root. On macOS, the builder Docker container runs with `--privileged` for this mount.
+
+```sh
+pilot --site <site> build-base-image --image debian-13 --architecture amd64
+```
+
+The image has the tags `os=Debian` and `os_version=13` or `14`. The WireGuard gateway always uses the newest Ubuntu base image.
+
 Each image includes [`atlas-guest-agent`](../compute/index.md#read-vm-metrics). The builder compiles it from `metal/` with `make guest-agent` for the image architecture, so the build host needs `make`. Atlas downloads a Go toolchain when the host has none. On macOS, the build runs in Docker.
 
-Each image applies a subset of the CIS Ubuntu benchmark. The sshd drop-in `10-atlas-hardening.conf` sets `MaxAuthTries 4`, `LoginGraceTime 60`, a 300-second client alive check, and `X11Forwarding no`. The sysctl drop-in `60-atlas-hardening.conf` rejects ICMP redirects and source routes, logs martian packets, and turns on SYN cookies. It does not change IP forwarding, so containers in the VM still work.
+Each Ubuntu and Debian image applies a subset of the CIS Ubuntu benchmark. The sshd drop-in `10-atlas-hardening.conf` sets `MaxAuthTries 4`, `LoginGraceTime 60`, a 300-second client alive check, and `X11Forwarding no`. The sysctl drop-in `60-atlas-hardening.conf` rejects ICMP redirects and source routes, logs martian packets, and turns on SYN cookies. It does not change IP forwarding, so containers in the VM still work.
 
 The builder checks earlier Available images with the same title, architecture, and purpose tag. If one has the same digests, the build changes nothing.
 
@@ -53,7 +65,7 @@ After base image publication, the builder retires the earlier base images. Rescu
 Atlas protects each new System image from termination. The base image builder removes this protection from earlier base images before it retires them.
 
 ::: info Guest disk errors
-New Ubuntu System images set ext4 to remount the root filesystem read-only when it detects an error. This stops further writes to a damaged filesystem.
+New Ubuntu and Debian System images set ext4 to remount the root filesystem read-only when it detects an error. This stops further writes to a damaged filesystem.
 
 The remount does not repair the disk. See the [guest disk incident](../incidents/2026-09-24-guest-disk-corruption.md) for the reason behind this setting.
 :::
@@ -153,7 +165,7 @@ See [Metal storage](host-storage.md) for local staging and cleanup. See the [Atl
 - [Image DocType](../../atlas/vm/doctype/virtual_machine_image/virtual_machine_image.py) owns image metadata and visibility.
 - [System image builder](../../atlas/vm/core/image_builder.py) publishes base and rescue artifacts with separate purpose tags.
 - [Rescue image recipe](../../atlas/vm/scripts/build_ubuntu_rescue_image.sh) builds the independent repair image. See [rescue operation](../compute/rescue.md).
-- [Ubuntu image script](../../atlas/vm/scripts/build_ubuntu_server_image.sh) builds the guest root filesystem and sets its error behavior.
+- [Ubuntu image script](../../atlas/vm/scripts/build_ubuntu_server_image.sh) and [Debian image script](../../atlas/vm/scripts/build_debian_server_image.sh) build the guest root filesystem. [Shared image steps](../../atlas/vm/scripts/image_functions.sh) install the kernel, the guest agent and the network, and set the error behavior.
 - [Machine image transfer](../../atlas/vm/core/vm_image_transfer.py) owns snapshot progress.
 - [Storage migration](../../atlas/vm/core/vm_image_storage_migration.py) moves bootstrap files to object storage.
 - [Image deletion](../../atlas/vm/core/vm_image_deletion.py) retires and reclaims artifacts.
