@@ -245,6 +245,7 @@ class Setup:
 				"libbpf-dev",
 				"linux-libc-dev",
 				"squashfs-tools",
+				"xz-utils",
 				"zstd",
 				"e2fsprogs",
 				"wireguard-tools",

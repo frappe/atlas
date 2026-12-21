@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
 ArtifactStorage = Literal["Object Storage", "Site File"]
 ImagePurpose = Literal["base", "rescue"]
+OperatingSystem = Literal["Ubuntu", "Debian"]
 
 
 def build_ubuntu_image(
@@ -36,6 +37,18 @@ def build_ubuntu_image(
 		f"ubuntu-{version}-{image_type}{architecture}.ext4",
 		f"vmlinux-ubuntu-{version}-{image_type}server",
 		["--architecture", architecture, "--version", version, *(["--minimal"] if minimal else [])],
+	)
+
+
+def build_debian_image(version: str, architecture: str, output_directory: Path) -> tuple[Path, Path]:
+	"""Build one Debian base root file system and the Ubuntu kernel it boots."""
+	return _build_image(
+		"build_debian_server_image.sh",
+		architecture,
+		output_directory,
+		f"debian-{version}-{architecture}.ext4",
+		f"vmlinux-debian-{version}-server",
+		["--architecture", architecture, "--version", version],
 	)
 
 
@@ -71,6 +84,8 @@ def _build_image(
 			"docker",
 			"run",
 			"--rm",
+			# The Debian recipe mounts the cloud image disk with a loop device.
+			"--privileged",
 			f"--volume={builder_path.parent}:{builder_path.parent}",
 			f"--volume={output_directory}:{output_directory}",
 			f"--volume={guest_agent_path.parent}:{guest_agent_path.parent}",
@@ -87,8 +102,9 @@ def _build_image(
 	return image_path, kernel_path
 
 
-def publish_ubuntu_image(
+def publish_system_image(
 	title: str,
+	operating_system: OperatingSystem,
 	version: str,
 	architecture: str,
 	image_path: Path,
@@ -98,20 +114,24 @@ def publish_ubuntu_image(
 	*,
 	purpose: ImagePurpose = "base",
 ) -> None:
-	"""Publish Ubuntu artifacts, retiring previous builds only for base images.
+	"""Publish System image artifacts, retiring previous builds only for base images.
 
 	A record never changes its artifacts, because a VM keeps using the image it started from.
 	"""
 	image_sha256 = get_sha256(image_path)
 	kernel_sha256 = get_sha256(kernel_path)
-	previous_images = get_available_ubuntu_images(title, architecture, purpose)
+	previous_images = get_available_system_images(title, architecture, purpose)
 	for image in previous_images:
 		if image.image_sha256 == image_sha256 and image.kernel == kernel_sha256:
 			return
 
 	kernel_release = kernel_path.with_name(f"{kernel_path.name}.release").read_text().strip()
 	store_kernel(
-		f"ubuntu-{version} - kernel {kernel_release}", kernel_path, kernel_sha256, architecture, storage
+		f"{operating_system.lower()}-{version} - kernel {kernel_release}",
+		kernel_path,
+		kernel_sha256,
+		architecture,
+		storage,
 	)
 	# The digest and size describe the raw file system. Hosts download the zstd copy and verify the decoded bytes.
 	compressed_image_path = image_path.with_name(f"{image_path.name}.zst")
@@ -142,7 +162,7 @@ def publish_ubuntu_image(
 			"cache_image": int(purpose == "rescue"),
 			"tags": [
 				{"key": "purpose", "value": purpose},
-				{"key": "os", "value": "Ubuntu"},
+				{"key": "os", "value": operating_system},
 				{"key": "os_version", "value": version},
 				{"key": "minimal", "value": "true" if minimal else "false"},
 			],
@@ -161,7 +181,7 @@ def publish_ubuntu_image(
 		deletion.request(image)
 
 
-def get_available_ubuntu_images(
+def get_available_system_images(
 	title: str, architecture: str, purpose: ImagePurpose = "base"
 ) -> list[VirtualMachineImage]:
 	"""Return Available System images with the same title, architecture, and purpose."""

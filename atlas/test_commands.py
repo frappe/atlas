@@ -68,7 +68,7 @@ class TestBuildUbuntuBaseImageCommand(UnitTestCase):
 				side_effect=lambda site, *_: site == "existing.local",
 			),
 			patch.object(commands, "build_ubuntu_image") as build,
-			patch.object(commands, "publish_ubuntu_image") as publish,
+			patch.object(commands, "publish_system_image") as publish,
 			patch.object(commands.frappe, "init") as initialize,
 			patch.object(commands.frappe, "connect"),
 			patch.object(commands.frappe.db, "commit"),
@@ -93,6 +93,7 @@ class TestBuildUbuntuBaseImageCommand(UnitTestCase):
 		initialize.assert_called_once_with("missing.local")
 		publish.assert_called_once_with(
 			"ubuntu-24.04",
+			"Ubuntu",
 			"24.04",
 			"amd64",
 			image_path,
@@ -109,7 +110,7 @@ class TestBuildUbuntuBaseImageCommand(UnitTestCase):
 				self.subTest(failure=failure),
 				TemporaryDirectory() as directory,
 				patch.object(commands, "build_ubuntu_image") as build,
-				patch.object(commands, "publish_ubuntu_image") as publish,
+				patch.object(commands, "publish_system_image") as publish,
 				patch.object(commands.frappe, "init"),
 				patch.object(commands.frappe, "connect"),
 				patch.object(commands.frappe.db, "commit") as commit,
@@ -166,6 +167,7 @@ class TestBuildUbuntuRescueImageCommand(UnitTestCase):
 		publish.assert_called_once_with(
 			["new.local"],
 			"ubuntu-24.04-rescue",
+			"Ubuntu",
 			"24.04",
 			"amd64",
 			Path("rootfs"),

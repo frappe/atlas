@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -23,10 +24,12 @@ from atlas.metal_server.doctype.metal_server.metal_server import MetalServer
 from atlas.service.core.service_package import SERVICE_PACKAGES
 from atlas.vm.core.image_builder import (
 	ImagePurpose,
+	OperatingSystem,
+	build_debian_image,
 	build_ubuntu_image,
 	build_ubuntu_rescue_image,
-	get_available_ubuntu_images,
-	publish_ubuntu_image,
+	get_available_system_images,
+	publish_system_image,
 )
 
 
@@ -117,54 +120,107 @@ def build_service_packages(context: CliCtxObj) -> None:
 			frappe.destroy()
 
 
+def base_image_options(command: Callable) -> Callable:
+	"""Add the options that every base image command shares."""
+	options = [
+		click.option("--architecture", type=click.Choice(["amd64"]), default="amd64", show_default=True),
+		click.option("--title"),
+		click.option(
+			"--skip-existing",
+			is_flag=True,
+			help="Do not build the image when a matching Available image exists.",
+		),
+		click.option(
+			"--storage",
+			type=click.Choice(["object-storage", "site-file"]),
+			default="object-storage",
+			show_default=True,
+			help="Store the artifacts in object storage, or as public site files during bootstrap.",
+		),
+		click.option(
+			"--output-directory", type=click.Path(path_type=Path), default=Path("./dist"), show_default=True
+		),
+	]
+	for option in reversed(options):
+		command = option(command)
+	return command
+
+
 @click.command("build-ubuntu-base-image")
 @click.option("--version", type=click.Choice(["24.04", "26.04"]), required=True)
-@click.option("--architecture", type=click.Choice(["amd64"]), default="amd64", show_default=True)
 @click.option("--minimal", is_flag=True, help="Build the Ubuntu minimal cloud image.")
-@click.option("--title")
-@click.option(
-	"--skip-existing",
-	is_flag=True,
-	help="Do not build the image when a matching Available image exists.",
-)
-@click.option(
-	"--storage",
-	type=click.Choice(["object-storage", "site-file"]),
-	default="object-storage",
-	show_default=True,
-	help="Store the artifacts in object storage, or as public site files during bootstrap.",
-)
-@click.option(
-	"--output-directory", type=click.Path(path_type=Path), default=Path("./dist"), show_default=True
-)
+@base_image_options
 @pass_context
 def build_ubuntu_base_image(
 	context: CliCtxObj,
 	version: str,
-	architecture: str,
 	minimal: bool,
+	architecture: str,
 	title: str | None,
 	skip_existing: bool,
 	storage: str,
 	output_directory: Path,
 ) -> None:
 	"""Build and publish a public Ubuntu server cloud image."""
+	title = title or f"ubuntu-{version}" + ("-minimal" if minimal else "")
+	target_sites = get_base_image_target_sites(context, title, architecture, skip_existing)
+	if not target_sites:
+		return
+
+	image_path, kernel_path = build_ubuntu_image(version, architecture, minimal, output_directory)
+	_publish_image_to_sites(
+		target_sites,
+		title,
+		"Ubuntu",
+		version,
+		architecture,
+		image_path,
+		kernel_path,
+		storage,
+		minimal=minimal,
+	)
+
+
+@click.command("build-debian-base-image")
+@click.option("--version", type=click.Choice(["13", "14"]), required=True)
+@base_image_options
+@pass_context
+def build_debian_base_image(
+	context: CliCtxObj,
+	version: str,
+	architecture: str,
+	title: str | None,
+	skip_existing: bool,
+	storage: str,
+	output_directory: Path,
+) -> None:
+	"""Build and publish a public Debian generic cloud image that boots the Ubuntu kernel."""
+	title = title or f"debian-{version}"
+	target_sites = get_base_image_target_sites(context, title, architecture, skip_existing)
+	if not target_sites:
+		return
+
+	image_path, kernel_path = build_debian_image(version, architecture, output_directory)
+	_publish_image_to_sites(
+		target_sites, title, "Debian", version, architecture, image_path, kernel_path, storage
+	)
+
+
+def get_base_image_target_sites(
+	context: CliCtxObj, title: str, architecture: str, skip_existing: bool
+) -> list[str]:
+	"""Return the sites that need the base image, and say when none does."""
 	if not context.sites:
 		raise SiteNotSpecifiedError
 
-	title = title or f"ubuntu-{version}" + ("-minimal" if minimal else "")
 	target_sites = context.sites
 	if skip_existing:
 		target_sites = [site for site in context.sites if not is_image_available(site, title, architecture)]
-	if not target_sites:
+	if target_sites:
+		click.echo(f"Building {title} for {architecture}")
+	else:
 		click.echo(f"Image {title} is already available")
-		return
-
-	click.echo(f"Building {title} for {architecture}")
-	image_path, kernel_path = build_ubuntu_image(version, architecture, minimal, output_directory)
-	_publish_image_to_sites(
-		target_sites, title, version, architecture, image_path, kernel_path, storage, minimal=minimal
-	)
+	return target_sites
 
 
 @click.command("build-ubuntu-rescue-image")
@@ -203,13 +259,14 @@ def build_ubuntu_rescue_image_command(
 		click.echo(f"Building {title} for amd64")
 		image_path, kernel_path = build_ubuntu_rescue_image(output_directory)
 		_publish_image_to_sites(
-			target_sites, title, "24.04", "amd64", image_path, kernel_path, storage, "rescue"
+			target_sites, title, "Ubuntu", "24.04", "amd64", image_path, kernel_path, storage, "rescue"
 		)
 
 
 def _publish_image_to_sites(
 	target_sites: list[str],
 	title: str,
+	operating_system: OperatingSystem,
 	version: str,
 	architecture: str,
 	image_path: Path,
@@ -225,8 +282,9 @@ def _publish_image_to_sites(
 			frappe.connect()
 			click.echo(f"Publishing files to {site}")
 			try:
-				publish_ubuntu_image(
+				publish_system_image(
 					title,
+					operating_system,
 					version,
 					architecture,
 					image_path,
@@ -256,7 +314,7 @@ def is_image_available(site: str, title: str, architecture: str, purpose: ImageP
 	try:
 		frappe.init(site)
 		frappe.connect()
-		return bool(get_available_ubuntu_images(title, architecture, purpose))
+		return bool(get_available_system_images(title, architecture, purpose))
 	finally:
 		frappe.destroy()
 
@@ -369,6 +427,7 @@ commands = [
 	build_wg_mesh,
 	build_service_packages,
 	build_ubuntu_base_image,
+	build_debian_base_image,
 	build_ubuntu_rescue_image_command,
 	configure_atlas_wireguard,
 	deploy_dev_gateway,

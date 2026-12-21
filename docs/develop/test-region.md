@@ -112,6 +112,8 @@ The command uploads the root file system and kernel to object storage. It then c
 
 After all target sites commit, the command removes the raw image, compressed image, kernel, and kernel release file from `--output-directory` (default: `./dist`). If a build or publication fails, the command keeps its output files.
 
+To build a Debian 13 or 14 image, use `build-debian-base-image --version 13`. The build also needs `xz`, `partx` and root access for a loop mount. See [Images](../storage/image-records.md#system-images).
+
 Without object storage credentials, add `--storage site-file` to serve both artifacts from the site itself. Atlas moves the image into object storage after you set the credentials in Atlas Settings. See [Images](../storage/image-records.md#artifact-storage).
 
 ## 9. Create a VM
