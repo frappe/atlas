@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -121,36 +120,26 @@ def build_service_packages(context: CliCtxObj) -> None:
 			frappe.destroy()
 
 
-def base_image_options(command: Callable) -> Callable:
-	"""Add the options that every base image command shares."""
-	options = [
-		click.option("--architecture", type=click.Choice(["amd64"]), default="amd64", show_default=True),
-		click.option("--title"),
-		click.option(
-			"--skip-existing",
-			is_flag=True,
-			help="Do not build the image when a matching Available image exists.",
-		),
-		click.option(
-			"--storage",
-			type=click.Choice(["object-storage", "site-file"]),
-			default="object-storage",
-			show_default=True,
-			help="Store the artifacts in object storage, or as public site files during bootstrap.",
-		),
-		click.option(
-			"--output-directory", type=click.Path(path_type=Path), default=Path("./dist"), show_default=True
-		),
-	]
-	for option in reversed(options):
-		command = option(command)
-	return command
-
-
 @click.command("build-base-image")
 @click.option("--image", type=click.Choice(BASE_IMAGES), required=True)
 @click.option("--minimal", is_flag=True, help="Build the Ubuntu minimal cloud image.")
-@base_image_options
+@click.option("--architecture", type=click.Choice(["amd64"]), default="amd64", show_default=True)
+@click.option("--title")
+@click.option(
+	"--skip-existing",
+	is_flag=True,
+	help="Do not build the image when a matching Available image exists.",
+)
+@click.option(
+	"--storage",
+	type=click.Choice(["object-storage", "site-file"]),
+	default="object-storage",
+	show_default=True,
+	help="Store the artifacts in object storage, or as public site files during bootstrap.",
+)
+@click.option(
+	"--output-directory", type=click.Path(path_type=Path), default=Path("./dist"), show_default=True
+)
 @pass_context
 def build_base_image_command(
 	context: CliCtxObj,

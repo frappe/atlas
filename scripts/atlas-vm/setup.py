@@ -433,6 +433,7 @@ class Setup:
 		builders = (
 			self.configuration.image_builder_path,
 			self.configuration.image_builder_path.with_name("build_ubuntu_rescue_image.sh"),
+			self.configuration.image_builder_path.with_name("build_debian_server_image.sh"),
 		)
 		self.install_grant(
 			self.image_builder_grant,

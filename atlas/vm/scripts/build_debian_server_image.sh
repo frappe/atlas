@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Build a Debian generic cloud image for Metal. It boots the Ubuntu kernel that image_functions.sh installs.
 set -euo pipefail
 
 output=""
@@ -58,9 +57,11 @@ extract_debian_rootfs() {
 	tar -xJf "$archive_path" -C "$work_path" disk.raw
 	read -r start size < <(partx -g -o START,SECTORS -n 1 "$disk_path")
 	mkdir -p "$mount_directory" "$rootfs_directory"
+	trap 'umount "$mount_directory"; rm -rf "$work_path"' EXIT
 	mount -o "loop,ro,offset=$((start * 512)),sizelimit=$((size * 512))" "$disk_path" "$mount_directory"
 	cp -a "$mount_directory/." "$rootfs_directory/"
 	umount "$mount_directory"
+	trap 'rm -rf "$work_path"' EXIT
 	rm "$disk_path"
 }
 

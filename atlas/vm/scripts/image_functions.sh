@@ -1,6 +1,4 @@
-# Shared steps of the image recipes. Every image boots an Ubuntu kernel from archive_url, because Firecracker
-# boots without an initrd and the Debian kernels build the virtio disk and network drivers as modules.
-# A recipe sets these variables before it calls build_ubuntu_rootfs or configure_rootfs:
+# Shared steps of the image recipes. A recipe sets these variables before it calls build_ubuntu_rootfs or configure_rootfs:
 #   output, kernel_output  where to write the root file system and the kernel
 #   script_directory       the folder that holds this file and guest/
 #   guest_agent            the atlas-guest-agent binary
@@ -249,6 +247,8 @@ reboot 100003 reboot
 JOBS
 }
 
+# Every image boots this Ubuntu kernel. Firecracker boots without an initrd, and the Debian kernels build the
+# virtio disk and network drivers as modules, so a Debian kernel cannot find the root disk.
 install_kernel() {
 	packages_path="$work_path/Packages"
 	curl -fsSL "$archive_url/dists/$series-updates/main/binary-amd64/Packages.gz" | zcat > "$packages_path"

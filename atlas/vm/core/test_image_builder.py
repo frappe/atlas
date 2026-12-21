@@ -7,6 +7,7 @@ import frappe
 from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from atlas.vm.core.image_builder import (
+	build_base_image,
 	build_ubuntu_image,
 	get_available_system_images,
 	publish_system_image,
@@ -36,6 +37,21 @@ class TestUbuntuImageBuilder(UnitTestCase):
 		self.assertEqual(image_path.name, "ubuntu-24.04-minimal-amd64.ext4")
 		self.assertEqual(kernel_path.name, "vmlinux-ubuntu-24.04-minimal-server")
 		run.assert_called_once_with(command, check=True)
+
+	def test_debian_base_image_uses_the_debian_script(self) -> None:
+		with (
+			TemporaryDirectory() as temporary_directory,
+			patch("atlas.vm.core.image_builder.IS_MACOS", False),
+			patch("atlas.vm.core.image_builder.os.geteuid", return_value=0),
+			patch("atlas.vm.core.image_builder.build_guest_agent", return_value=Path("atlas-guest-agent")),
+			patch("atlas.vm.core.image_builder.subprocess.run") as run,
+		):
+			image_path, _ = build_base_image("debian-13", "amd64", False, Path(temporary_directory))
+
+		command = run.call_args.args[0]
+		self.assertTrue(str(command[0]).endswith("vm/scripts/build_debian_server_image.sh"))
+		self.assertEqual(command[command.index("--version") + 1], "13")
+		self.assertEqual(image_path.name, "debian-13-amd64.ext4")
 
 	def test_publish_keeps_an_unchanged_image_record(self) -> None:
 		existing = SimpleNamespace(image_sha256="a" * 64, kernel="b" * 64)

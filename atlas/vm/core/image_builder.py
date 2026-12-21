@@ -5,7 +5,7 @@ import os
 import subprocess
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal
 
 import click
 import frappe
@@ -39,7 +39,7 @@ def build_base_image(
 def get_base_image_release(image: str) -> tuple[OperatingSystem, str]:
 	"""Return the operating system and version of a base image, such as ("Debian", "13") for debian-13."""
 	name, version = image.split("-")
-	return cast(OperatingSystem, name.capitalize()), version
+	return ("Debian" if name == "debian" else "Ubuntu"), version
 
 
 def build_ubuntu_image(
