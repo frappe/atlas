@@ -447,11 +447,11 @@ class Setup:
 		for version, architecture, minimal in configuration.images:
 			step(f"image {version} {architecture} {'minimal' if minimal else 'server'}")
 			arguments = (
-				f"--version {version} --architecture {architecture} --storage site-file --skip-existing"
+				f"--image ubuntu-{version} --architecture {architecture} --storage site-file --skip-existing"
 			)
 			if minimal:
 				arguments += " --minimal"
-			self.pilot(f"frappe --site {configuration.site} build-ubuntu-base-image {arguments}")
+			self.pilot(f"frappe --site {configuration.site} build-base-image {arguments}")
 		self.pilot(
 			f"frappe --site {configuration.site} build-ubuntu-rescue-image"
 			" --storage site-file --skip-existing"

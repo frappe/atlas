@@ -5,7 +5,7 @@ import os
 import subprocess
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 import click
 import frappe
@@ -23,6 +23,23 @@ if TYPE_CHECKING:
 ArtifactStorage = Literal["Object Storage", "Site File"]
 ImagePurpose = Literal["base", "rescue"]
 OperatingSystem = Literal["Ubuntu", "Debian"]
+BASE_IMAGES = ("ubuntu-24.04", "ubuntu-26.04", "debian-13", "debian-14")
+
+
+def build_base_image(
+	image: str, architecture: str, minimal: bool, output_directory: Path
+) -> tuple[Path, Path]:
+	"""Build one base image, such as debian-13, and return its root file system and kernel."""
+	operating_system, version = get_base_image_release(image)
+	if operating_system == "Debian":
+		return build_debian_image(version, architecture, output_directory)
+	return build_ubuntu_image(version, architecture, minimal, output_directory)
+
+
+def get_base_image_release(image: str) -> tuple[OperatingSystem, str]:
+	"""Return the operating system and version of a base image, such as ("Debian", "13") for debian-13."""
+	name, version = image.split("-")
+	return cast(OperatingSystem, name.capitalize()), version
 
 
 def build_ubuntu_image(

@@ -40,16 +40,16 @@ A Debian image does not have this unit, because the Debian archive does not have
 
 ## System images
 
-The Ubuntu and Debian builders publish a kernel and root filesystem as a new Available System image. Each build gets a new record and its own rootfs path. A build with an unchanged kernel reuses its kernel record.
+`build-base-image --image <name>` builds and publishes a kernel and root filesystem as a new Available System image. The names are `ubuntu-24.04`, `ubuntu-26.04`, `debian-13` and `debian-14`. Add `--minimal` for the Ubuntu minimal cloud image. The default title is the name, with `-minimal` for a minimal image. `build-ubuntu-base-image --version <version>` still works but is deprecated. Each build gets a new record and its own rootfs path. A build with an unchanged kernel reuses its kernel record.
 
 Each Ubuntu image build uses the latest Ubuntu cloud image release and the newest kernel that Ubuntu supports for that release: the HWE (hardware enablement) kernel for 24.04, and the generic kernel for 26.04. The rescue image uses the 24.04 steps. The build log shows the download URLs.
 
-A Debian image build uses the newest Debian generic cloud image: the latest Debian 13 (trixie) release, or the latest Debian 14 (forky) daily build until Debian 14 has a release. The image boots the Ubuntu 26.04 kernel and its modules, not a Debian kernel. Firecracker boots without an initrd, and the Debian kernels build the virtio disk and network drivers as modules, so a Debian kernel cannot find its root disk. The Debian images share one kernel record with each other, and with Ubuntu 26.04 images that have the same kernel.
+A Debian image build uses the newest Debian generic cloud image. Debian 13 (trixie) uses its latest release. Debian 14 (forky) uses its latest daily build until it has a release. The image boots the Ubuntu 26.04 kernel and its modules, not a Debian kernel. Firecracker boots without an initrd. The Debian kernels build the virtio disk and network drivers as modules, so a Debian kernel cannot find its root disk. The Debian images share one kernel record with each other, and with Ubuntu 26.04 images that have the same kernel.
 
 The Debian build mounts the root partition of the cloud image disk with a read-only loop device, so it needs root. On macOS, the builder Docker container runs with `--privileged` for this mount.
 
 ```sh
-pilot --site <site> build-debian-base-image --version 13 --architecture amd64
+pilot --site <site> build-base-image --image debian-13 --architecture amd64
 ```
 
 The image has the tags `os=Debian` and `os_version=13` or `14`. The WireGuard gateway always uses the newest Ubuntu base image.

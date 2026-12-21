@@ -58,7 +58,7 @@ class TestConfigureAtlasCommand(UnitTestCase):
 		destroy.assert_called_once_with()
 
 
-class TestBuildUbuntuBaseImageCommand(UnitTestCase):
+class TestBuildBaseImageCommand(UnitTestCase):
 	def test_skip_existing_publishes_only_to_missing_sites(self) -> None:
 		with (
 			TemporaryDirectory() as directory,
@@ -67,7 +67,7 @@ class TestBuildUbuntuBaseImageCommand(UnitTestCase):
 				"is_image_available",
 				side_effect=lambda site, *_: site == "existing.local",
 			),
-			patch.object(commands, "build_ubuntu_image") as build,
+			patch.object(commands, "build_base_image") as build,
 			patch.object(commands, "publish_system_image") as publish,
 			patch.object(commands.frappe, "init") as initialize,
 			patch.object(commands.frappe, "connect"),
@@ -82,19 +82,19 @@ class TestBuildUbuntuBaseImageCommand(UnitTestCase):
 			unrelated_path.touch()
 			build.return_value = (image_path, kernel_path)
 			result = CliRunner().invoke(
-				commands.build_ubuntu_base_image,
-				["--version", "24.04", "--storage", "site-file", "--skip-existing"],
+				commands.build_base_image_command,
+				["--image", "debian-13", "--storage", "site-file", "--skip-existing"],
 				obj=command_context("existing.local", "missing.local"),
 			)
 			self.assertEqual(list(Path(directory).iterdir()), [unrelated_path])
 
 		self.assertEqual(result.exit_code, 0, result.output)
-		build.assert_called_once_with("24.04", "amd64", False, Path("dist"))
+		build.assert_called_once_with("debian-13", "amd64", False, Path("dist"))
 		initialize.assert_called_once_with("missing.local")
 		publish.assert_called_once_with(
-			"ubuntu-24.04",
-			"Ubuntu",
-			"24.04",
+			"debian-13",
+			"Debian",
+			"13",
 			"amd64",
 			image_path,
 			kernel_path,
@@ -109,7 +109,7 @@ class TestBuildUbuntuBaseImageCommand(UnitTestCase):
 			with (
 				self.subTest(failure=failure),
 				TemporaryDirectory() as directory,
-				patch.object(commands, "build_ubuntu_image") as build,
+				patch.object(commands, "build_base_image") as build,
 				patch.object(commands, "publish_system_image") as publish,
 				patch.object(commands.frappe, "init"),
 				patch.object(commands.frappe, "connect"),
@@ -133,8 +133,8 @@ class TestBuildUbuntuBaseImageCommand(UnitTestCase):
 				if failure == "commit":
 					commit.side_effect = [None, RuntimeError("commit failed")]
 				result = CliRunner().invoke(
-					commands.build_ubuntu_base_image,
-					["--version", "24.04"],
+					commands.build_base_image_command,
+					["--image", "ubuntu-24.04"],
 					obj=command_context("first.local", "second.local"),
 				)
 
@@ -145,6 +145,21 @@ class TestBuildUbuntuBaseImageCommand(UnitTestCase):
 					self.assertEqual(result.exit_code, 0, result.output)
 					self.assertFalse(any(path.exists() for path in paths))
 				self.assertEqual(publish.call_count, 2)
+
+	def test_deprecated_ubuntu_command_builds_the_same_image(self) -> None:
+		with (
+			patch.object(commands, "build_base_image", return_value=(Path("image"), Path("kernel"))) as build,
+			patch.object(commands, "_publish_image_to_sites") as publish,
+		):
+			result = CliRunner().invoke(
+				commands.build_ubuntu_base_image,
+				["--version", "26.04", "--minimal"],
+				obj=command_context("site.local"),
+			)
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		build.assert_called_once_with("ubuntu-26.04", "amd64", True, Path("dist"))
+		self.assertEqual(publish.call_args.args[1:4], ("ubuntu-26.04-minimal", "Ubuntu", "26.04"))
 
 
 class TestBuildUbuntuRescueImageCommand(UnitTestCase):

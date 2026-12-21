@@ -23,12 +23,13 @@ from atlas.metal_server.core.development_listener import DevelopmentListener, De
 from atlas.metal_server.doctype.metal_server.metal_server import MetalServer
 from atlas.service.core.service_package import SERVICE_PACKAGES
 from atlas.vm.core.image_builder import (
+	BASE_IMAGES,
 	ImagePurpose,
 	OperatingSystem,
-	build_debian_image,
-	build_ubuntu_image,
+	build_base_image,
 	build_ubuntu_rescue_image,
 	get_available_system_images,
+	get_base_image_release,
 	publish_system_image,
 )
 
@@ -146,14 +147,14 @@ def base_image_options(command: Callable) -> Callable:
 	return command
 
 
-@click.command("build-ubuntu-base-image")
-@click.option("--version", type=click.Choice(["24.04", "26.04"]), required=True)
+@click.command("build-base-image")
+@click.option("--image", type=click.Choice(BASE_IMAGES), required=True)
 @click.option("--minimal", is_flag=True, help="Build the Ubuntu minimal cloud image.")
 @base_image_options
 @pass_context
-def build_ubuntu_base_image(
+def build_base_image_command(
 	context: CliCtxObj,
-	version: str,
+	image: str,
 	minimal: bool,
 	architecture: str,
 	title: str | None,
@@ -161,17 +162,27 @@ def build_ubuntu_base_image(
 	storage: str,
 	output_directory: Path,
 ) -> None:
-	"""Build and publish a public Ubuntu server cloud image."""
-	title = title or f"ubuntu-{version}" + ("-minimal" if minimal else "")
-	target_sites = get_base_image_target_sites(context, title, architecture, skip_existing)
+	"""Build and publish a public base image, such as ubuntu-24.04 or debian-13."""
+	operating_system, version = get_base_image_release(image)
+	if minimal and operating_system != "Ubuntu":
+		raise click.UsageError("--minimal works only with an Ubuntu image.")
+	if not context.sites:
+		raise SiteNotSpecifiedError
+
+	title = title or image + ("-minimal" if minimal else "")
+	target_sites = context.sites
+	if skip_existing:
+		target_sites = [site for site in context.sites if not is_image_available(site, title, architecture)]
 	if not target_sites:
+		click.echo(f"Image {title} is already available")
 		return
 
-	image_path, kernel_path = build_ubuntu_image(version, architecture, minimal, output_directory)
+	click.echo(f"Building {title} for {architecture}")
+	image_path, kernel_path = build_base_image(image, architecture, minimal, output_directory)
 	_publish_image_to_sites(
 		target_sites,
 		title,
-		"Ubuntu",
+		operating_system,
 		version,
 		architecture,
 		image_path,
@@ -181,46 +192,14 @@ def build_ubuntu_base_image(
 	)
 
 
-@click.command("build-debian-base-image")
-@click.option("--version", type=click.Choice(["13", "14"]), required=True)
+@click.command("build-ubuntu-base-image", deprecated="Use build-base-image --image ubuntu-<version> instead.")
+@click.option("--version", type=click.Choice(["24.04", "26.04"]), required=True)
+@click.option("--minimal", is_flag=True, help="Build the Ubuntu minimal cloud image.")
 @base_image_options
-@pass_context
-def build_debian_base_image(
-	context: CliCtxObj,
-	version: str,
-	architecture: str,
-	title: str | None,
-	skip_existing: bool,
-	storage: str,
-	output_directory: Path,
-) -> None:
-	"""Build and publish a public Debian generic cloud image that boots the Ubuntu kernel."""
-	title = title or f"debian-{version}"
-	target_sites = get_base_image_target_sites(context, title, architecture, skip_existing)
-	if not target_sites:
-		return
-
-	image_path, kernel_path = build_debian_image(version, architecture, output_directory)
-	_publish_image_to_sites(
-		target_sites, title, "Debian", version, architecture, image_path, kernel_path, storage
-	)
-
-
-def get_base_image_target_sites(
-	context: CliCtxObj, title: str, architecture: str, skip_existing: bool
-) -> list[str]:
-	"""Return the sites that need the base image, and say when none does."""
-	if not context.sites:
-		raise SiteNotSpecifiedError
-
-	target_sites = context.sites
-	if skip_existing:
-		target_sites = [site for site in context.sites if not is_image_available(site, title, architecture)]
-	if target_sites:
-		click.echo(f"Building {title} for {architecture}")
-	else:
-		click.echo(f"Image {title} is already available")
-	return target_sites
+@click.pass_context
+def build_ubuntu_base_image(click_context: click.Context, version: str, **options: Any) -> None:
+	"""Build and publish a public Ubuntu server cloud image."""
+	click_context.invoke(build_base_image_command, image=f"ubuntu-{version}", **options)
 
 
 @click.command("build-ubuntu-rescue-image")
@@ -426,8 +405,8 @@ commands = [
 	build_metald,
 	build_wg_mesh,
 	build_service_packages,
+	build_base_image_command,
 	build_ubuntu_base_image,
-	build_debian_base_image,
 	build_ubuntu_rescue_image_command,
 	configure_atlas_wireguard,
 	deploy_dev_gateway,

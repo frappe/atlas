@@ -164,7 +164,7 @@ class VirtualMachineImage(Document):
 		base_images = [image for image in images if image.ubuntu_base_version]
 		if not base_images:
 			frappe.throw(
-				_("No available Ubuntu base image for {0}. Build one with build-ubuntu-base-image.").format(
+				_("No available Ubuntu base image for {0}. Build one with build-base-image.").format(
 					architecture
 				)
 			)
