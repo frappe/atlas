@@ -40,7 +40,7 @@ A Debian image does not have this unit, because the Debian archive does not have
 
 ## System images
 
-`build-base-image --image <name>` builds and publishes a kernel and root filesystem as a new Available System image. The names are `ubuntu-24.04`, `ubuntu-26.04`, `debian-13` and `debian-14`. Add `--minimal` for the Ubuntu minimal cloud image. The default title is the name, with `-minimal` for a minimal image. `build-ubuntu-base-image --version <version>` still works but is deprecated. Each build gets a new record and its own rootfs path. A build with an unchanged kernel reuses its kernel record.
+`build-base-image --image <name>` builds and publishes a kernel and root filesystem as a new Available System image. The names are `ubuntu-24.04`, `ubuntu-26.04`, `debian-13` and `debian-14`. Add `--minimal` for the Ubuntu minimal cloud image. The default title is the name, with `-minimal` for a minimal image. Each build gets a new record and its own rootfs path. A build with an unchanged kernel reuses its kernel record.
 
 Each Ubuntu image build uses the latest Ubuntu cloud image release and the newest kernel that Ubuntu supports for that release: the HWE (hardware enablement) kernel for 24.04, and the generic kernel for 26.04. The rescue image uses the 24.04 steps. The build log shows the download URLs.
 

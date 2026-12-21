@@ -146,21 +146,6 @@ class TestBuildBaseImageCommand(UnitTestCase):
 					self.assertFalse(any(path.exists() for path in paths))
 				self.assertEqual(publish.call_count, 2)
 
-	def test_deprecated_ubuntu_command_builds_the_same_image(self) -> None:
-		with (
-			patch.object(commands, "build_base_image", return_value=(Path("image"), Path("kernel"))) as build,
-			patch.object(commands, "_publish_image_to_sites") as publish,
-		):
-			result = CliRunner().invoke(
-				commands.build_ubuntu_base_image,
-				["--version", "26.04", "--minimal"],
-				obj=command_context("site.local"),
-			)
-
-		self.assertEqual(result.exit_code, 0, result.output)
-		build.assert_called_once_with("ubuntu-26.04", "amd64", True, Path("dist"))
-		self.assertEqual(publish.call_args.args[1:4], ("ubuntu-26.04-minimal", "Ubuntu", "26.04"))
-
 
 class TestBuildUbuntuRescueImageCommand(UnitTestCase):
 	def test_rescue_command_builds_once_and_publishes_with_its_own_purpose(self) -> None:

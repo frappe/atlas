@@ -192,16 +192,6 @@ def build_base_image_command(
 	)
 
 
-@click.command("build-ubuntu-base-image", deprecated="Use build-base-image --image ubuntu-<version> instead.")
-@click.option("--version", type=click.Choice(["24.04", "26.04"]), required=True)
-@click.option("--minimal", is_flag=True, help="Build the Ubuntu minimal cloud image.")
-@base_image_options
-@click.pass_context
-def build_ubuntu_base_image(click_context: click.Context, version: str, **options: Any) -> None:
-	"""Build and publish a public Ubuntu server cloud image."""
-	click_context.invoke(build_base_image_command, image=f"ubuntu-{version}", **options)
-
-
 @click.command("build-ubuntu-rescue-image")
 @click.option("--title", default="ubuntu-24.04-rescue", show_default=True)
 @click.option(
@@ -406,7 +396,6 @@ commands = [
 	build_wg_mesh,
 	build_service_packages,
 	build_base_image_command,
-	build_ubuntu_base_image,
 	build_ubuntu_rescue_image_command,
 	configure_atlas_wireguard,
 	deploy_dev_gateway,
