@@ -90,7 +90,6 @@ class MappingStore:
 
 	def _validate_address(self, kind: str, key: str, address: str) -> None:
 		if not address.startswith(("http://", "https://")):
-			# An auto-proxy name takes only a redirect, so no route can send it to another VM.
 			if kind == "sites" and self._has_auto_proxy_prefix(key):
 				raise HTTPException(status_code=409, detail=f"{key} is reserved for auto proxy traffic")
 			return

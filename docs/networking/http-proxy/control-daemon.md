@@ -105,7 +105,7 @@ curl -X PATCH \
   "$ATLAS_PROXY_CONTROL_URL/v1/sites/erp"
 ```
 
-Use `"-"` as a site address to return `503` for that site. Do not use an empty address. The names `proxy` and `proxy-*` return `409` for site changes. A name with a configured auto-proxy prefix returns `409` for an address or `-`, and accepts a redirect URL and a delete.
+Use `"-"` as a site address to return `503` for that site. Do not use an empty address. The names `proxy` and `proxy-*` return `409` for site changes. A name with a configured auto-proxy prefix accepts only a redirect URL and a delete.
 
 ## Domains
 
