@@ -41,6 +41,11 @@ local virtual_machine_address = auto_proxy.get_virtual_machine_address(
 	atlas_auto_proxy_host_prefixes
 )
 if virtual_machine_address then
+	-- A redirect entry can close an auto-proxy name, but no entry can send it to another VM.
+	local redirect = sites:get(subdomain)
+	if redirect and redirect:find("^https?://") then
+		return ngx.redirect(redirect, ngx.HTTP_MOVED_TEMPORARILY)
+	end
 	ngx.ctx.vm_address = virtual_machine_address
 	ngx.var.vm_upstream = "http://site_vm"
 	return

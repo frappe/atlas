@@ -199,6 +199,19 @@ def test_a_map_entry_never_overrides_an_auto_proxy_host():
 	admin("POST", "/v1/sites/sync", "{}")
 
 
+def test_a_redirect_entry_closes_an_auto_proxy_host():
+	"""A closed site redirects on its auto-proxy name too, without a request to its VM."""
+	target = "https://central.example.com/site-unavailable?state=closed"
+	set_site(AUTO_PROXY_SUBDOMAINS[0], target)
+
+	for scheme in ("https", "http"):
+		status, _, headers = fetch(AUTO_PROXY_SUBDOMAINS[0], scheme=scheme)
+		assert status == 302, scheme
+		assert f"location: {target}" in headers.lower(), scheme
+
+	admin("POST", "/v1/sites/sync", "{}")
+
+
 @pytest.mark.parametrize(
 	"subdomain",
 	[

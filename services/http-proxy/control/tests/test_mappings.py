@@ -131,6 +131,19 @@ def test_a_full_replace_rejects_an_auto_proxy_prefix():
 	assert client.requests == []
 
 
+def test_an_auto_proxy_name_takes_a_redirect_and_a_delete():
+	client = _RecordingClient()
+	store = MappingStore(client, auto_proxy_host_prefixes=("site-", "*-vm-"))
+
+	asyncio.run(store.update("sites", "site-2avaxbsw", "https://central.example.com/closed"))
+	asyncio.run(store.delete("sites", "site-2avaxbsw"))
+
+	assert [request[:2] for request in client.requests] == [
+		("PATCH", "/v1/sites/site-2avaxbsw"),
+		("DELETE", "/v1/sites/site-2avaxbsw"),
+	]
+
+
 def test_an_auto_proxy_name_is_allowed_as_a_custom_domain():
 	client = _RecordingClient()
 	store = MappingStore(client, auto_proxy_host_prefixes=("site-", "*-vm-"))
