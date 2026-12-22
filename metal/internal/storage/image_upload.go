@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -136,13 +137,27 @@ func (store *SnapshotStore) StartUpload(_ context.Context, snapshotID string, re
 	if metadata.UploadState == UploadStateCompleted {
 		return nil
 	}
-	if err := validateUploadParts(request.Rootfs, metadata.RootfsSizeBytes); err != nil {
+	if err := validateUploadParts(request.Rootfs, metadata.uploadRootfsSizeBytes()); err != nil {
 		return fmt.Errorf("rootfs parts: %w", err)
 	}
 	if request.Kernel != nil {
 		if err := validateUploadParts(*request.Kernel, metadata.KernelSizeBytes); err != nil {
 			return fmt.Errorf("kernel parts: %w", err)
 		}
+	}
+
+	var heldBase, heldBookmark string
+	var bookmarkLock *sync.Mutex
+	if metadata.Format == vm.ImageFormatZFSStream {
+		if metadata.BaseBookmark != "" {
+			heldBase = store.pool.bookmark(metadata.SourceVirtualMachineID, metadata.BaseBookmark)
+		}
+		if metadata.Bookmark != "" {
+			heldBookmark = store.pool.bookmark(metadata.SourceVirtualMachineID, metadata.Bookmark)
+		}
+		// Lock order: snapshotLock (held) -> bookmarkLock -> uploadsMutex.
+		bookmarkLock = store.bookmarkLock(metadata.SourceVirtualMachineID)
+		bookmarkLock.Lock()
 	}
 
 	uploadContext, cancel := context.WithCancel(rootContext)
@@ -154,11 +169,20 @@ func (store *SnapshotStore) StartUpload(_ context.Context, snapshotID string, re
 	store.uploadsMutex.Lock()
 	if _, running := store.uploads[snapshotID]; running {
 		store.uploadsMutex.Unlock()
+		if bookmarkLock != nil {
+			bookmarkLock.Unlock()
+		}
 		cancel()
 		return nil
 	}
 	store.uploads[snapshotID] = upload
 	store.uploadsMutex.Unlock()
+
+	store.holdBackupBookmark(heldBase)
+	store.holdBackupBookmark(heldBookmark)
+	if bookmarkLock != nil {
+		bookmarkLock.Unlock()
+	}
 
 	// Remove buffers left by a crashed upload.
 	store.removeStalePartBuffers(snapshotID)
@@ -168,30 +192,49 @@ func (store *SnapshotStore) StartUpload(_ context.Context, snapshotID string, re
 	metadata.LastActivityAt = time.Now().UTC()
 	if err := store.saveStagedSnapshot(metadata); err != nil {
 		cancel()
+		store.releaseBackupBookmark(heldBase)
+		store.releaseBackupBookmark(heldBookmark)
 		store.removeUpload(snapshotID, upload)
 		close(upload.done)
 		return err
 	}
 
 	goroutineStarted = true
-	go store.runUpload(uploadContext, snapshotID, upload, metadata.RootfsSizeBytes, metadata.KernelSizeBytes, request)
+	go store.runUpload(uploadContext, snapshotID, upload, metadata, heldBase, heldBookmark, request)
 
 	return nil
 }
 
 // runUpload sends both artifacts and records the result.
-func (store *SnapshotStore) runUpload(ctx context.Context, snapshotID string, upload *snapshotUpload, rootfsSize, kernelSize int64, request SnapshotUploadRequest) {
+func (store *SnapshotStore) runUpload(
+	ctx context.Context,
+	snapshotID string,
+	upload *snapshotUpload,
+	metadata stagedSnapshotMetadata,
+	heldBase, heldBookmark string,
+	request SnapshotUploadRequest,
+) {
 	startedAt := time.Now()
 	result := "failed"
 	defer func() {
+		store.releaseBackupBookmark(heldBase)
+		store.releaseBackupBookmark(heldBookmark)
 		store.recordUpload(ctx, snapshotID, startedAt, upload.uploaded.Load(), result)
 		store.removeUpload(snapshotID, upload)
 		close(upload.done)
 		store.uploadsWaitGroup.Done()
 	}()
 
-	rootfs, err := store.uploadArtifact(ctx, snapshotID, rootfsArtifact,
-		store.pool.stagingDevicePath(snapshotID), rootfsSize, request.Rootfs, &upload.uploaded)
+	var (
+		rootfs UploadedArtifact
+		err    error
+	)
+	if metadata.Format == vm.ImageFormatZFSStream {
+		rootfs, err = store.uploadZFSStreamArtifact(ctx, snapshotID, metadata, request.Rootfs, &upload.uploaded)
+	} else {
+		rootfs, err = store.uploadArtifact(ctx, snapshotID, rootfsArtifact,
+			store.pool.stagingDevicePath(snapshotID), metadata.RootfsSizeBytes, request.Rootfs, &upload.uploaded)
+	}
 	if err != nil {
 		store.failUpload(ctx, snapshotID, fmt.Errorf("upload rootfs: %w", err))
 		return
@@ -199,7 +242,7 @@ func (store *SnapshotStore) runUpload(ctx context.Context, snapshotID string, up
 	uploaded := SnapshotUploadResult{Rootfs: rootfs}
 	if request.Kernel != nil {
 		kernel, err := store.uploadArtifact(ctx, snapshotID, kernelArtifact,
-			filepath.Join(store.snapshotDirectory(snapshotID), "vmlinux"), kernelSize, *request.Kernel, &upload.uploaded)
+			filepath.Join(store.snapshotDirectory(snapshotID), "vmlinux"), metadata.KernelSizeBytes, *request.Kernel, &upload.uploaded)
 		if err != nil {
 			store.failUpload(ctx, snapshotID, fmt.Errorf("upload kernel: %w", err))
 			return
@@ -312,7 +355,7 @@ func (store *SnapshotStore) UploadStatus(_ context.Context, snapshotID string) (
 	}
 	status := SnapshotUploadStatus{
 		ID:         snapshotID,
-		TotalBytes: metadata.RootfsSizeBytes + metadata.KernelSizeBytes,
+		TotalBytes: metadata.uploadRootfsSizeBytes() + metadata.KernelSizeBytes,
 		Error:      metadata.UploadError,
 	}
 	if metadata.UploadResult != nil {
