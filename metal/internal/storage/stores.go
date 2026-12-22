@@ -33,6 +33,13 @@ var (
 	// The caller sent a bad request, so it must not read as a host fault.
 	ErrInvalidUpload = errors.New("storage: invalid upload parts")
 
+	// ErrInvalidSnapshot indicates an invalid snapshot format or bookmark name.
+	ErrInvalidSnapshot = errors.New("storage: invalid snapshot request")
+
+	// ErrBaseBookmarkMissing indicates that the requested differential base bookmark
+	// does not exist on the VM dataset.
+	ErrBaseBookmarkMissing = errors.New("storage: base bookmark not found")
+
 	// ErrShuttingDown indicates that the store no longer accepts new work. The
 	// caller should try again against the restarted daemon.
 	ErrShuttingDown = errors.New("storage: shutting down")
