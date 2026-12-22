@@ -190,6 +190,41 @@ class TestAcmeClient(UnitTestCase):
 
 			self.assertEqual(post.call_count, 2)
 
+	def test_a_busy_server_is_retried_with_a_new_nonce(self) -> None:
+		client = _build_client()
+		client.account_url = "https://acme.test/account/1"
+		busy = _response(503, {"detail": "Service busy; retry later."}, {"Replay-Nonce": "nonce-from-busy"})
+		busy_with_delay = _response(503, {}, {"Retry-After": "7"})
+		with (
+			_patched_requests() as (post, _head),
+			patch("atlas.atlas.core.tls.acme.time.sleep") as sleep,
+		):
+			post.side_effect = [busy, busy_with_delay, _response(200, {"status": "valid"})]
+
+			response = client._post_as_get("https://acme.test/authz/1")
+
+			nonces = [_protected_header(post, index)["nonce"] for index in range(3)]
+
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual(nonces, ["nonce-from-head", "nonce-from-busy", "nonce-from-response"])
+		self.assertEqual([call.args[0] for call in sleep.call_args_list], [client.BUSY_RETRY_DELAYS[0], 7])
+
+	def test_a_server_that_stays_busy_raises_with_the_server_detail(self) -> None:
+		client = _build_client()
+		client.account_url = "https://acme.test/account/1"
+		with (
+			_patched_requests() as (post, _head),
+			patch("atlas.atlas.core.tls.acme.time.sleep"),
+		):
+			post.return_value = _response(503, {"detail": "Service busy; retry later."})
+
+			with self.assertRaises(AcmeError) as raised:
+				client._post_as_get("https://acme.test/authz/1")
+
+			self.assertEqual(post.call_count, 1 + len(client.BUSY_RETRY_DELAYS))
+
+		self.assertIn("Service busy", str(raised.exception))
+
 	def test_a_rejected_request_raises_with_the_server_detail(self) -> None:
 		client = _build_client()
 		client.account_url = "https://acme.test/account/1"

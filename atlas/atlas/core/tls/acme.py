@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -43,6 +44,8 @@ class AcmeClient:
 
 	POLL_INTERVAL = 3
 	POLL_TIMEOUT = 180
+	BUSY_RETRY_DELAYS = (5, 15, 45)
+	MAXIMUM_BUSY_RETRY_DELAY = 60
 
 	def __init__(
 		self,
@@ -61,7 +64,9 @@ class AcmeClient:
 	def directory(self) -> dict[str, Any]:
 		"""Return the cached ACME directory document."""
 		if self._directory is None:
-			response = requests.get(self.directory_url, timeout=self.request_timeout)
+			response = self._retry_while_busy(
+				lambda: requests.get(self.directory_url, timeout=self.request_timeout)
+			)
 			self._directory = self._json(response, "fetch the ACME directory")
 		return self._directory
 
@@ -180,6 +185,26 @@ class AcmeClient:
 		return response
 
 	def _send(self, url: str, payload: dict[str, Any] | None, accept: str | None) -> requests.Response:
+		"""Send one signed request. Each attempt signs again, because a nonce works only once."""
+		return self._retry_while_busy(lambda: self._send_once(url, payload, accept))
+
+	def _retry_while_busy(self, send: Callable[[], requests.Response]) -> requests.Response:
+		"""Send again after a 503, and return the last response."""
+		response = send()
+		for delay in self.BUSY_RETRY_DELAYS:
+			if response.status_code != 503:
+				break
+			time.sleep(self._get_busy_delay(response, delay))
+			response = send()
+		return response
+
+	def _get_busy_delay(self, response: requests.Response, default: int) -> int:
+		"""Return the Retry-After seconds within the limit, or the default without a number."""
+		retry_after = response.headers.get("Retry-After", "")
+		seconds = int(retry_after) if retry_after.isdecimal() else default
+		return min(seconds, self.MAXIMUM_BUSY_RETRY_DELAY)
+
+	def _send_once(self, url: str, payload: dict[str, Any] | None, accept: str | None) -> requests.Response:
 		headers = {"Content-Type": JOSE_CONTENT_TYPE}
 		if accept:
 			headers["Accept"] = accept
@@ -220,7 +245,9 @@ class AcmeClient:
 	def _take_nonce(self) -> str:
 		"""Return an unused nonce. Every response supplies the next one."""
 		if self._replay_nonce is None:
-			response = requests.head(self.directory["newNonce"], timeout=self.request_timeout)
+			response = self._retry_while_busy(
+				lambda: requests.head(self.directory["newNonce"], timeout=self.request_timeout)
+			)
 			self._replay_nonce = response.headers.get("Replay-Nonce")
 			if not self._replay_nonce:
 				raise AcmeError("ACME newNonce response carried no nonce.")
