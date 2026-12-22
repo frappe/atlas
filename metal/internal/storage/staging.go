@@ -89,18 +89,32 @@ func (store *SnapshotStore) EnsureKernel(ctx context.Context, kernelURL, kernelS
 
 // Stage creates a staged snapshot for the VM manager.
 func (store *SnapshotStore) Stage(ctx context.Context, request vm.SnapshotRequest) (vm.StagedSnapshot, error) {
+	if _, err := validateSnapshotFormat(request.Format, request.BaseBookmark); err != nil {
+		return vm.StagedSnapshot{}, err
+	}
 	snapshotID, err := uuid.NewV7()
 	if err != nil {
 		return vm.StagedSnapshot{}, fmt.Errorf("generate snapshot identifier: %w", err)
 	}
-	staged, err := store.StageSnapshot(ctx, request.VirtualMachineID, snapshotID.String(), request.KernelSHA256)
+	staged, err := store.stageSnapshot(
+		ctx,
+		request.VirtualMachineID,
+		snapshotID.String(),
+		request.KernelSHA256,
+		request.Format,
+		request.BaseBookmark,
+	)
 	if err != nil {
 		return vm.StagedSnapshot{}, err
 	}
 	return vm.StagedSnapshot{
 		ID:                     staged.ID,
 		SourceVirtualMachineID: staged.SourceVirtualMachineID,
+		Format:                 staged.Format,
 		RootfsSizeBytes:        staged.Rootfs.SizeBytes,
+		StreamSizeBytes:        staged.StreamSizeBytes,
+		Bookmark:               staged.Bookmark,
+		SnapshotGUID:           staged.SnapshotGUID,
 		KernelSizeBytes:        staged.Kernel.SizeBytes,
 		KernelSHA256:           request.KernelSHA256,
 	}, nil
@@ -108,6 +122,25 @@ func (store *SnapshotStore) Stage(ctx context.Context, request vm.SnapshotReques
 
 // StageSnapshot creates a stable root file system clone and kernel link.
 func (store *SnapshotStore) StageSnapshot(ctx context.Context, virtualMachineID, snapshotID, kernelSHA256 string) (StagedSnapshot, error) {
+	return store.stageSnapshot(ctx, virtualMachineID, snapshotID, kernelSHA256, vm.ImageFormatRaw, "")
+}
+
+// stageSnapshot validates format options and creates one staged snapshot.
+func (store *SnapshotStore) stageSnapshot(
+	ctx context.Context,
+	virtualMachineID, snapshotID, kernelSHA256, format, baseBookmark string,
+) (StagedSnapshot, error) {
+	normalizedFormat, err := validateSnapshotFormat(format, baseBookmark)
+	if err != nil {
+		return StagedSnapshot{}, err
+	}
+	if !vm.ValidIdentifier(virtualMachineID) {
+		return StagedSnapshot{}, fmt.Errorf("%w: invalid virtual machine identifier %q", ErrInvalidSnapshot, virtualMachineID)
+	}
+	if !vm.ValidIdentifier(snapshotID) || strings.ContainsAny(snapshotID, "@# \t\r\n") {
+		return StagedSnapshot{}, fmt.Errorf("%w: invalid snapshot identifier %q", ErrInvalidSnapshot, snapshotID)
+	}
+
 	lock := store.snapshotLock(snapshotID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -117,7 +150,9 @@ func (store *SnapshotStore) StageSnapshot(ctx context.Context, virtualMachineID,
 		return StagedSnapshot{}, err
 	}
 	if found {
-		if metadata.SourceVirtualMachineID != virtualMachineID {
+		if metadata.SourceVirtualMachineID != virtualMachineID ||
+			vm.NormalizedImageFormat(metadata.Format) != normalizedFormat ||
+			metadata.BaseBookmark != baseBookmark {
 			return StagedSnapshot{}, ErrInUse
 		}
 		return metadata.snapshot(), nil
@@ -226,6 +261,22 @@ func (store *SnapshotStore) snapshotGUID(ctx context.Context, snapshot string) (
 		return "", fmt.Errorf("snapshot %s returned invalid guid %q", snapshot, guid)
 	}
 	return guid, nil
+}
+
+// estimateStreamBytes runs zfs send -nP and parses the estimated byte size.
+func (store *SnapshotStore) estimateStreamBytes(ctx context.Context, arguments []string) (int64, error) {
+	output, err := store.runner.Output(ctx, "zfs", arguments...)
+	if err != nil {
+		return 0, fmt.Errorf("estimate snapshot stream size: %w", err)
+	}
+	streamSize, err := parseSendSizeBytes(output)
+	if err != nil {
+		return 0, fmt.Errorf("parse snapshot stream size: %w", err)
+	}
+	if streamSize <= 0 {
+		return 0, fmt.Errorf("estimate snapshot stream size: invalid size %d", streamSize)
+	}
+	return streamSize, nil
 }
 
 // stageKernel places the VM kernel beside the staged disk and returns its
