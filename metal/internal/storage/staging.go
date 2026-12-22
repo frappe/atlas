@@ -158,6 +158,9 @@ func (store *SnapshotStore) stageSnapshot(
 		return metadata.snapshot(), nil
 	}
 
+	if normalizedFormat == vm.ImageFormatZFSStream {
+		return store.createZFSStreamStagedSnapshot(ctx, virtualMachineID, snapshotID, kernelSHA256, baseBookmark)
+	}
 	return store.createRawStagedSnapshot(ctx, virtualMachineID, snapshotID, kernelSHA256)
 }
 
@@ -210,6 +213,100 @@ func (store *SnapshotStore) createRawStagedSnapshot(ctx context.Context, virtual
 		return StagedSnapshot{}, fmt.Errorf("save staging metadata: %w", err)
 	}
 
+	return metadata.snapshot(), nil
+}
+
+// createZFSStreamStagedSnapshot creates a snapshot, optional full-backup
+// bookmark, stream estimate, and kernel link without a staging clone.
+func (store *SnapshotStore) createZFSStreamStagedSnapshot(
+	ctx context.Context,
+	virtualMachineID, snapshotID, kernelSHA256, baseBookmark string,
+) (_ StagedSnapshot, resultError error) {
+	dataset := store.pool.virtualMachineDataset(virtualMachineID)
+	sourceSnapshot := store.pool.snapshot(virtualMachineID, snapshotID)
+	directory := store.snapshotDirectory(snapshotID)
+
+	var bookmark, fullBookmark string
+	if baseBookmark == "" {
+		var err error
+		bookmark, err = backupBookmarkName(snapshotID)
+		if err != nil {
+			return StagedSnapshot{}, err
+		}
+		fullBookmark = store.pool.bookmark(virtualMachineID, bookmark)
+	}
+	estimateArguments, err := backupSendArguments(store.pool, virtualMachineID, snapshotID, baseBookmark, true)
+	if err != nil {
+		return StagedSnapshot{}, err
+	}
+
+	bookmarkLock := store.bookmarkLock(virtualMachineID)
+	bookmarkLock.Lock()
+	defer bookmarkLock.Unlock()
+
+	if baseBookmark != "" {
+		if err := store.verifyBaseBookmark(ctx, virtualMachineID, baseBookmark); err != nil {
+			return StagedSnapshot{}, err
+		}
+	}
+	if err := os.MkdirAll(directory, 0o750); err != nil {
+		return StagedSnapshot{}, err
+	}
+
+	createdSnapshot, createdBookmark := false, false
+	defer func() {
+		if resultError == nil {
+			return
+		}
+		if createdBookmark {
+			_ = store.destroyBookmarkIfPresent(context.Background(), fullBookmark)
+		}
+		if createdSnapshot {
+			_ = store.runner.Run(context.Background(), "zfs", "destroy", sourceSnapshot)
+		}
+		_ = os.RemoveAll(directory)
+	}()
+
+	if err := store.runner.Run(ctx, "zfs", "snapshot", sourceSnapshot); err != nil {
+		return StagedSnapshot{}, fmt.Errorf("create source disk snapshot: %w", notFoundAware(err))
+	}
+	createdSnapshot = true
+	if bookmark != "" {
+		if err := store.runner.Run(ctx, "zfs", "bookmark", sourceSnapshot, fullBookmark); err != nil {
+			return StagedSnapshot{}, fmt.Errorf("create backup bookmark: %w", err)
+		}
+		createdBookmark = true
+	}
+
+	rootfsSize, err := store.volumeSizeBytes(ctx, dataset)
+	if err != nil {
+		return StagedSnapshot{}, fmt.Errorf("read source disk size: %w", err)
+	}
+	snapshotGUID, err := store.snapshotGUID(ctx, sourceSnapshot)
+	if err != nil {
+		return StagedSnapshot{}, fmt.Errorf("read source snapshot guid: %w", err)
+	}
+	streamSize, err := store.estimateStreamBytes(ctx, estimateArguments)
+	if err != nil {
+		return StagedSnapshot{}, err
+	}
+	kernelSize, err := store.stageKernel(ctx, kernelSHA256, filepath.Join(directory, "vmlinux"))
+	if err != nil {
+		return StagedSnapshot{}, err
+	}
+
+	now := time.Now().UTC()
+	metadata := stagedSnapshotMetadata{
+		ID: snapshotID, SourceVirtualMachineID: virtualMachineID,
+		Format: vm.ImageFormatZFSStream, BaseBookmark: baseBookmark,
+		Bookmark: bookmark, SnapshotGUID: snapshotGUID,
+		SourceSnapshot: sourceSnapshot, RootfsSizeBytes: rootfsSize,
+		StreamSizeBytes: streamSize, KernelSizeBytes: kernelSize,
+		CreatedAt: now, LastActivityAt: now,
+	}
+	if err := store.saveStagedSnapshot(metadata); err != nil {
+		return StagedSnapshot{}, fmt.Errorf("save staging metadata: %w", err)
+	}
 	return metadata.snapshot(), nil
 }
 
