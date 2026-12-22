@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/frappe/atlas/metal/internal/telemetry"
+	"github.com/frappe/atlas/metal/internal/vm"
 )
 
 type stagingRunner struct {
@@ -250,5 +251,37 @@ func TestSnapshotUploadPartsAreAnUpperBound(t *testing.T) {
 	tooSmall.PartSizeBytes = 1 << 20
 	if err := validateUploadParts(tooSmall, partSizeBytes); err == nil {
 		t.Fatal("a part size below the object store minimum was accepted")
+	}
+}
+
+func writeTestKernel(t *testing.T, store *SnapshotStore, sha string, contents []byte) {
+	t.Helper()
+	path := store.images.kernelFile(sha)
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, contents, 0o640); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStageRejectsInvalidFormatAndRawBaseBeforeZFS(t *testing.T) {
+	store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+	runner := &recordingZFSRunner{}
+	store.runner = runner
+
+	cases := []vm.SnapshotRequest{
+		{VirtualMachineID: "vm-1", KernelSHA256: "abc", Format: vm.ImageFormatRaw, BaseBookmark: "atlas-backup-base"},
+		{VirtualMachineID: "vm-1", KernelSHA256: "abc", Format: "", BaseBookmark: "atlas-backup-base"},
+		{VirtualMachineID: "vm-1", KernelSHA256: "abc", Format: "qcow2"},
+		{VirtualMachineID: "vm-1", KernelSHA256: "abc", Format: vm.ImageFormatZFSStream, BaseBookmark: "not-owned"},
+	}
+	for _, request := range cases {
+		if _, err := store.Stage(t.Context(), request); !errors.Is(err, ErrInvalidSnapshot) {
+			t.Fatalf("Stage(%+v) error = %v, want ErrInvalidSnapshot", request, err)
+		}
+	}
+	if len(runner.calls) != 0 {
+		t.Fatalf("ZFS was invoked for invalid stage requests: %v", runner.calls)
 	}
 }
