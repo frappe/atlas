@@ -285,3 +285,77 @@ func TestStageRejectsInvalidFormatAndRawBaseBeforeZFS(t *testing.T) {
 		t.Fatalf("ZFS was invoked for invalid stage requests: %v", runner.calls)
 	}
 }
+
+func TestStageZFSStreamFullAndDifferential(t *testing.T) {
+	const kernelSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+	t.Run("full stream", func(t *testing.T) {
+		store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+		writeTestKernel(t, store, kernelSHA, []byte("kernel-bytes"))
+
+		runner := &recordingZFSRunner{
+			outputs: map[string]string{
+				"get -Hp -o value volsize test/vms/vm-1":     "1073741824\n",
+				"get -Hp -o value guid test/vms/vm-1@snap-1": "12345678901234567890\n",
+				"send -nP test/vms/vm-1@snap-1":              "full\ttest/vms/vm-1@snap-1\t4194304\nsize\t4194304\n",
+			},
+		}
+		store.runner = runner
+
+		staged, err := store.stageSnapshot(t.Context(), "vm-1", "snap-1", kernelSHA, vm.ImageFormatZFSStream, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if staged.Format != vm.ImageFormatZFSStream {
+			t.Fatalf("format = %q, want %q", staged.Format, vm.ImageFormatZFSStream)
+		}
+		if staged.Rootfs.SizeBytes != 1073741824 || staged.StreamSizeBytes != 4194304 {
+			t.Fatalf("sizes = (rootfs=%d, stream=%d), want (1073741824, 4194304)", staged.Rootfs.SizeBytes, staged.StreamSizeBytes)
+		}
+		if staged.Bookmark != "atlas-backup-snap-1" || staged.SnapshotGUID != "12345678901234567890" {
+			t.Fatalf("bookmark=%q guid=%q", staged.Bookmark, staged.SnapshotGUID)
+		}
+		for _, call := range runner.calls {
+			if len(call.args) > 0 && call.args[0] == "clone" {
+				t.Fatalf("ZFS stream staging must not create a clone: %v", call.args)
+			}
+		}
+
+		loaded, found, err := store.loadStagedSnapshot("snap-1")
+		if err != nil || !found {
+			t.Fatalf("loadStagedSnapshot = (%+v, %v, %v)", loaded, found, err)
+		}
+		if loaded.Format != vm.ImageFormatZFSStream || loaded.Bookmark != "atlas-backup-snap-1" || loaded.StreamSizeBytes != 4194304 {
+			t.Fatalf("loaded metadata mismatch: %+v", loaded)
+		}
+	})
+
+	t.Run("differential stream", func(t *testing.T) {
+		store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+		writeTestKernel(t, store, kernelSHA, []byte("kernel-bytes"))
+
+		runner := &recordingZFSRunner{
+			outputs: map[string]string{
+				"list -Hp -o name test/vms/vm-1":                                   "test/vms/vm-1\n",
+				"list -Hp -t bookmark -o name test/vms/vm-1#atlas-backup-base":     "test/vms/vm-1#atlas-backup-base\n",
+				"get -Hp -o value volsize test/vms/vm-1":                           "1073741824\n",
+				"get -Hp -o value guid test/vms/vm-1@snap-2":                       "9876543210987654321\n",
+				"send -nP -i test/vms/vm-1#atlas-backup-base test/vms/vm-1@snap-2": "incremental\tatlas-backup-base\ttest/vms/vm-1@snap-2\t65536\nsize\t65536\n",
+			},
+		}
+		store.runner = runner
+
+		staged, err := store.stageSnapshot(t.Context(), "vm-1", "snap-2", kernelSHA, vm.ImageFormatZFSStream, "atlas-backup-base")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if staged.Bookmark != "" || staged.StreamSizeBytes != 65536 || staged.Rootfs.SizeBytes != 1073741824 {
+			t.Fatalf("differential staged = %+v", staged)
+		}
+		for _, call := range runner.calls {
+			if len(call.args) > 0 && (call.args[0] == "clone" || call.args[0] == "bookmark") {
+				t.Fatalf("differential staging must not clone or create bookmark: %v", call.args)
+			}
+		}
+	})
+}
