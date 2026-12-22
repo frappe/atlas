@@ -45,6 +45,29 @@ func validateSnapshotFormat(format, baseBookmark string) (string, error) {
 	}
 }
 
+// backupSendArguments builds matching zfs send arguments for estimation and
+// streaming transfer. Both omit --compressed so the host controls compression.
+func backupSendArguments(pool *ZFSPool, virtualMachineID, snapshotID, baseBookmark string, estimate bool) ([]string, error) {
+	if !vm.ValidIdentifier(virtualMachineID) {
+		return nil, fmt.Errorf("%w: invalid virtual machine identifier %q", ErrInvalidSnapshot, virtualMachineID)
+	}
+	if !vm.ValidIdentifier(snapshotID) || strings.ContainsAny(snapshotID, "@# \t\r\n") {
+		return nil, fmt.Errorf("%w: invalid snapshot identifier %q", ErrInvalidSnapshot, snapshotID)
+	}
+	if baseBookmark != "" && !ValidBackupBookmark(baseBookmark) {
+		return nil, fmt.Errorf("%w: invalid base bookmark %q", ErrInvalidSnapshot, baseBookmark)
+	}
+
+	arguments := []string{"send"}
+	if estimate {
+		arguments = append(arguments, "-nP")
+	}
+	if baseBookmark != "" {
+		arguments = append(arguments, "-i", pool.bookmark(virtualMachineID, baseBookmark))
+	}
+	return append(arguments, pool.snapshot(virtualMachineID, snapshotID)), nil
+}
+
 // isMissingZFSError reports whether ZFS failed because the target does not exist.
 func isMissingZFSError(err error) bool {
 	if err == nil {
