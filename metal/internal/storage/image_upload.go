@@ -8,11 +8,13 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync/atomic"
 	"time"
 
 	"github.com/frappe/atlas/metal/internal/telemetry"
+	"github.com/frappe/atlas/metal/internal/vm"
 )
 
 // Artifact names for the stored upload progress of one staged snapshot.
@@ -429,6 +431,78 @@ func (store *SnapshotStore) uploadArtifact(ctx context.Context, snapshotID, arti
 		SHA256:          hex.EncodeToString(digest),
 		Parts:           parts,
 	}, nil
+}
+
+// uploadZFSStreamArtifact streams a full or differential `zfs send` directly
+// through zstd into presigned parts without a staging clone or local buffer.
+func (store *SnapshotStore) uploadZFSStreamArtifact(
+	ctx context.Context,
+	snapshotID string,
+	metadata stagedSnapshotMetadata,
+	request SnapshotArtifactUpload,
+	uploaded *atomic.Int64,
+) (UploadedArtifact, error) {
+	args, err := backupSendArguments(store.pool, metadata.SourceVirtualMachineID, snapshotID, metadata.BaseBookmark, false)
+	if err != nil {
+		return UploadedArtifact{}, err
+	}
+
+	pipeReader, pipeWriter, err := os.Pipe()
+	if err != nil {
+		return UploadedArtifact{}, fmt.Errorf("create zfs send pipe: %w", err)
+	}
+
+	sendCtx, cancelSend := context.WithCancel(ctx)
+	defer cancelSend()
+
+	stderr := &limitedBuffer{limit: maxCommandStderrBytes}
+	cmd := exec.CommandContext(sendCtx, "zfs", args...)
+	cmd.Stdout = pipeWriter
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		pipeReader.Close()
+		pipeWriter.Close()
+		return UploadedArtifact{}, fmt.Errorf("start zfs send: %w", err)
+	}
+	pipeWriter.Close()
+
+	source := newSHA256Reader(&countingReader{
+		reader:  pipeReader,
+		counter: uploaded,
+	})
+	storedBytes, parts, compressErr := store.compressArtifact(ctx, snapshotID, rootfsArtifact, source, 0, request, nil, false)
+	if compressErr != nil {
+		cancelSend()
+		_ = pipeReader.Close()
+	}
+	waitErr := cmd.Wait()
+	digest := source.Sum()
+	if compressErr == nil {
+		_ = pipeReader.Close()
+	}
+	if compressErr != nil {
+		return UploadedArtifact{}, compressErr
+	}
+	if waitErr != nil {
+		return UploadedArtifact{}, commandError("zfs send", waitErr, stderr.String())
+	}
+	if source.readBytes == 0 {
+		return UploadedArtifact{}, errors.New("empty ZFS send stream")
+	}
+
+	return UploadedArtifact{
+		SizeBytes:       source.readBytes,
+		StoredSizeBytes: storedBytes,
+		SHA256:          hex.EncodeToString(digest),
+		Parts:           parts,
+	}, nil
+}
+
+func (metadata stagedSnapshotMetadata) uploadRootfsSizeBytes() int64 {
+	if metadata.Format == vm.ImageFormatZFSStream {
+		return metadata.StreamSizeBytes
+	}
+	return metadata.RootfsSizeBytes
 }
 
 // countingReader counts bytes read from its source.
