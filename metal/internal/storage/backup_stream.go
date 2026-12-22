@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"strings"
@@ -66,6 +67,15 @@ func backupSendArguments(pool *ZFSPool, virtualMachineID, snapshotID, baseBookma
 		arguments = append(arguments, "-i", pool.bookmark(virtualMachineID, baseBookmark))
 	}
 	return append(arguments, pool.snapshot(virtualMachineID, snapshotID)), nil
+}
+
+// destroyBookmarkIfPresent destroys one bookmark and ignores an absent one.
+func (store *SnapshotStore) destroyBookmarkIfPresent(ctx context.Context, fullBookmark string) error {
+	err := store.runner.Run(ctx, "zfs", "destroy", fullBookmark)
+	if err != nil && !isMissingZFSError(err) {
+		return err
+	}
+	return nil
 }
 
 // isMissingZFSError reports whether ZFS failed because the target does not exist.
