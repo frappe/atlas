@@ -123,13 +123,13 @@ func (store *SnapshotStore) StageSnapshot(ctx context.Context, virtualMachineID,
 		return metadata.snapshot(), nil
 	}
 
-	return store.createStagedSnapshot(ctx, virtualMachineID, snapshotID, kernelSHA256)
+	return store.createRawStagedSnapshot(ctx, virtualMachineID, snapshotID, kernelSHA256)
 }
 
-// createStagedSnapshot snapshots the live disk, clones it read-only, and stages
-// the kernel beside it. A failure attempts to destroy the clone and snapshot, so
-// a retry normally starts clean.
-func (store *SnapshotStore) createStagedSnapshot(ctx context.Context, virtualMachineID, snapshotID, kernelSHA256 string) (_ StagedSnapshot, resultError error) {
+// createRawStagedSnapshot snapshots the live disk, clones it read-only, and
+// stages the kernel beside it. A failure attempts to destroy the clone and
+// snapshot, so a retry normally starts clean.
+func (store *SnapshotStore) createRawStagedSnapshot(ctx context.Context, virtualMachineID, snapshotID, kernelSHA256 string) (_ StagedSnapshot, resultError error) {
 	sourceSnapshot := store.pool.snapshot(virtualMachineID, snapshotID)
 	stagingDataset := store.pool.stagingDataset(snapshotID)
 	directory := store.snapshotDirectory(snapshotID)
@@ -139,20 +139,20 @@ func (store *SnapshotStore) createStagedSnapshot(ctx context.Context, virtualMac
 	}
 	defer func() {
 		if resultError != nil {
-			_ = platform.Run(context.Background(), "zfs", "destroy", "-r", stagingDataset)
-			_ = platform.Run(context.Background(), "zfs", "destroy", sourceSnapshot)
+			_ = store.runner.Run(context.Background(), "zfs", "destroy", "-r", stagingDataset)
+			_ = store.runner.Run(context.Background(), "zfs", "destroy", sourceSnapshot)
 			_ = os.RemoveAll(directory)
 		}
 	}()
 
-	if err := platform.Run(ctx, "zfs", "snapshot", sourceSnapshot); err != nil {
+	if err := store.runner.Run(ctx, "zfs", "snapshot", sourceSnapshot); err != nil {
 		return StagedSnapshot{}, fmt.Errorf("create source disk snapshot: %w", err)
 	}
-	if err := platform.Run(ctx, "zfs", "clone", "-o", "readonly=on", sourceSnapshot, stagingDataset); err != nil {
+	if err := store.runner.Run(ctx, "zfs", "clone", "-o", "readonly=on", sourceSnapshot, stagingDataset); err != nil {
 		return StagedSnapshot{}, fmt.Errorf("create staging disk clone: %w", err)
 	}
 
-	rootfsSize, err := volumeSizeBytes(ctx, stagingDataset)
+	rootfsSize, err := store.volumeSizeBytes(ctx, stagingDataset)
 	if err != nil {
 		return StagedSnapshot{}, fmt.Errorf("read staging disk size: %w", err)
 	}
@@ -176,6 +176,56 @@ func (store *SnapshotStore) createStagedSnapshot(ctx context.Context, virtualMac
 	}
 
 	return metadata.snapshot(), nil
+}
+
+// verifyBaseBookmark checks that the VM dataset and base bookmark exist.
+func (store *SnapshotStore) verifyBaseBookmark(ctx context.Context, virtualMachineID, baseBookmark string) error {
+	dataset := store.pool.virtualMachineDataset(virtualMachineID)
+	if _, err := store.runner.Output(ctx, "zfs", "list", "-Hp", "-o", "name", dataset); err != nil {
+		if isMissingZFSError(err) {
+			return fmt.Errorf("verify source dataset %s: %w", dataset, ErrNotFound)
+		}
+		return fmt.Errorf("verify source dataset %s: %w", dataset, err)
+	}
+
+	fullBookmark := store.pool.bookmark(virtualMachineID, baseBookmark)
+	if _, err := store.runner.Output(ctx, "zfs", "list", "-Hp", "-t", "bookmark", "-o", "name", fullBookmark); err != nil {
+		if isMissingZFSError(err) {
+			return fmt.Errorf("verify base bookmark %s: %w", baseBookmark, ErrBaseBookmarkMissing)
+		}
+		return fmt.Errorf("verify base bookmark %s: %w", baseBookmark, err)
+	}
+	return nil
+}
+
+// volumeSizeBytes reads the provisioned size of one ZFS volume.
+func (store *SnapshotStore) volumeSizeBytes(ctx context.Context, dataset string) (int64, error) {
+	output, err := store.runner.Output(ctx, "zfs", "get", "-Hp", "-o", "value", "volsize", dataset)
+	if err != nil {
+		return 0, notFoundAware(err)
+	}
+	sizeBytes, err := strconv.ParseInt(strings.TrimSpace(output), 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	if sizeBytes <= 0 {
+		return 0, fmt.Errorf("dataset %s returned invalid volsize %d", dataset, sizeBytes)
+	}
+	return sizeBytes, nil
+}
+
+// snapshotGUID reads and validates the decimal uint64 GUID of one snapshot.
+func (store *SnapshotStore) snapshotGUID(ctx context.Context, snapshot string) (string, error) {
+	output, err := store.runner.Output(ctx, "zfs", "get", "-Hp", "-o", "value", "guid", snapshot)
+	if err != nil {
+		return "", notFoundAware(err)
+	}
+	guid := strings.TrimSpace(output)
+	parsed, err := strconv.ParseUint(guid, 10, 64)
+	if err != nil || parsed == 0 {
+		return "", fmt.Errorf("snapshot %s returned invalid guid %q", snapshot, guid)
+	}
+	return guid, nil
 }
 
 // stageKernel places the VM kernel beside the staged disk and returns its
