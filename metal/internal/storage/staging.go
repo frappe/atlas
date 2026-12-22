@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,7 +28,11 @@ type ArtifactSize struct {
 type StagedSnapshot struct {
 	ID                     string
 	SourceVirtualMachineID string
+	Format                 string
 	Rootfs                 ArtifactSize
+	StreamSizeBytes        int64
+	Bookmark               string
+	SnapshotGUID           string
 	Kernel                 ArtifactSize
 }
 
@@ -37,8 +42,13 @@ type stagedSnapshotMetadata struct {
 	ID                     string `json:"id"`
 	SourceVirtualMachineID string `json:"source_virtual_machine_id"`
 
+	Format          string    `json:"format,omitempty"`
+	BaseBookmark    string    `json:"base_bookmark,omitempty"`
+	Bookmark        string    `json:"bookmark,omitempty"`
+	SnapshotGUID    string    `json:"snapshot_guid,omitempty"`
 	SourceSnapshot  string    `json:"source_snapshot"`
 	RootfsSizeBytes int64     `json:"rootfs_size_bytes"`
+	StreamSizeBytes int64     `json:"stream_size_bytes,omitempty"`
 	KernelSizeBytes int64     `json:"kernel_size_bytes"`
 	CreatedAt       time.Time `json:"created_at"`
 	LastActivityAt  time.Time `json:"last_activity_at"`
@@ -331,10 +341,46 @@ func (store *SnapshotStore) loadStagedSnapshot(snapshotID string) (stagedSnapsho
 	if err := json.Unmarshal(data, &metadata); err != nil {
 		return stagedSnapshotMetadata{}, false, fmt.Errorf("%w: %v", errInvalidStagedSnapshot, err)
 	}
-	if metadata.ID != snapshotID || metadata.SourceVirtualMachineID == "" || metadata.SourceSnapshot == "" || metadata.RootfsSizeBytes <= 0 || metadata.KernelSizeBytes <= 0 || metadata.CreatedAt.IsZero() || metadata.LastActivityAt.IsZero() {
-		return stagedSnapshotMetadata{}, false, errInvalidStagedSnapshot
+	if err := validateStagedSnapshotMetadata(snapshotID, metadata); err != nil {
+		return stagedSnapshotMetadata{}, false, err
 	}
 	return metadata, true, nil
+}
+
+// validateStagedSnapshotMetadata checks common and format-specific record fields.
+func validateStagedSnapshotMetadata(snapshotID string, metadata stagedSnapshotMetadata) error {
+	if metadata.ID != snapshotID ||
+		metadata.SourceVirtualMachineID == "" ||
+		metadata.SourceSnapshot == "" ||
+		metadata.RootfsSizeBytes <= 0 ||
+		metadata.KernelSizeBytes <= 0 ||
+		metadata.CreatedAt.IsZero() ||
+		metadata.LastActivityAt.IsZero() {
+		return errInvalidStagedSnapshot
+	}
+
+	normalizedFormat, err := validateSnapshotFormat(metadata.Format, metadata.BaseBookmark)
+	if err != nil {
+		return errInvalidStagedSnapshot
+	}
+	if normalizedFormat == vm.ImageFormatRaw {
+		if metadata.Bookmark != "" || metadata.SnapshotGUID != "" || metadata.StreamSizeBytes != 0 {
+			return errInvalidStagedSnapshot
+		}
+		return nil
+	}
+
+	if metadata.StreamSizeBytes <= 0 || metadata.SnapshotGUID == "" {
+		return errInvalidStagedSnapshot
+	}
+	parsedGUID, err := strconv.ParseUint(metadata.SnapshotGUID, 10, 64)
+	if err != nil || parsedGUID == 0 {
+		return errInvalidStagedSnapshot
+	}
+	if metadata.Bookmark != "" && !ValidBackupBookmark(metadata.Bookmark) {
+		return errInvalidStagedSnapshot
+	}
+	return nil
 }
 
 // saveStagedSnapshot replaces one staging record.
@@ -403,7 +449,11 @@ func (metadata stagedSnapshotMetadata) snapshot() StagedSnapshot {
 	return StagedSnapshot{
 		ID:                     metadata.ID,
 		SourceVirtualMachineID: metadata.SourceVirtualMachineID,
+		Format:                 vm.NormalizedImageFormat(metadata.Format),
 		Rootfs:                 ArtifactSize{SizeBytes: metadata.RootfsSizeBytes},
+		StreamSizeBytes:        metadata.StreamSizeBytes,
+		Bookmark:               metadata.Bookmark,
+		SnapshotGUID:           metadata.SnapshotGUID,
 		Kernel:                 ArtifactSize{SizeBytes: metadata.KernelSizeBytes},
 	}
 }
