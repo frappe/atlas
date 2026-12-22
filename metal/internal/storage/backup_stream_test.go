@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -8,6 +9,45 @@ import (
 
 	"github.com/frappe/atlas/metal/internal/vm"
 )
+
+type zfsCall struct {
+	kind string
+	args []string
+}
+
+func (call zfsCall) key() string {
+	return strings.Join(call.args, " ")
+}
+
+type recordingZFSRunner struct {
+	calls     []zfsCall
+	runErr    map[string]error
+	outputs   map[string]string
+	outputErr map[string]error
+}
+
+func (runner *recordingZFSRunner) Run(_ context.Context, _ string, args ...string) error {
+	call := zfsCall{kind: "run", args: slices.Clone(args)}
+	runner.calls = append(runner.calls, call)
+	return runner.runErr[call.key()]
+}
+
+func (runner *recordingZFSRunner) Output(_ context.Context, _ string, args ...string) (string, error) {
+	call := zfsCall{kind: "output", args: slices.Clone(args)}
+	runner.calls = append(runner.calls, call)
+	key := call.key()
+	return runner.outputs[key], runner.outputErr[key]
+}
+
+func (runner *recordingZFSRunner) destroyedTargets() []string {
+	var targets []string
+	for _, call := range runner.calls {
+		if call.kind == "run" && len(call.args) >= 2 && call.args[0] == "destroy" {
+			targets = append(targets, call.args[len(call.args)-1])
+		}
+	}
+	return targets
+}
 
 func TestValidBackupBookmarkAndNameGeneration(t *testing.T) {
 	valid := []string{
