@@ -54,6 +54,20 @@ type CPUBurst struct {
 	SlidingWindowMinutes  int  `json:"sliding_window_minutes,omitempty"`
 }
 
+// Image format values identify how rootfs artifacts are stored and restored.
+const (
+	ImageFormatRaw       = "raw"
+	ImageFormatZFSStream = "zfs-stream"
+)
+
+// NormalizedImageFormat maps an omitted format to ImageFormatRaw.
+func NormalizedImageFormat(format string) string {
+	if format == "" {
+		return ImageFormatRaw
+	}
+	return format
+}
+
 // Image identifies immutable boot files and their transport URLs.
 type Image struct {
 	Name                        string                       `json:"name"`
