@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -356,6 +357,93 @@ func TestStageZFSStreamFullAndDifferential(t *testing.T) {
 			if len(call.args) > 0 && (call.args[0] == "clone" || call.args[0] == "bookmark") {
 				t.Fatalf("differential staging must not clone or create bookmark: %v", call.args)
 			}
+		}
+	})
+}
+
+func TestStageDifferentialBaseBookmarkVerificationErrors(t *testing.T) {
+	t.Run("missing base bookmark returns ErrBaseBookmarkMissing", func(t *testing.T) {
+		store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+		store.runner = &recordingZFSRunner{
+			outputs: map[string]string{"list -Hp -o name test/vms/vm-1": "test/vms/vm-1\n"},
+			outputErr: map[string]error{
+				"list -Hp -t bookmark -o name test/vms/vm-1#atlas-backup-base": errors.New("cannot open 'test/vms/vm-1#atlas-backup-base': dataset does not exist"),
+			},
+		}
+		_, err := store.stageSnapshot(t.Context(), "vm-1", "snap-2", "abc", vm.ImageFormatZFSStream, "atlas-backup-base")
+		if !errors.Is(err, ErrBaseBookmarkMissing) {
+			t.Fatalf("err = %v, want ErrBaseBookmarkMissing", err)
+		}
+	})
+
+	t.Run("bookmark IO error does not return ErrBaseBookmarkMissing", func(t *testing.T) {
+		store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+		store.runner = &recordingZFSRunner{
+			outputs: map[string]string{"list -Hp -o name test/vms/vm-1": "test/vms/vm-1\n"},
+			outputErr: map[string]error{
+				"list -Hp -t bookmark -o name test/vms/vm-1#atlas-backup-base": errors.New("permission denied"),
+			},
+		}
+		_, err := store.stageSnapshot(t.Context(), "vm-1", "snap-2", "abc", vm.ImageFormatZFSStream, "atlas-backup-base")
+		if err == nil || errors.Is(err, ErrBaseBookmarkMissing) || errors.Is(err, ErrNotFound) {
+			t.Fatalf("err = %v, want wrapped IO error", err)
+		}
+	})
+
+	t.Run("missing VM dataset returns ErrNotFound", func(t *testing.T) {
+		store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+		store.runner = &recordingZFSRunner{
+			outputErr: map[string]error{
+				"list -Hp -o name test/vms/vm-1": errors.New("cannot open 'test/vms/vm-1': dataset does not exist"),
+			},
+		}
+		_, err := store.stageSnapshot(t.Context(), "vm-1", "snap-2", "abc", vm.ImageFormatZFSStream, "atlas-backup-base")
+		if !errors.Is(err, ErrNotFound) || errors.Is(err, ErrBaseBookmarkMissing) {
+			t.Fatalf("err = %v, want ErrNotFound", err)
+		}
+	})
+}
+
+func TestStageZFSStreamRollbackRemovesOnlyThisAttempt(t *testing.T) {
+	t.Run("full stream failure removes created bookmark and snapshot", func(t *testing.T) {
+		store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+		runner := &recordingZFSRunner{
+			outputs: map[string]string{
+				"get -Hp -o value volsize test/vms/vm-1":     "1073741824\n",
+				"get -Hp -o value guid test/vms/vm-1@snap-1": "1234567890\n",
+			},
+			outputErr: map[string]error{"send -nP test/vms/vm-1@snap-1": errors.New("send estimate failed")},
+		}
+		store.runner = runner
+		if _, err := store.stageSnapshot(t.Context(), "vm-1", "snap-1", "missing-kernel", vm.ImageFormatZFSStream, ""); err == nil {
+			t.Fatal("stage succeeded despite estimate failure")
+		}
+		wantDestroyed := []string{"test/vms/vm-1#atlas-backup-snap-1", "test/vms/vm-1@snap-1"}
+		if got := runner.destroyedTargets(); !slices.Equal(got, wantDestroyed) {
+			t.Fatalf("destroyed = %v, want %v", got, wantDestroyed)
+		}
+		if _, err := os.Stat(store.snapshotDirectory("snap-1")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("staging directory was not removed: %v", err)
+		}
+	})
+
+	t.Run("differential failure removes only snapshot and preserves base bookmark", func(t *testing.T) {
+		store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+		runner := &recordingZFSRunner{
+			outputs: map[string]string{
+				"list -Hp -o name test/vms/vm-1":                               "test/vms/vm-1\n",
+				"list -Hp -t bookmark -o name test/vms/vm-1#atlas-backup-base": "test/vms/vm-1#atlas-backup-base\n",
+				"get -Hp -o value volsize test/vms/vm-1":                       "1073741824\n",
+				"get -Hp -o value guid test/vms/vm-1@snap-2":                   "1234567890\n",
+			},
+			outputErr: map[string]error{"send -nP -i test/vms/vm-1#atlas-backup-base test/vms/vm-1@snap-2": errors.New("send estimate failed")},
+		}
+		store.runner = runner
+		if _, err := store.stageSnapshot(t.Context(), "vm-1", "snap-2", "missing-kernel", vm.ImageFormatZFSStream, "atlas-backup-base"); err == nil {
+			t.Fatal("stage succeeded despite estimate failure")
+		}
+		if got := runner.destroyedTargets(); !slices.Equal(got, []string{"test/vms/vm-1@snap-2"}) {
+			t.Fatalf("destroyed = %v, want only snapshot", got)
 		}
 	})
 }
