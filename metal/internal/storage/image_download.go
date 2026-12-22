@@ -35,6 +35,10 @@ const (
 	// downloadBufferSize sets the write size of a download. A small one costs
 	// one syscall per few bytes.
 	downloadBufferSize = 1 << 20
+
+	// maxCommandStderrBytes bounds captured stderr from child commands such as
+	// `zfs recv`, so runaway output cannot exhaust host memory.
+	maxCommandStderrBytes = 16 << 10
 )
 
 // downloadDestination receives the decoded bytes of one download attempt.
@@ -247,6 +251,28 @@ func decompressedBody(body io.Reader, contentLength int64) (io.Reader, int64, fu
 		return nil, 0, nil, fmt.Errorf("create artifact decoder: %w", err)
 	}
 	return decoder, int64(header.FrameContentSize), decoder.Close, nil
+}
+
+// limitedBuffer captures at most limit bytes of child command stderr.
+type limitedBuffer struct {
+	buffer bytes.Buffer
+	limit  int
+}
+
+func (limited *limitedBuffer) Write(data []byte) (int, error) {
+	remaining := limited.limit - limited.buffer.Len()
+	if remaining > 0 {
+		if len(data) > remaining {
+			limited.buffer.Write(data[:remaining])
+		} else {
+			limited.buffer.Write(data)
+		}
+	}
+	return len(data), nil
+}
+
+func (limited *limitedBuffer) String() string {
+	return limited.buffer.String()
 }
 
 // temporaryFileDestination downloads into a temporary file in directory.

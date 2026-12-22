@@ -416,7 +416,7 @@ func (store *SnapshotStore) uploadArtifact(ctx context.Context, snapshotID, arti
 		counter: uploaded,
 	})
 	storedBytes, parts, err := store.compressArtifact(ctx, snapshotID, artifact, source, sizeBytes, request,
-		store.storedParts(snapshotID, artifact, request.UploadID))
+		store.storedParts(snapshotID, artifact, request.UploadID), true)
 	// Call Sum before the error check, so the hash goroutine always exits.
 	digest := source.Sum()
 	if err != nil {
