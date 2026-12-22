@@ -14,7 +14,8 @@ import (
 const snapshotEncoderConcurrency = 1
 
 // compressArtifact streams an image artifact through zstd and uploads each part
-// while it compresses the next. Stored parts let a retry resume the upload.
+// while it compresses the next. When recordProgress is true, stored parts let a
+// retry resume the upload; streaming uploads disable both reuse and recording.
 func (store *SnapshotStore) compressArtifact(
 	ctx context.Context,
 	snapshotID, artifact string,
@@ -22,13 +23,16 @@ func (store *SnapshotStore) compressArtifact(
 	sizeBytes int64,
 	request SnapshotArtifactUpload,
 	stored []storedPart,
+	recordProgress bool,
 ) (int64, []UploadedPart, error) {
 	chunker := &partChunker{
 		directory: store.snapshotDirectory(snapshotID),
-		stored:    stored,
-		record: func(parts []storedPart) {
+	}
+	if recordProgress {
+		chunker.stored = stored
+		chunker.record = func(parts []storedPart) {
 			store.recordParts(snapshotID, artifact, request.UploadID, parts)
-		},
+		}
 	}
 	if err := store.compressParts(ctx, chunker, source, sizeBytes, request); err != nil {
 		return 0, nil, err
@@ -107,8 +111,9 @@ func (part bufferedPart) remove() {
 	os.Remove(part.file.Name())
 }
 
-// compress writes the content size into the frame header, because a host
-// sizes the ZFS volume from it before the download.
+// compress writes the content size into the frame header when sizeBytes is
+// positive, because a host sizes a raw ZFS volume from it before downloading.
+// Streaming uploads pass sizeBytes <= 0 and omit the content size header.
 func (chunker *partChunker) compress(source io.Reader, sizeBytes int64) error {
 	encoder, err := zstd.NewWriter(nil,
 		zstd.WithEncoderLevel(zstd.SpeedFastest),
@@ -116,7 +121,11 @@ func (chunker *partChunker) compress(source io.Reader, sizeBytes int64) error {
 	if err != nil {
 		return fmt.Errorf("create snapshot encoder: %w", err)
 	}
-	encoder.ResetContentSize(chunker, sizeBytes)
+	if sizeBytes > 0 {
+		encoder.ResetContentSize(chunker, sizeBytes)
+	} else {
+		encoder.Reset(chunker)
+	}
 	if _, err := io.Copy(encoder, source); err != nil {
 		encoder.Close()
 		return err
@@ -223,8 +232,8 @@ func (chunker *partChunker) uploadBufferedPart(buffered bufferedPart) error {
 
 	chunker.storedBytes += buffered.length
 	chunker.uploadedParts = append(chunker.uploadedParts, UploadedPart{PartNumber: part.PartNumber, ETag: etag})
-	chunker.progress = append(chunker.progress, storedPart{PartNumber: part.PartNumber, ETag: etag, SizeBytes: buffered.length})
 	if chunker.record != nil {
+		chunker.progress = append(chunker.progress, storedPart{PartNumber: part.PartNumber, ETag: etag, SizeBytes: buffered.length})
 		chunker.record(chunker.progress)
 	}
 	return nil
