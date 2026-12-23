@@ -397,7 +397,11 @@ func validIdentifier(identifier string) bool {
 // createFingerprint identifies the reservation requested by a create call.
 func createFingerprint(specification Specification) (string, error) {
 	normalized := cloneSpecification(specification)
+	if normalized.Image.Format == ImageFormatRaw {
+		normalized.Image.Format = ""
+	}
 	normalized.Image.RootfsURL = ""
+	normalized.Image.BaseRootfsURL = ""
 	normalized.Image.KernelURL = ""
 	data, err := json.Marshal(normalized)
 	if err != nil {
