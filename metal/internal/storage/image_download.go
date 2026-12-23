@@ -281,7 +281,8 @@ func decompressedBody(body io.Reader, contentLength int64, allowUnknownSize bool
 	return decoder, sizeBytes, decoder.Close, nil
 }
 
-// limitedBuffer captures at most limit bytes of child command stderr.
+// limitedBuffer captures at most limit bytes and discards the rest so child
+// command stderr cannot grow without bound.
 type limitedBuffer struct {
 	buffer bytes.Buffer
 	limit  int
@@ -313,6 +314,79 @@ type zfsRecvDestination struct {
 	command *exec.Cmd
 	stdin   *os.File
 	stderr  *limitedBuffer
+}
+
+func (destination *zfsRecvDestination) open(ctx context.Context, _ int64) (io.Writer, error) {
+	pipeReader, pipeWriter, err := os.Pipe()
+	if err != nil {
+		return nil, fmt.Errorf("create zfs recv pipe: %w", err)
+	}
+
+	commandContext, cancel := context.WithCancel(ctx)
+	stderr := &limitedBuffer{limit: maxCommandStderrBytes}
+	// Never pass -F to zfs recv; a forced receive can silently roll back an existing snapshot.
+	command := exec.CommandContext(commandContext, "zfs", "recv", destination.dataset)
+	command.Stdin = pipeReader
+	command.Stderr = stderr
+	if err := command.Start(); err != nil {
+		pipeReader.Close()
+		pipeWriter.Close()
+		cancel()
+		return nil, fmt.Errorf("start zfs recv %s: %w", destination.dataset, err)
+	}
+	pipeReader.Close()
+
+	destination.opened = true
+	destination.cancel = cancel
+	destination.command = command
+	destination.stdin = pipeWriter
+	destination.stderr = stderr
+	return destination, nil
+}
+
+func (destination *zfsRecvDestination) Write(data []byte) (int, error) {
+	written, err := destination.stdin.Write(data)
+	if err != nil {
+		_ = destination.closeStdin()
+		if waitErr := destination.wait(); waitErr != nil {
+			return written, destination.receiveError(waitErr)
+		}
+	}
+	return written, err
+}
+
+func (destination *zfsRecvDestination) commit() error {
+	if destination.command == nil {
+		return fmt.Errorf("zfs recv %s was not started", destination.dataset)
+	}
+
+	closeErr := destination.closeStdin()
+	waitErr := destination.wait()
+	if waitErr != nil {
+		return destination.receiveError(waitErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close zfs recv %s stdin: %w", destination.dataset, closeErr)
+	}
+
+	destination.opened = false
+	destination.stderr = nil
+	return nil
+}
+
+func (destination *zfsRecvDestination) discard() {
+	// Cancel before closing stdin so an aborted receive cannot see a clean EOF
+	// and commit, and reap the process before destroying the dataset.
+	if destination.cancel != nil {
+		destination.cancel()
+	}
+	_ = destination.closeStdin()
+	_ = destination.wait()
+	destination.stderr = nil
+	if destination.opened && destination.destroyOnDiscard {
+		_ = destroyIfPresent(context.Background(), destination.dataset)
+	}
+	destination.opened = false
 }
 
 func (destination *zfsRecvDestination) closeStdin() error {
