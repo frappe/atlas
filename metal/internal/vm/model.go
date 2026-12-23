@@ -71,8 +71,11 @@ func NormalizedImageFormat(format string) string {
 // Image identifies immutable boot files and their transport URLs.
 type Image struct {
 	Name                        string                       `json:"name"`
+	Format                      string                       `json:"format,omitempty"`
 	RootfsURL                   string                       `json:"rootfs_url"`
 	RootfsSHA256                string                       `json:"rootfs_sha256"`
+	BaseRootfsURL               string                       `json:"base_rootfs_url,omitempty"`
+	BaseRootfsSHA256            string                       `json:"base_rootfs_sha256,omitempty"`
 	KernelURL                   string                       `json:"kernel_url"`
 	KernelSHA256                string                       `json:"kernel_sha256"`
 	Architecture                string                       `json:"architecture"`
@@ -185,7 +188,9 @@ func (specification Specification) SameReservation(other Specification) bool {
 		specification.DiskMiB == other.DiskMiB &&
 		specification.Disk == other.Disk &&
 		specification.Image.Name == other.Image.Name &&
+		NormalizedImageFormat(specification.Image.Format) == NormalizedImageFormat(other.Image.Format) &&
 		strings.EqualFold(specification.Image.RootfsSHA256, other.Image.RootfsSHA256) &&
+		strings.EqualFold(specification.Image.BaseRootfsSHA256, other.Image.BaseRootfsSHA256) &&
 		strings.EqualFold(specification.Image.KernelSHA256, other.Image.KernelSHA256) &&
 		specification.Image.Architecture == other.Image.Architecture &&
 		specification.Network.Equal(other.Network) &&
@@ -213,6 +218,7 @@ func virtualCPUCount(cpuMillicores int) int {
 // fresh signed URLs without changing the reservation.
 func (specification Specification) RefreshImageSource(other Specification) Specification {
 	specification.Image.RootfsURL = other.Image.RootfsURL
+	specification.Image.BaseRootfsURL = other.Image.BaseRootfsURL
 	specification.Image.KernelURL = other.Image.KernelURL
 	specification.Image.CacheImage = other.Image.CacheImage
 	specification.Image.MemorySnapshot = other.Image.MemorySnapshot

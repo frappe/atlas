@@ -439,6 +439,25 @@ func TestCreateFingerprintAcceptsChangedSignedURLs(t *testing.T) {
 	if record.Specification.Image.RootfsURL != specification.Image.RootfsURL {
 		t.Fatal("signed URL was not refreshed")
 	}
+
+	diff := testSpecification()
+	diff.Image.Format = ImageFormatZFSStream
+	diff.Image.BaseRootfsURL = "https://example.com/base?token=first"
+	diff.Image.BaseRootfsSHA256 = strings.Repeat("c", 64)
+	if _, err := manager.Create(context.Background(), "machine-2", diff); err != nil {
+		t.Fatal(err)
+	}
+	diff.Image.BaseRootfsURL = "https://example.com/base?token=second"
+	if _, err := manager.Create(context.Background(), "machine-2", diff); err != nil {
+		t.Fatalf("differential create retry failed: %v", err)
+	}
+	diffRecord, err := manager.store.readDesired("machine-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diffRecord.Specification.Image.BaseRootfsURL != diff.Image.BaseRootfsURL {
+		t.Fatal("base_rootfs signed URL was not refreshed")
+	}
 }
 
 func TestCreateFingerprintRejectsDifferentFirstRequest(t *testing.T) {
