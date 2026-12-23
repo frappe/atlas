@@ -959,7 +959,7 @@ func TestCreateSnapshotThawsTheGuestAfterResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime.state = StateRunning
-	if _, err := manager.CreateSnapshot(context.Background(), "machine-1"); err != nil {
+	if _, err := manager.CreateSnapshot(context.Background(), "machine-1", SnapshotOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.freezes != 1 || len(runtime.thawsAfterResume) != 1 || runtime.thawsAfterResume[0] != runtime.resumes {
@@ -988,7 +988,7 @@ func TestCreateSnapshotDownloadsTheKernelBeforeThePause(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime.state = StateRunning
-	if _, err := manager.CreateSnapshot(context.Background(), "machine-1"); err != nil {
+	if _, err := manager.CreateSnapshot(context.Background(), "machine-1", SnapshotOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if snapshots.ensuredKernelSHA256 != testSpecification().Image.KernelSHA256 || snapshots.pausesBeforeKernel != 0 || runtime.pauses != 1 {
@@ -1002,7 +1002,7 @@ func TestCreateSnapshotRejectsUnknownRuntimeState(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime.state = StateUnknown
-	if _, err := manager.CreateSnapshot(context.Background(), "machine-1"); !errors.Is(err, ErrConflict) {
+	if _, err := manager.CreateSnapshot(context.Background(), "machine-1", SnapshotOptions{}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("snapshot error = %v, want conflict", err)
 	}
 	observed, err := manager.store.readObserved("machine-1")
