@@ -9,6 +9,7 @@ from frappe import _
 
 from atlas.atlas.core.ssh import wait_for_server
 from atlas.atlas.doctype.ssh_task.ssh_task import SSHTask
+from atlas.service.core.connection_tracking import disable_connection_tracking
 from atlas.service.core.service_package import IPV6_ROUTER_PACKAGE
 from atlas.service.core.telemetry import enqueue_service_telemetry
 from atlas.service.doctype.ipv6_router_server.ipv6_router_server import ipv6_router_lifecycle_lock
@@ -92,6 +93,7 @@ class IPv6RouterServerProvisioner:
 		return (
 			("network", self.configure_network),
 			("secure-shell", self.wait_for_ssh),
+			("connection-tracking", self.disable_connection_tracking),
 			("installation", self.install_router),
 		)
 
@@ -142,6 +144,10 @@ class IPv6RouterServerProvisioner:
 			poll_interval_seconds=SSH_POLL_INTERVAL_SECONDS,
 			proxy_command=self.virtual_machine.get_ssh_proxy_command(),
 		)
+
+	def disable_connection_tracking(self) -> None:
+		"""Keep the conntrack module out of the guest kernel before the router forwards."""
+		disable_connection_tracking(self.router.virtual_machine)
 
 	def install_router(self) -> None:
 		"""Install the router package with a synchronous SSH Task."""
