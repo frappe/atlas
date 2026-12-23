@@ -514,3 +514,56 @@ func TestDeleteZFSStreamStagedSnapshotBookmarkRetention(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadStagedSnapshotBackwardCompatibilityAndValidation(t *testing.T) {
+	store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+	now := time.Now().UTC()
+
+	legacy := stagedSnapshotMetadata{
+		ID:                     "legacy-raw",
+		SourceVirtualMachineID: "vm-1",
+		SourceSnapshot:         "test/vms/vm-1@legacy-raw",
+		RootfsSizeBytes:        1024,
+		KernelSizeBytes:        512,
+		CreatedAt:              now,
+		LastActivityAt:         now,
+	}
+	if err := store.saveStagedSnapshot(legacy); err != nil {
+		t.Fatal(err)
+	}
+	loaded, found, err := store.loadStagedSnapshot("legacy-raw")
+	if err != nil || !found || loaded.snapshot().Format != vm.ImageFormatRaw {
+		t.Fatalf("legacy load = (%+v, %v, %v)", loaded, found, err)
+	}
+
+	invalidCases := []stagedSnapshotMetadata{
+		{
+			ID: "bad-stream-size", SourceVirtualMachineID: "vm-1", Format: vm.ImageFormatZFSStream,
+			SnapshotGUID: "12345", SourceSnapshot: "test/vms/vm-1@bad-stream-size",
+			RootfsSizeBytes: 1024, KernelSizeBytes: 512, CreatedAt: now, LastActivityAt: now,
+		},
+		{
+			ID: "bad-guid", SourceVirtualMachineID: "vm-1", Format: vm.ImageFormatZFSStream,
+			SnapshotGUID: "not-a-uint", SourceSnapshot: "test/vms/vm-1@bad-guid",
+			RootfsSizeBytes: 1024, StreamSizeBytes: 512, KernelSizeBytes: 512, CreatedAt: now, LastActivityAt: now,
+		},
+		{
+			ID: "bad-bookmark", SourceVirtualMachineID: "vm-1", Format: vm.ImageFormatZFSStream,
+			Bookmark: "user-bm", SnapshotGUID: "12345", SourceSnapshot: "test/vms/vm-1@bad-bookmark",
+			RootfsSizeBytes: 1024, StreamSizeBytes: 512, KernelSizeBytes: 512, CreatedAt: now, LastActivityAt: now,
+		},
+		{
+			ID: "bad-base-bookmark", SourceVirtualMachineID: "vm-1", Format: vm.ImageFormatZFSStream,
+			BaseBookmark: "user-bm", SnapshotGUID: "12345", SourceSnapshot: "test/vms/vm-1@bad-base-bookmark",
+			RootfsSizeBytes: 1024, StreamSizeBytes: 512, KernelSizeBytes: 512, CreatedAt: now, LastActivityAt: now,
+		},
+	}
+	for _, invalid := range invalidCases {
+		if err := store.saveStagedSnapshot(invalid); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := store.loadStagedSnapshot(invalid.ID); !errors.Is(err, errInvalidStagedSnapshot) {
+			t.Fatalf("loadStagedSnapshot(%s) error = %v, want errInvalidStagedSnapshot", invalid.ID, err)
+		}
+	}
+}
