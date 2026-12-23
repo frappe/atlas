@@ -59,9 +59,11 @@ func (store *ImageStore) deleteImage(ctx context.Context, imageReference string)
 
 // imageManifest records the content an image reference is bound to.
 type imageManifest struct {
-	RootfsSHA256 string `json:"rootfs_sha256,omitempty"`
-	KernelSHA256 string `json:"kernel_sha256,omitempty"`
-	Architecture string `json:"architecture"`
+	Format           string `json:"format,omitempty"`
+	RootfsSHA256     string `json:"rootfs_sha256,omitempty"`
+	BaseRootfsSHA256 string `json:"base_rootfs_sha256,omitempty"`
+	KernelSHA256     string `json:"kernel_sha256,omitempty"`
+	Architecture     string `json:"architecture"`
 }
 
 // ensureImage makes one image present and verified. A reference is bound to its
@@ -121,7 +123,7 @@ func (store *ImageStore) ensureImage(ctx context.Context, imageReference string,
 		return err
 	}
 	if !exists {
-		if err := store.importRootFileSystem(ctx, imageReference, image.RootfsURL, manifest.RootfsSHA256); err != nil {
+		if err := store.importRootFileSystem(ctx, imageReference, image, manifest); err != nil {
 			return err
 		}
 	}
@@ -170,6 +172,26 @@ func manifestForImage(image vm.Image) (imageManifest, error) {
 	if manifest.Architecture == "" {
 		return imageManifest{}, fmt.Errorf("%w: image architecture is required", ErrImageIntegrity)
 	}
+
+	switch vm.NormalizedImageFormat(image.Format) {
+	case vm.ImageFormatRaw:
+		if image.BaseRootfsURL != "" || image.BaseRootfsSHA256 != "" {
+			return imageManifest{}, fmt.Errorf("%w: raw image cannot have a base rootfs", ErrImageIntegrity)
+		}
+	case vm.ImageFormatZFSStream:
+		manifest.Format = vm.ImageFormatZFSStream
+		if image.BaseRootfsURL != "" || image.BaseRootfsSHA256 != "" {
+			if image.BaseRootfsURL == "" || image.BaseRootfsSHA256 == "" {
+				return imageManifest{}, fmt.Errorf("%w: base rootfs URL and SHA-256 digest must both be set", ErrImageIntegrity)
+			}
+			manifest.BaseRootfsSHA256 = strings.ToLower(image.BaseRootfsSHA256)
+			if !validSHA256(manifest.BaseRootfsSHA256) {
+				return imageManifest{}, fmt.Errorf("%w: base rootfs SHA-256 digest is invalid", ErrImageIntegrity)
+			}
+		}
+	default:
+		return imageManifest{}, fmt.Errorf("%w: unsupported image format %q", ErrImageIntegrity, image.Format)
+	}
 	return manifest, nil
 }
 
@@ -201,6 +223,20 @@ func (store *ImageStore) loadImageManifest(imageReference string) (imageManifest
 	}
 	if !validSHA256(manifest.RootfsSHA256) || !validSHA256(manifest.KernelSHA256) {
 		return imageManifest{}, false, fmt.Errorf("%w: stored image manifest is invalid", ErrImageIntegrity)
+	}
+	switch vm.NormalizedImageFormat(manifest.Format) {
+	case vm.ImageFormatRaw:
+		manifest.Format = ""
+		if manifest.BaseRootfsSHA256 != "" {
+			return imageManifest{}, false, fmt.Errorf("%w: stored image manifest is invalid", ErrImageIntegrity)
+		}
+	case vm.ImageFormatZFSStream:
+		manifest.Format = vm.ImageFormatZFSStream
+		if manifest.BaseRootfsSHA256 != "" && !validSHA256(manifest.BaseRootfsSHA256) {
+			return imageManifest{}, false, fmt.Errorf("%w: stored image manifest is invalid", ErrImageIntegrity)
+		}
+	default:
+		return imageManifest{}, false, fmt.Errorf("%w: stored image manifest has unsupported format %q", ErrImageIntegrity, manifest.Format)
 	}
 	return manifest, true, nil
 }
@@ -295,16 +331,49 @@ func (store *ImageStore) StoreKernel(kernelSHA256 string, source io.Reader) erro
 	return os.Chmod(store.kernelFile(kernelSHA256), 0o644)
 }
 
-// importRootFileSystem downloads the root file system straight into a new ZFS
-// volume and snapshots it. Every failure destroys the volume, so no half-written
-// base image can be cloned.
-func (store *ImageStore) importRootFileSystem(ctx context.Context, imageReference, rootfsURL, expectedDigest string) error {
+// importRootFileSystem imports the root file system into a fresh base dataset
+// and snapshots it. Every failure destroys the partial dataset, so no
+// half-written base image can be cloned.
+func (store *ImageStore) importRootFileSystem(ctx context.Context, imageReference string, image vm.Image, manifest imageManifest) error {
+	if manifest.Format == vm.ImageFormatZFSStream {
+		return store.importZFSStreamRootFileSystem(ctx, imageReference, image, manifest)
+	}
+
 	volume := &volumeDestination{dataset: store.pool.baseDataset(imageReference)}
-	if err := download(ctx, store.httpClient, rootfsURL, expectedDigest, volume, store.logger); err != nil {
+	if err := download(ctx, store.httpClient, image.RootfsURL, manifest.RootfsSHA256, volume, store.logger); err != nil {
 		return fmt.Errorf("download root file system: %w", err)
 	}
 	if err := platform.Run(ctx, "zfs", "snapshot", store.pool.baseSnapshot(imageReference)); err != nil {
 		volume.destroy()
+		return err
+	}
+	return nil
+}
+
+// importZFSStreamRootFileSystem receives a full or differential ZFS stream into
+// a fresh base dataset and snapshots it. Any error destroys only this import's
+// partial dataset.
+func (store *ImageStore) importZFSStreamRootFileSystem(ctx context.Context, imageReference string, image vm.Image, manifest imageManifest) (resultErr error) {
+	dataset := store.pool.baseDataset(imageReference)
+	defer func() {
+		if resultErr != nil {
+			_ = destroyIfPresent(context.Background(), dataset)
+		}
+	}()
+
+	if image.BaseRootfsURL != "" {
+		base := &zfsRecvDestination{dataset: dataset}
+		if err := downloadStream(ctx, store.httpClient, image.BaseRootfsURL, manifest.BaseRootfsSHA256, base, store.logger); err != nil {
+			return fmt.Errorf("download base root file system: %w", err)
+		}
+	}
+
+	rootfs := &zfsRecvDestination{dataset: dataset}
+	if err := downloadStream(ctx, store.httpClient, image.RootfsURL, manifest.RootfsSHA256, rootfs, store.logger); err != nil {
+		return fmt.Errorf("download root file system: %w", err)
+	}
+
+	if err := platform.Run(ctx, "zfs", "snapshot", store.pool.baseSnapshot(imageReference)); err != nil {
 		return err
 	}
 	return nil
