@@ -3,10 +3,12 @@ package storage
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/frappe/atlas/metal/internal/telemetry"
 	"github.com/frappe/atlas/metal/internal/vm"
 )
 
@@ -184,5 +186,46 @@ func TestBackupSendArguments(t *testing.T) {
 		if _, err := backupSendArguments(pool, invalid.vmID, invalid.snapshotID, invalid.baseBookmark, false); !errors.Is(err, ErrInvalidSnapshot) {
 			t.Fatalf("args(%+v) error = %v, want ErrInvalidSnapshot", invalid, err)
 		}
+	}
+}
+
+func TestPruneBackupBookmarksDeletesOnlyOlderOwnedAndUnheldBookmarks(t *testing.T) {
+	store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+	listKey := "list -Hp -r -d 1 -t bookmark -o name,createtxg test/vms/vm-1"
+	runner := &recordingZFSRunner{
+		outputs: map[string]string{
+			listKey: strings.Join([]string{
+				"test/vms/vm-1#user-bookmark\t50",
+				"test/vms/vm-1#atlas-backup-older-1\t100",
+				"test/vms/vm-1#atlas-backup-held\t150",
+				"test/vms/vm-1#atlas-backup-keep\t200",
+				"test/vms/vm-1#atlas-backup-newer\t250",
+			}, "\n") + "\n",
+		},
+	}
+	store.runner = runner
+	store.holdBackupBookmark("test/vms/vm-1#atlas-backup-held")
+
+	if err := store.PruneBackupBookmarks(t.Context(), "vm-1", "atlas-backup-keep"); err != nil {
+		t.Fatal(err)
+	}
+	if got := runner.destroyedTargets(); !slices.Equal(got, []string{"test/vms/vm-1#atlas-backup-older-1"}) {
+		t.Fatalf("destroyed = %v, want only atlas-backup-older-1", got)
+	}
+	for _, call := range runner.calls {
+		if call.kind == "run" && call.args[0] == "destroy" {
+			if want := []string{"destroy", "test/vms/vm-1#atlas-backup-older-1"}; !slices.Equal(call.args, want) {
+				t.Fatalf("bookmark destroy args = %v, want %v", call.args, want)
+			}
+		}
+	}
+
+	store.releaseBackupBookmark("test/vms/vm-1#atlas-backup-held")
+	runner.calls = nil
+	if err := store.PruneBackupBookmarks(t.Context(), "vm-1", "atlas-backup-keep"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"test/vms/vm-1#atlas-backup-older-1", "test/vms/vm-1#atlas-backup-held"}; !slices.Equal(runner.destroyedTargets(), want) {
+		t.Fatalf("destroyed after release = %v, want %v", runner.destroyedTargets(), want)
 	}
 }
