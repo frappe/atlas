@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Unload nf_conntrack in a service VM and stop it from loading again. You can run this script again.
 
 set -eu
 
