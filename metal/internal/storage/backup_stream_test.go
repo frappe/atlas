@@ -106,7 +106,7 @@ func TestValidateSnapshotFormat(t *testing.T) {
 		{name: "raw rejects base bookmark", format: vm.ImageFormatRaw, baseBookmark: "atlas-backup-base", wantInvalid: true},
 		{name: "empty format rejects base bookmark", format: "", baseBookmark: "atlas-backup-base", wantInvalid: true},
 		{name: "full zfs stream", format: vm.ImageFormatZFSStream, want: vm.ImageFormatZFSStream},
-		{name: "diff zfs stream", format: vm.ImageFormatZFSStream, baseBookmark: "atlas-backup-base", wantInvalid: false, want: vm.ImageFormatZFSStream},
+		{name: "diff zfs stream", format: vm.ImageFormatZFSStream, baseBookmark: "atlas-backup-base", want: vm.ImageFormatZFSStream},
 		{name: "diff zfs stream rejects invalid base", format: vm.ImageFormatZFSStream, baseBookmark: "user-bookmark", wantInvalid: true},
 		{name: "unsupported format", format: "qcow2", wantInvalid: true},
 	}
@@ -228,4 +228,96 @@ func TestPruneBackupBookmarksDeletesOnlyOlderOwnedAndUnheldBookmarks(t *testing.
 	if want := []string{"test/vms/vm-1#atlas-backup-older-1", "test/vms/vm-1#atlas-backup-held"}; !slices.Equal(runner.destroyedTargets(), want) {
 		t.Fatalf("destroyed after release = %v, want %v", runner.destroyedTargets(), want)
 	}
+}
+
+func TestPruneBackupBookmarksEdgeCases(t *testing.T) {
+	listKey := "list -Hp -r -d 1 -t bookmark -o name,createtxg test/vms/vm-1"
+
+	t.Run("missing keep deletes nothing", func(t *testing.T) {
+		store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+		runner := &recordingZFSRunner{
+			outputs: map[string]string{
+				listKey: "test/vms/vm-1#atlas-backup-old\t100\n",
+			},
+		}
+		store.runner = runner
+
+		if err := store.PruneBackupBookmarks(t.Context(), "vm-1", "atlas-backup-missing"); err != nil {
+			t.Fatal(err)
+		}
+		if got := runner.destroyedTargets(); len(got) != 0 {
+			t.Fatalf("destroyed = %v, want none", got)
+		}
+	})
+
+	t.Run("stale keep preserves newer base", func(t *testing.T) {
+		store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+		runner := &recordingZFSRunner{
+			outputs: map[string]string{
+				listKey: "test/vms/vm-1#atlas-backup-stale\t100\ntest/vms/vm-1#atlas-backup-newer-base\t200\n",
+			},
+		}
+		store.runner = runner
+
+		if err := store.PruneBackupBookmarks(t.Context(), "vm-1", "atlas-backup-stale"); err != nil {
+			t.Fatal(err)
+		}
+		if got := runner.destroyedTargets(); len(got) != 0 {
+			t.Fatalf("destroyed = %v, want none", got)
+		}
+	})
+
+	t.Run("retried keep is idempotent", func(t *testing.T) {
+		store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+		runner := &recordingZFSRunner{
+			outputs: map[string]string{
+				listKey: "test/vms/vm-1#atlas-backup-old\t100\ntest/vms/vm-1#atlas-backup-keep\t200\n",
+			},
+			runErr: map[string]error{
+				"destroy test/vms/vm-1#atlas-backup-old": errors.New("could not find any snapshots to destroy"),
+			},
+		}
+		store.runner = runner
+
+		if err := store.PruneBackupBookmarks(t.Context(), "vm-1", "atlas-backup-keep"); err != nil {
+			t.Fatalf("first prune: %v", err)
+		}
+		runner.outputs[listKey] = "test/vms/vm-1#atlas-backup-keep\t200\n"
+		runner.calls = nil
+		if err := store.PruneBackupBookmarks(t.Context(), "vm-1", "atlas-backup-keep"); err != nil {
+			t.Fatalf("second prune: %v", err)
+		}
+		if got := runner.destroyedTargets(); len(got) != 0 {
+			t.Fatalf("second prune destroyed = %v, want none", got)
+		}
+	})
+
+	t.Run("missing dataset returns nil", func(t *testing.T) {
+		store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+		store.runner = &recordingZFSRunner{
+			outputErr: map[string]error{
+				listKey: errors.New("cannot open 'test/vms/vm-1': dataset does not exist"),
+			},
+		}
+
+		if err := store.PruneBackupBookmarks(t.Context(), "vm-1", "atlas-backup-keep"); err != nil {
+			t.Fatalf("missing dataset prune = %v, want nil", err)
+		}
+	})
+
+	t.Run("invalid inputs fail before ZFS", func(t *testing.T) {
+		store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+		runner := &recordingZFSRunner{}
+		store.runner = runner
+
+		if err := store.PruneBackupBookmarks(t.Context(), "../bad", "atlas-backup-keep"); !errors.Is(err, ErrInvalidSnapshot) {
+			t.Fatalf("invalid vm error = %v, want ErrInvalidSnapshot", err)
+		}
+		if err := store.PruneBackupBookmarks(t.Context(), "vm-1", "user-bookmark"); !errors.Is(err, ErrInvalidSnapshot) {
+			t.Fatalf("invalid keep error = %v, want ErrInvalidSnapshot", err)
+		}
+		if len(runner.calls) != 0 {
+			t.Fatalf("unexpected ZFS calls: %v", runner.calls)
+		}
+	})
 }
