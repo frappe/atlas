@@ -417,18 +417,48 @@ func (store *SnapshotStore) DeleteSnapshot(ctx context.Context, snapshotID strin
 	return store.deleteStagedSnapshot(ctx, snapshotID, metadata)
 }
 
-// deleteStagedSnapshot removes the clone, the source snapshot, and the files.
-// The clone goes first, because ZFS keeps a snapshot alive while a clone exists.
+// deleteStagedSnapshot removes the staging resources and files for one snapshot.
 func (store *SnapshotStore) deleteStagedSnapshot(
 	ctx context.Context,
 	snapshotID string,
 	metadata stagedSnapshotMetadata,
 ) error {
+	if metadata.Format == vm.ImageFormatZFSStream {
+		return store.deleteZFSStreamStagedSnapshot(ctx, snapshotID, metadata)
+	}
+
 	if err := store.destroyIfPresent(ctx, store.pool.stagingDataset(snapshotID)); err != nil {
 		return fmt.Errorf("remove staging disk: %w", err)
 	}
 	if err := store.destroyIfPresent(ctx, metadata.SourceSnapshot); err != nil {
 		return fmt.Errorf("release source disk snapshot: %w", err)
+	}
+	if err := os.RemoveAll(store.snapshotDirectory(snapshotID)); err != nil {
+		return fmt.Errorf("remove staging files: %w", err)
+	}
+
+	return nil
+}
+
+// deleteZFSStreamStagedSnapshot removes a ZFS-stream source snapshot and
+// staging files. It retains a completed full backup's bookmark and never
+// touches a referenced base bookmark.
+func (store *SnapshotStore) deleteZFSStreamStagedSnapshot(
+	ctx context.Context,
+	snapshotID string,
+	metadata stagedSnapshotMetadata,
+) error {
+	if err := store.destroyIfPresent(ctx, metadata.SourceSnapshot); err != nil {
+		return fmt.Errorf("release source disk snapshot: %w", err)
+	}
+	if metadata.Bookmark != "" && metadata.UploadState != UploadStateCompleted {
+		bookmarkLock := store.bookmarkLock(metadata.SourceVirtualMachineID)
+		bookmarkLock.Lock()
+		err := store.destroyBookmarkIfPresent(ctx, store.pool.bookmark(metadata.SourceVirtualMachineID, metadata.Bookmark))
+		bookmarkLock.Unlock()
+		if err != nil {
+			return fmt.Errorf("remove unverified backup bookmark: %w", err)
+		}
 	}
 	if err := os.RemoveAll(store.snapshotDirectory(snapshotID)); err != nil {
 		return fmt.Errorf("remove staging files: %w", err)
@@ -510,7 +540,7 @@ func (store *SnapshotStore) stagingOrigin(ctx context.Context, snapshotID string
 // destroyIfPresent removes a dataset and accepts one that is already gone.
 func (store *SnapshotStore) destroyIfPresent(ctx context.Context, dataset string) error {
 	err := store.runner.Run(ctx, "zfs", "destroy", "-r", dataset)
-	if err != nil && !strings.Contains(err.Error(), "does not exist") {
+	if err != nil && !isMissingZFSError(err) {
 		return err
 	}
 	return nil
