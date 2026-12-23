@@ -447,3 +447,70 @@ func TestStageZFSStreamRollbackRemovesOnlyThisAttempt(t *testing.T) {
 		}
 	})
 }
+
+func TestDeleteZFSStreamStagedSnapshotBookmarkRetention(t *testing.T) {
+	now := time.Now().UTC()
+	cases := []struct {
+		name          string
+		metadata      stagedSnapshotMetadata
+		wantDestroyed []string
+	}{
+		{
+			name: "completed full retains bookmark",
+			metadata: stagedSnapshotMetadata{
+				ID: "snap-full-ok", SourceVirtualMachineID: "vm-1", Format: vm.ImageFormatZFSStream,
+				Bookmark: "atlas-backup-snap-full-ok", SnapshotGUID: "12345",
+				SourceSnapshot: "test/vms/vm-1@snap-full-ok", RootfsSizeBytes: 1024, StreamSizeBytes: 512,
+				KernelSizeBytes: 256, CreatedAt: now, LastActivityAt: now, UploadState: UploadStateCompleted,
+			},
+			wantDestroyed: []string{"test/vms/vm-1@snap-full-ok"},
+		},
+		{
+			name: "failed full removes unverified bookmark",
+			metadata: stagedSnapshotMetadata{
+				ID: "snap-full-fail", SourceVirtualMachineID: "vm-1", Format: vm.ImageFormatZFSStream,
+				Bookmark: "atlas-backup-snap-full-fail", SnapshotGUID: "12345",
+				SourceSnapshot: "test/vms/vm-1@snap-full-fail", RootfsSizeBytes: 1024, StreamSizeBytes: 512,
+				KernelSizeBytes: 256, CreatedAt: now, LastActivityAt: now, UploadState: UploadStateFailed,
+			},
+			wantDestroyed: []string{"test/vms/vm-1@snap-full-fail", "test/vms/vm-1#atlas-backup-snap-full-fail"},
+		},
+		{
+			name: "pending full removes unverified bookmark",
+			metadata: stagedSnapshotMetadata{
+				ID: "snap-full-pending", SourceVirtualMachineID: "vm-1", Format: vm.ImageFormatZFSStream,
+				Bookmark: "atlas-backup-snap-full-pending", SnapshotGUID: "12345",
+				SourceSnapshot: "test/vms/vm-1@snap-full-pending", RootfsSizeBytes: 1024, StreamSizeBytes: 512,
+				KernelSizeBytes: 256, CreatedAt: now, LastActivityAt: now,
+			},
+			wantDestroyed: []string{"test/vms/vm-1@snap-full-pending", "test/vms/vm-1#atlas-backup-snap-full-pending"},
+		},
+		{
+			name: "differential never touches base bookmark",
+			metadata: stagedSnapshotMetadata{
+				ID: "snap-diff", SourceVirtualMachineID: "vm-1", Format: vm.ImageFormatZFSStream,
+				BaseBookmark: "atlas-backup-base", SnapshotGUID: "12345",
+				SourceSnapshot: "test/vms/vm-1@snap-diff", RootfsSizeBytes: 1024, StreamSizeBytes: 256,
+				KernelSizeBytes: 256, CreatedAt: now, LastActivityAt: now, UploadState: UploadStateFailed,
+			},
+			wantDestroyed: []string{"test/vms/vm-1@snap-diff"},
+		},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+			runner := &recordingZFSRunner{}
+			store.runner = runner
+			if err := store.saveStagedSnapshot(testCase.metadata); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.DeleteSnapshot(t.Context(), testCase.metadata.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got := runner.destroyedTargets(); !slices.Equal(got, testCase.wantDestroyed) {
+				t.Fatalf("destroyed = %v, want %v", got, testCase.wantDestroyed)
+			}
+		})
+	}
+}
