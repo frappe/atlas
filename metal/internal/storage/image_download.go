@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -299,6 +301,51 @@ func (limited *limitedBuffer) Write(data []byte) (int, error) {
 
 func (limited *limitedBuffer) String() string {
 	return limited.buffer.String()
+}
+
+// zfsRecvDestination streams decoded bytes directly into `zfs recv`.
+type zfsRecvDestination struct {
+	dataset          string
+	destroyOnDiscard bool
+
+	opened  bool
+	cancel  context.CancelFunc
+	command *exec.Cmd
+	stdin   *os.File
+	stderr  *limitedBuffer
+}
+
+func (destination *zfsRecvDestination) closeStdin() error {
+	if destination.stdin == nil {
+		return nil
+	}
+	err := destination.stdin.Close()
+	destination.stdin = nil
+	return err
+}
+
+func (destination *zfsRecvDestination) wait() error {
+	if destination.command == nil {
+		return nil
+	}
+	err := destination.command.Wait()
+	destination.command = nil
+	if destination.cancel != nil {
+		destination.cancel()
+		destination.cancel = nil
+	}
+	return err
+}
+
+func (destination *zfsRecvDestination) receiveError(err error) error {
+	output := ""
+	if destination.stderr != nil {
+		output = strings.TrimSpace(destination.stderr.String())
+	}
+	if output == "" {
+		return fmt.Errorf("zfs recv %s: %w", destination.dataset, err)
+	}
+	return fmt.Errorf("zfs recv %s: %w: %s", destination.dataset, err, output)
 }
 
 // temporaryFileDestination downloads into a temporary file in directory.
