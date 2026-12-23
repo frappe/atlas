@@ -255,7 +255,7 @@ func (manager *fakeVirtualMachineManager) Delete(_ context.Context, id string) e
 	return nil
 }
 
-func (manager *fakeVirtualMachineManager) CreateSnapshot(_ context.Context, id string) (vm.StagedSnapshot, error) {
+func (manager *fakeVirtualMachineManager) CreateSnapshot(_ context.Context, id string, _ vm.SnapshotOptions) (vm.StagedSnapshot, error) {
 	snapshotID := "01900000-0000-7000-8000-000000000001"
 	manager.services.snapshots[snapshotID] = storage.StagedSnapshot{
 		ID: snapshotID, SourceVirtualMachineID: id,
