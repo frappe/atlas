@@ -11,6 +11,7 @@ from ..types import UNSET, Unset
 from ..models.public_ip_response_delivery import PublicIPResponseDelivery
 from ..models.public_ip_response_status import PublicIPResponseStatus
 from ..models.public_ip_response_version import PublicIPResponseVersion
+from ..types import UNSET, Unset
 from typing import cast
 
 if TYPE_CHECKING:
@@ -39,6 +40,7 @@ class PublicIPResponse:
             tenant_id (int): Tenant that owns the allocation.
             version (PublicIPResponseVersion): IP protocol version.
             virtual_machine_id (None | str): Attached virtual machine ID, or null when detached.
+            virtual_interface_id (None | str | Unset): Attached Virtual Interface ID, or null when detached.
      """
 
     created_at: int
@@ -51,6 +53,7 @@ class PublicIPResponse:
     tenant_id: int
     version: PublicIPResponseVersion
     virtual_machine_id: None | str
+    virtual_interface_id: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -80,6 +83,12 @@ class PublicIPResponse:
         virtual_machine_id: None | str
         virtual_machine_id = self.virtual_machine_id
 
+        virtual_interface_id: None | str | Unset
+        if isinstance(self.virtual_interface_id, Unset):
+            virtual_interface_id = UNSET
+        else:
+            virtual_interface_id = self.virtual_interface_id
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -95,6 +104,8 @@ class PublicIPResponse:
             "version": version,
             "virtual_machine_id": virtual_machine_id,
         })
+        if virtual_interface_id is not UNSET:
+            field_dict["virtual_interface_id"] = virtual_interface_id
 
         return field_dict
 
@@ -142,6 +153,16 @@ class PublicIPResponse:
         virtual_machine_id = _parse_virtual_machine_id(d.pop("virtual_machine_id"))
 
 
+        def _parse_virtual_interface_id(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        virtual_interface_id = _parse_virtual_interface_id(d.pop("virtual_interface_id", UNSET))
+
+
         public_ip_response = cls(
             created_at=created_at,
             delivery=delivery,
@@ -153,6 +174,7 @@ class PublicIPResponse:
             tenant_id=tenant_id,
             version=version,
             virtual_machine_id=virtual_machine_id,
+            virtual_interface_id=virtual_interface_id,
         )
 
 

@@ -193,6 +193,11 @@ class ScalewayProvider(ServerProvider):
 		self.servers.set_power_state(provider_server_id, action)
 
 	@override
+	def read_power_state(self, server: "MetalServer") -> str | None:
+		"""Read the live power state of a Scaleway server."""
+		return self.servers.read_power_state(server.provider_server_id)
+
+	@override
 	def delete_server(self, provider_server_id: str, _provider_metadata: Mapping[str, object]) -> None:
 		"""Delete one Scaleway server if it exists."""
 		self.servers.delete(provider_server_id)

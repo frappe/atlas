@@ -18,7 +18,13 @@ local SCANNER_PATHS = {
 local bot_scan = {}
 
 function bot_scan.is_scanner_path()
-	local path = ngx.var.uri:lower()
+	-- nginx answers a malformed request line with 400 before it parses the URI.
+	local uri = ngx.var.uri
+	if not uri then
+		return false
+	end
+
+	local path = uri:lower()
 	for _, scanner_path in ipairs(SCANNER_PATHS) do
 		if path:find(scanner_path, 1, true) then
 			return true

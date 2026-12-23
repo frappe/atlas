@@ -53,7 +53,7 @@ class MappingStore:
 		if kind == "blocks":
 			return await self._forward("PUT", f"/v1/blocks/{key}", {"reason": value})
 
-		self._validate_address(kind, value)
+		self._validate_address(kind, key, value)
 		return await self._forward("PATCH", f"/v1/{kind}/{key}", {"address": value})
 
 	async def delete(self, kind: str, key: str) -> None:
@@ -82,17 +82,16 @@ class MappingStore:
 		if self.is_reserved(kind, key):
 			raise HTTPException(status_code=409, detail=f"{key} is reserved for the proxy control daemon")
 
-		if kind == "sites" and self._has_auto_proxy_prefix(key):
-			raise HTTPException(status_code=409, detail=f"{key} is reserved for auto proxy traffic")
-
 		if kind == "domains" and key.startswith("*"):
 			raise HTTPException(status_code=422, detail="custom-domain wildcard routes are not supported")
 
 		if kind == "domains" and self._is_wildcard_subdomain(key):
 			raise HTTPException(status_code=409, detail=f"{key} belongs in the site map")
 
-	def _validate_address(self, kind: str, address: str) -> None:
+	def _validate_address(self, kind: str, key: str, address: str) -> None:
 		if not address.startswith(("http://", "https://")):
+			if kind == "sites" and self._has_auto_proxy_prefix(key):
+				raise HTTPException(status_code=409, detail=f"{key} is reserved for auto proxy traffic")
 			return
 
 		if kind != "sites":
@@ -104,7 +103,7 @@ class MappingStore:
 	def _without_reserved(self, kind: str, values: dict[str, str]) -> dict[str, str]:
 		for key, address in values.items():
 			self._validate_key(kind, key)
-			self._validate_address(kind, address)
+			self._validate_address(kind, key, address)
 		return values
 
 	def _is_wildcard_subdomain(self, key: str) -> bool:

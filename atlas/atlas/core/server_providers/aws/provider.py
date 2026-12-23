@@ -197,6 +197,11 @@ class AwsProvider(ServerProvider):
 		self.servers.set_power_state(provider_server_id, action)
 
 	@override
+	def read_power_state(self, server: "MetalServer") -> str | None:
+		"""Read the live power state of an AWS instance."""
+		return self.servers.read_power_state(server.provider_server_id)
+
+	@override
 	def delete_server(self, provider_server_id: str, provider_metadata: Mapping[str, object]) -> None:
 		"""Delete one AWS instance and its stored Elastic IP if they exist."""
 		allocation_id = provider_metadata.get("host_address_allocation_id")

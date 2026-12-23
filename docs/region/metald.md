@@ -89,7 +89,7 @@ After a failed read, metald logs `could not read the host topology; trying again
 | --- | --- | --- |
 | Control address | `127.0.0.1:8080` | Installation binds the host WireGuard address. See [Atlas access to hosts](host-access.md). A Unix socket is also accepted. |
 | Coordination address | `127.0.0.1:9001` | Installation and `upgrade_metald` bind the host address on the migration network. |
-| Snapshot port | `9002` | Binds on the coordination host address, not a wildcard. |
+| Snapshot ports | `9100` to `9199` | Bind on the coordination host address, not a wildcard. |
 | `base_dir` | `/var/lib/metal` | Holds VM records and host state. |
 | `zfs.pool` | `metal` | Names the pool Metal uses. Installation selects its device. |
 

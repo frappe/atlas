@@ -20,6 +20,7 @@
   "scheduled_at",
   "column_break_timing",
   "started_at",
+  "last_contact_at",
   "column_break_gfjf",
   "finished_at",
   "column_break_twnb",
@@ -186,6 +187,13 @@
    "read_only": 1
   },
   {
+   "fieldname": "last_contact_at",
+   "fieldtype": "Datetime",
+   "hidden": 1,
+   "label": "Last Contact At",
+   "read_only": 1
+  },
+  {
    "fieldname": "finished_at",
    "fieldtype": "Datetime",
    "label": "Finished At",
@@ -304,7 +312,7 @@
   }
  ],
  "links": [],
- "modified": "2026-10-19 16:00:00.000000",
+ "modified": "2026-12-18 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "VM",
  "name": "Virtual Machine Migration",

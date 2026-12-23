@@ -206,7 +206,7 @@ class LiveTrial:
 		has_stale_host = False
 		for name in frappe.get_all(
 			"Metal Server",
-			filters={"status": "Running", "is_provisioning_completed": 1},
+			filters={"status": "Running", "is_provisioning_completed": 1, "is_externally_managed": 0},
 			pluck="name",
 		):
 			if frappe.db.exists(
@@ -253,6 +253,7 @@ class LiveTrial:
 					"server_size": self.arguments.host_type,
 					"architecture": requirements.architecture,
 					"is_sleepy_vm_host": int(requirements.is_sleepy),
+					"is_externally_managed": 0,
 					"status": ["in", ["Pending", "Installing"]],
 				},
 			)
@@ -362,7 +363,7 @@ class LiveTrial:
 				raise TimeoutError("Timed out waiting for VM deletion. Resources remain in the report.")
 			for name in self.report["virtual_machines"]:
 				if frappe.db.exists("Virtual Machine", name):
-					reconcile_terminating(name)
+					reconcile_terminating("Virtual Machine", name)
 			frappe.db.commit()
 			frappe.db.rollback()
 			time.sleep(self.arguments.poll_seconds)

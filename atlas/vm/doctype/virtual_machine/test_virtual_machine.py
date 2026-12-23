@@ -8,6 +8,8 @@ from frappe.exceptions import FrappeTypeError
 from frappe.tests import UnitTestCase
 
 from atlas.atlas.core.exceptions import AtlasUserError
+from atlas.metal_server.core.public_ip_service import PublicIPService
+from atlas.vm.core import metal_record_service, virtual_network
 from atlas.vm.core import vm_service as virtual_machine_service_module
 from atlas.vm.core.metal_client import MetalClientError
 from atlas.vm.core.metal_models import MetalVirtualMachine
@@ -19,6 +21,7 @@ from atlas.vm.core.models import (
 	VirtualMachineCreateRequest,
 	validate_sleep_times,
 )
+from atlas.vm.core.virtual_network import VirtualNetwork
 from atlas.vm.core.vm_service import VirtualMachineService
 from atlas.vm.doctype.virtual_machine import virtual_machine as virtual_machine_module
 from atlas.vm.doctype.virtual_machine.virtual_machine import VirtualMachine
@@ -430,6 +433,7 @@ class TestVirtualMachineDocument(UnitTestCase):
 class TestVirtualMachineResize(UnitTestCase):
 	def build_virtual_machine(self, *, is_terminating: int = 0) -> VirtualMachine:
 		virtual_machine = VirtualMachine.__new__(VirtualMachine)
+		virtual_machine.doctype = "Virtual Machine"
 		virtual_machine.name = "VM-00001"
 		virtual_machine.is_draft = 0
 		virtual_machine.is_terminating = is_terminating
@@ -495,10 +499,10 @@ class TestVirtualMachineService(UnitTestCase):
 		image = SimpleNamespace(get_metal_image_request=Mock(return_value={}))
 		virtual_machine = SimpleNamespace(tenant_id=7, name="VM-00001", is_network_gateway=0)
 
-		with patch.object(
-			virtual_machine_service_module, "get_virtual_machine_mesh_address", return_value="fdaa::1"
-		):
-			metal_request = VirtualMachineService(virtual_machine).get_metal_request(request, image)
+		with patch.object(virtual_network, "get_virtual_machine_mesh_address", return_value="fdaa::1"):
+			service = VirtualMachineService(virtual_machine)
+			virtual_machine.network = VirtualNetwork(service)
+			metal_request = service.get_metal_request(request, image)
 
 		self.assertEqual(metal_request["network"]["public_ipv4"], "")
 		self.assertEqual(
@@ -524,10 +528,10 @@ class TestVirtualMachineService(UnitTestCase):
 		image = SimpleNamespace(get_metal_image_request=Mock(return_value=image_request))
 		virtual_machine = SimpleNamespace(tenant_id=7, name="VM-00001", is_network_gateway=0)
 
-		with patch.object(
-			virtual_machine_service_module, "get_virtual_machine_mesh_address", return_value="fdaa::1"
-		):
-			metal_request = VirtualMachineService(virtual_machine).get_metal_request(request, image)
+		with patch.object(virtual_network, "get_virtual_machine_mesh_address", return_value="fdaa::1"):
+			service = VirtualMachineService(virtual_machine)
+			virtual_machine.network = VirtualNetwork(service)
+			metal_request = service.get_metal_request(request, image)
 
 		self.assertEqual(metal_request["image"], image_request)
 		image.get_metal_image_request.assert_called_once_with()
@@ -545,10 +549,10 @@ class TestVirtualMachineService(UnitTestCase):
 		image = SimpleNamespace(get_metal_image_request=Mock(return_value={}))
 		virtual_machine = SimpleNamespace(tenant_id=7, name="VM-00001", is_network_gateway=0)
 
-		with patch.object(
-			virtual_machine_service_module, "get_virtual_machine_mesh_address", return_value="fdaa::1"
-		):
-			metal_request = VirtualMachineService(virtual_machine).get_metal_request(request, image)
+		with patch.object(virtual_network, "get_virtual_machine_mesh_address", return_value="fdaa::1"):
+			service = VirtualMachineService(virtual_machine)
+			virtual_machine.network = VirtualNetwork(service)
+			metal_request = service.get_metal_request(request, image)
 
 		self.assertEqual(
 			metal_request["compute"],
@@ -574,6 +578,7 @@ class TestVirtualMachineService(UnitTestCase):
 class TestVirtualMachineVirtualFields(UnitTestCase):
 	def test_the_public_address_comes_from_the_atlas_record(self) -> None:
 		virtual_machine = VirtualMachine.__new__(VirtualMachine)
+		virtual_machine.doctype = "Virtual Machine"
 		virtual_machine.name = "vm-0000001"
 
 		with patch(
@@ -587,6 +592,7 @@ class TestVirtualMachineVirtualFields(UnitTestCase):
 
 	def test_virtual_fields_read_the_nested_model(self) -> None:
 		virtual_machine = VirtualMachine.__new__(VirtualMachine)
+		virtual_machine.doctype = "Virtual Machine"
 		virtual_machine.is_draft = 0
 		virtual_machine.is_terminating = 0
 		information = MetalVirtualMachine.from_dict(METAL_VIRTUAL_MACHINE_RESPONSE)
@@ -617,6 +623,7 @@ class TestVirtualMachineNetwork(UnitTestCase):
 
 	def build_virtual_machine(self, network: dict) -> tuple[VirtualMachine, Mock]:
 		virtual_machine = VirtualMachine.__new__(VirtualMachine)
+		virtual_machine.doctype = "Virtual Machine"
 		virtual_machine.name = "VM-00001"
 		virtual_machine.server = "node-1"
 		virtual_machine.is_draft = 0
@@ -641,7 +648,7 @@ class TestVirtualMachineNetwork(UnitTestCase):
 
 	def patches(self, client: Mock, address_name: str | None) -> tuple[Any, ...]:
 		return (
-			patch.object(virtual_machine_service_module, "MetalClient", return_value=client),
+			patch.object(metal_record_service, "MetalClient", return_value=client),
 			patch.object(virtual_machine_module.frappe, "get_doc", return_value=Mock()),
 			patch.object(VirtualMachine, "check_permission"),
 			patch.object(
@@ -656,6 +663,7 @@ class TestVirtualMachineNetwork(UnitTestCase):
 
 	def test_update_firewall_passes_one_dictionary_shape(self) -> None:
 		virtual_machine = VirtualMachine.__new__(VirtualMachine)
+		virtual_machine.doctype = "Virtual Machine"
 		virtual_machine.update_network = Mock(return_value={})
 		firewall = {"enabled": True, "inbound": [], "outbound": []}
 
@@ -674,12 +682,10 @@ class TestVirtualMachineNetwork(UnitTestCase):
 		)
 
 		with (
-			patch.object(virtual_machine_service_module, "MetalClient", return_value=client),
+			patch.object(metal_record_service, "MetalClient", return_value=client),
 			patch.object(virtual_machine_module.frappe, "get_doc", return_value=Mock()),
 		):
-			VirtualMachineService(virtual_machine).apply_network_changes(
-				{"public_network_throughput_mibps": 25}
-			)
+			virtual_machine.network.update({"public_network_throughput_mibps": 25})
 
 		client.set_virtual_machine_network.assert_called_once_with(
 			"VM-00001",
@@ -709,10 +715,10 @@ class TestVirtualMachineNetwork(UnitTestCase):
 		)
 
 		with (
-			patch.object(virtual_machine_service_module, "MetalClient", return_value=client),
+			patch.object(metal_record_service, "MetalClient", return_value=client),
 			patch.object(virtual_machine_module.frappe, "get_doc", return_value=Mock()),
 		):
-			VirtualMachineService(virtual_machine).apply_network_changes({"firewall": {"enabled": True}})
+			virtual_machine.network.update({"firewall": {"enabled": True}})
 
 		firewall = client.set_virtual_machine_network.call_args.args[1]["firewall"]
 		self.assertTrue(firewall["enabled"])
@@ -724,11 +730,11 @@ class TestVirtualMachineNetwork(UnitTestCase):
 		virtual_machine, client = self.build_virtual_machine({})
 
 		with (
-			patch.object(virtual_machine_service_module, "MetalClient", return_value=client),
+			patch.object(metal_record_service, "MetalClient", return_value=client),
 			patch.object(virtual_machine_module.frappe, "get_doc", return_value=Mock()),
 			self.assertRaisesRegex(frappe.ValidationError, "between 1 and 65535"),
 		):
-			VirtualMachineService(virtual_machine).apply_network_changes(
+			virtual_machine.network.update(
 				{"firewall": {"inbound": [{"protocol": "tcp", "ports": "0", "cidrs": ["0.0.0.0/0"]}]}}
 			)
 
@@ -739,13 +745,11 @@ class TestVirtualMachineNetwork(UnitTestCase):
 		client.get_virtual_machine.side_effect = MetalClientError("invalid response")
 
 		with (
-			patch.object(virtual_machine_service_module, "MetalClient", return_value=client),
+			patch.object(metal_record_service, "MetalClient", return_value=client),
 			patch.object(virtual_machine_module.frappe, "get_doc", return_value=Mock()),
 			self.assertRaises(frappe.ValidationError),
 		):
-			VirtualMachineService(virtual_machine).apply_network_changes(
-				{"public_network_throughput_mibps": 25}
-			)
+			virtual_machine.network.update({"public_network_throughput_mibps": 25})
 
 		client.set_virtual_machine_network.assert_not_called()
 
@@ -754,24 +758,21 @@ class TestVirtualMachineNetwork(UnitTestCase):
 		virtual_machine.is_draft = 1
 
 		with (
-			patch.object(virtual_machine_service_module, "MetalClient", return_value=client),
+			patch.object(metal_record_service, "MetalClient", return_value=client),
 			self.assertRaises(frappe.ValidationError),
 		):
-			VirtualMachineService(virtual_machine).apply_network_changes(
-				{"public_network_throughput_mibps": 25}
-			)
+			virtual_machine.network.update({"public_network_throughput_mibps": 25})
 
 	def test_set_routes_canonicalizes_a_gateway_address(self) -> None:
 		virtual_machine, client = self.build_virtual_machine({})
 		virtual_machine.is_network_gateway = 0
 
 		with (
-			patch.object(virtual_machine_service_module, "MetalClient", return_value=client),
+			patch.object(metal_record_service, "MetalClient", return_value=client),
 			patch.object(virtual_machine_module.frappe, "get_doc", return_value=Mock()),
-			patch.object(VirtualMachineService, "get_ipv4_address_name", return_value=None),
-			patch.object(VirtualMachineService, "get_public_ipv6", return_value=""),
+			patch.object(PublicIPService, "get_prefix", return_value=""),
 		):
-			VirtualMachineService(virtual_machine).set_routes(
+			virtual_machine.network.set_routes(
 				[
 					{"destination": "0.0.0.0/0", "via": "host"},
 					{"destination": "::/0", "via": "fdaa:0001:0000::49"},
@@ -788,29 +789,26 @@ class TestVirtualMachineNetwork(UnitTestCase):
 		virtual_machine.is_network_gateway = 0
 
 		with (
-			patch.object(virtual_machine_service_module, "MetalClient", return_value=client),
-			patch.object(VirtualMachineService, "get_ipv4_address_name", return_value=None),
-			patch.object(VirtualMachineService, "get_public_ipv6", return_value=""),
+			patch.object(metal_record_service, "MetalClient", return_value=client),
+			patch.object(PublicIPService, "get_prefix", return_value=""),
 			self.assertRaisesRegex(AtlasUserError, "fdaa::/16"),
 		):
-			VirtualMachineService(virtual_machine).set_routes([{"destination": "::/0", "via": "2001:db8::7"}])
+			virtual_machine.network.set_routes([{"destination": "::/0", "via": "2001:db8::7"}])
 
 		client.set_virtual_machine_network.assert_not_called()
 
 	def test_route_editor_identifies_a_known_gateway_vm(self) -> None:
-		service = VirtualMachineService(Mock())
+		network = VirtualNetwork(Mock())
 		gateway = frappe._dict(name="VM-00049", tenant_id=0)
 		routes = [Route("::/0", "fdaa:1::49")]
 
 		with (
-			patch.object(service, "get_routes", return_value=routes),
-			patch.object(virtual_machine_service_module.frappe, "get_all", return_value=[gateway]),
-			patch.object(
-				virtual_machine_service_module, "get_virtual_machine_mesh_address", return_value="fdaa:1::49"
-			),
+			patch.object(network, "get_routes", return_value=routes),
+			patch.object(virtual_network.frappe, "get_all", return_value=[gateway]),
+			patch.object(virtual_network, "get_virtual_machine_mesh_address", return_value="fdaa:1::49"),
 		):
 			self.assertEqual(
-				service.get_route_editor_rows(),
+				network.get_route_editor_rows(),
 				[{"destination": "::/0", "via": "fdaa:1::49", "gateway_virtual_machine": "VM-00049"}],
 			)
 
@@ -821,13 +819,16 @@ class TestVirtualMachineNetwork(UnitTestCase):
 		virtual_machine.is_network_gateway = 0
 
 		with (
-			patch.object(virtual_machine_service_module, "MetalClient", return_value=client),
+			patch.object(metal_record_service, "MetalClient", return_value=client),
 			patch.object(virtual_machine_module.frappe, "get_doc", return_value=Mock()),
-			patch.object(VirtualMachineService, "get_ipv4_address_name", return_value=None),
-			patch.object(VirtualMachineService, "get_public_ipv6", return_value="2001:db8::7/128"),
+			patch.object(
+				PublicIPService,
+				"get_prefix",
+				side_effect=lambda _record, version: "2001:db8::7/128" if version == 6 else "",
+			),
 			self.assertRaisesRegex(AtlasUserError, "Detach the public IPv6"),
 		):
-			VirtualMachineService(virtual_machine).set_routes([])
+			virtual_machine.network.set_routes([])
 
 		client.set_virtual_machine_network.assert_not_called()
 
@@ -861,10 +862,10 @@ class TestVirtualMachineNetwork(UnitTestCase):
 		virtual_machine, client = self.build_virtual_machine({"is_accessible_via_wireguard_gateway": True})
 
 		with (
-			patch.object(virtual_machine_service_module, "MetalClient", return_value=client),
+			patch.object(metal_record_service, "MetalClient", return_value=client),
 			patch.object(virtual_machine_module.frappe, "get_doc", return_value=Mock()),
 		):
-			VirtualMachineService(virtual_machine).update_network({"private_network_throughput_mibps": 10})
+			virtual_machine.network.write({"private_network_throughput_mibps": 10})
 
 		self.assertTrue(
 			client.set_virtual_machine_network.call_args.args[1]["is_accessible_via_wireguard_gateway"]
@@ -888,7 +889,7 @@ class TestVirtualMachineNetwork(UnitTestCase):
 		virtual_machine.ensure_not_migrating = Mock()
 		virtual_machine.ensure_not_in_rescue_mode = Mock()
 		virtual_machine.validate_network_change = Mock()
-		with patch("atlas.metal_server.core.public_ip_service.PublicIPService") as service:
+		with patch("atlas.vm.core.metal_record_document.PublicIPService") as service:
 			virtual_machine.attach_public_ip(6, "auto")
 		service.return_value.attach.assert_called_once_with(virtual_machine, 6, "auto")
 
@@ -898,7 +899,7 @@ class TestVirtualMachineNetwork(UnitTestCase):
 		virtual_machine.ensure_not_migrating = Mock()
 		virtual_machine.ensure_not_in_rescue_mode = Mock()
 		virtual_machine.validate_network_change = Mock()
-		with patch("atlas.metal_server.core.public_ip_service.PublicIPService") as service:
+		with patch("atlas.vm.core.metal_record_document.PublicIPService") as service:
 			virtual_machine.detach_public_ip(4)
 		service.return_value.detach.assert_called_once_with(virtual_machine, 4)
 
@@ -1004,6 +1005,7 @@ class TestVirtualMachineTerminationProtection(UnitTestCase):
 
 	def build_virtual_machine(self, *, is_termination_protected: int = 0) -> VirtualMachine:
 		virtual_machine = VirtualMachine.__new__(VirtualMachine)
+		virtual_machine.doctype = "Virtual Machine"
 		virtual_machine.name = "VM-00001"
 		virtual_machine.is_terminating = 0
 		virtual_machine.is_termination_protected = is_termination_protected
@@ -1067,6 +1069,7 @@ class TestVirtualMachinePrivilege(UnitTestCase):
 
 	def build_virtual_machine(self, *, tenant_id: int, is_privileged: int = 0) -> VirtualMachine:
 		virtual_machine = VirtualMachine.__new__(VirtualMachine)
+		virtual_machine.doctype = "Virtual Machine"
 		virtual_machine.name = "VM-00001"
 		virtual_machine.tenant_id = tenant_id
 		virtual_machine.is_privileged = is_privileged
@@ -1149,6 +1152,7 @@ class TestSystemImageCreation(UnitTestCase):
 	def create_image(self, *, tenant_id: int, **options):
 		"""Run one snapshot request for one tenant."""
 		virtual_machine = VirtualMachine.__new__(VirtualMachine)
+		virtual_machine.doctype = "Virtual Machine"
 		virtual_machine.name = "VM-00001"
 		virtual_machine.tenant_id = tenant_id
 		virtual_machine.is_draft = 0

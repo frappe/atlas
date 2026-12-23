@@ -127,6 +127,22 @@ def test_a_deleted_block_is_reported_to_the_abuse_monitor():
 	assert deleted == ["203.0.113.7"]
 
 
+def test_a_block_removed_by_a_replacement_or_a_restore_is_reported_to_the_abuse_monitor():
+	routes = RouteState(_MemoryMappings(), {})
+	deleted = []
+	routes.on_block_deleted = deleted.append
+
+	async def run():
+		state = {"blocks": {"203.0.113.7": "bot_scan", "203.0.113.8": "4xx"}}
+		await routes.apply(
+			state, Mutation(kind="blocks", action="replace", value={"203.0.113.7": "bot_scan"})
+		)
+		await routes.restore({"blocks": {}})
+
+	asyncio.run(run())
+	assert deleted == ["203.0.113.8", "203.0.113.7"]
+
+
 def test_a_restore_replaces_the_blocks_in_openresty():
 	mappings = _MemoryMappings()
 	mappings.values["blocks"] = {"203.0.113.9": "bot_scan"}

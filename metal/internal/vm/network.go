@@ -25,6 +25,8 @@ type NetworkRequest struct {
 	Configuration                   NetworkConfiguration
 	TrackTraffic                    bool
 	FailOnTrafficMonitorAttachError bool
+	// HasProcessNamespace connects tap0 to eth0 in a process namespace named after the VM ID, in place of a guest.
+	HasProcessNamespace bool
 }
 
 // NetworkReleaseRequest identifies host network resources to remove.
@@ -32,4 +34,6 @@ type NetworkReleaseRequest struct {
 	VirtualMachineID  string
 	UserID            uint32
 	WireGuardMeshIPv6 string
+	// HasProcessNamespace also removes the process namespace.
+	HasProcessNamespace bool
 }

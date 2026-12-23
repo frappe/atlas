@@ -101,6 +101,7 @@ func TestIsUsingComputeFollowsSleepAndWake(t *testing.T) {
 		want        bool
 	}{
 		{"running", Information{State: StateRunning, DesiredState: StateRunning}, true},
+		{"the network of a host process", Information{State: StateRunning, DesiredState: StateRunning, IsInterface: true}, false},
 		{"paused", Information{State: StatePaused, DesiredState: StatePaused}, true},
 		{"booting", Information{State: StateCreated, DesiredState: StateRunning}, true},
 		{"stopped on request", Information{State: StateStopped, DesiredState: StateStopped}, false},

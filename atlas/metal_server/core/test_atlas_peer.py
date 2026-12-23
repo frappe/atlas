@@ -101,7 +101,7 @@ class TestAtlasPeer(UnitTestCase):
 		"""Return one host and the proxy VM that runs on it."""
 
 		def get_all(doctype: str, **_arguments: object) -> list[frappe._dict]:
-			return [PROXY] if doctype == "Virtual Machine" else [HOST]
+			return {"Virtual Machine": [PROXY], "Virtual Interface": []}.get(doctype, [HOST])
 
 		with (
 			patch.object(atlas_peer_module.frappe, "get_all", side_effect=get_all) as get_all_mock,

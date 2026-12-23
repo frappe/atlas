@@ -436,6 +436,7 @@ func informationFromRecords(desired DesiredRecord, observed ObservedRecord, usag
 	}
 	return Information{
 		ID:                              desired.ID,
+		IsInterface:                     desired.Specification.IsInterface(),
 		State:                           observed.State,
 		DesiredState:                    desired.State,
 		SleepState:                      observed.SleepState,

@@ -71,7 +71,6 @@ The default path is `/var/lib/metal/metald.toml`. A missing default file is perm
 | `wg_mesh.vm_mtu` | `1380` | VM veth and guest mesh MTU, published as MMDS `mesh-mtu`. Atlas sets it from the private network MTU. A value above `1380` must fit `wg0` with 56 header bytes. See [mesh MTU](../../../docs/networking/host-networking.md#mesh-mtu). |
 | `traffic_monitor.enabled` | `true` | Enables idle shutdown. |
 | `migration.final_delta_mib` | `512` | Delta size that triggers the final snapshot. |
-| `migration.transfer_port` | `9002` | Snapshot stream port. Same on every host. |
 | `migration.require_guest_ssh` | `false` | Requires a guest SSH handshake before memory snapshot migration source cleanup. |
 
 `config.example.toml` shows the full file.

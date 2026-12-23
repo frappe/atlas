@@ -108,13 +108,15 @@ The tables show Atlas statuses unless they explicitly name Metal. “Original de
 
 Atlas retains source ownership before commit. After `ready`, Atlas commits destination ownership and any resize in one transaction. A pending cancellation prevents this commit.
 
+Every 5 seconds, a reconciler queues one job on the `short` queue for each active migration. Each job does one step: it selects a destination, or it polls the destination once and acts on the answer. No job waits for a migration. Thus **Parallel Migrations** of a drain limits how many migrations run, not the number of workers. Atlas sees `ready` up to 5 seconds after Metal reports it, plus the wait in the queue.
+
 ### What can happen before transfer?
 
 | Trigger | What Atlas and Metal do | VM location and state | Visible status or error |
 | --- | --- | --- | --- |
 | Migrations are paused, or the VM is not running, stopped, or paused | Atlas rejects creation. Active migrations continue when new migrations are paused. | Source, unchanged. | User error. No new migration. |
 | The VM is draft, terminating, already migrating, or changing its public address | Atlas rejects creation. | Source, unchanged. | User error. No new migration. |
-| Automatic placement finds no destination | Atlas records the selection failure and retries through the reconciler. | Source, unchanged. | `scheduled`, with selection attempts and a message. |
+| Automatic placement finds no destination | Atlas records the selection failure and retries once a minute. | Source, unchanged. | `scheduled`, with selection attempts and a message. |
 | The requested destination is unavailable or equals the source | Atlas rejects placement and releases its VM action lock. | Source, unchanged. | `failed`, `destination_unavailable`. |
 | Memory compatibility fails and fallback is selected | Atlas clears `has_memory_snapshot` and requests disk-only transfer. | Source until cutover. Destination then uses the original desired state. | `preparing`. **Error Message** explains the skipped memory snapshot. |
 | Memory compatibility fails and fallback is clear | Atlas releases its reservation without a Metal transfer. This includes stopped VMs and resize requests. | Source, with its original state and shape. | `failed`, `migration_incompatible`. |
@@ -135,13 +137,12 @@ Atlas retains source ownership before commit. After `ready`, Atlas commits desti
 | A snapshot GUID differs, the final sequence is invalid, or an unrelated destination dataset exists | Metal preserves transfer data and reports failure. Atlas requests rollback. | Source after rollback, in its original desired state. | Metal `failed`, `transfer_failed`. Atlas `canceling`, then `failed`. |
 | Copy exceeds disk size at 25 MiB/s plus 1 hour | Atlas requests rollback only while Metal reports `preparing` or `copying`. Cancellation disables this limit. | Source after rollback, in its original desired state. | `canceling`, then `failed`, with `copy_timeout`. |
 | Destination polls fail for 10 minutes since the last successful poll | Atlas records failure and requests abort. Each successful poll resets the timer. | Source remains the recorded owner. Runtime state depends on cutover and recovery. | `destination_unreachable`. Cleanup stays pending until Metal responds. |
-| An Atlas worker reaches its 30-minute run limit | The worker yields. The per-minute reconciler queues another run. | Current host and runtime state remain unchanged. | Current status remains visible. |
 | A deadlock, lock wait timeout, RQ job timeout, or retryable Metal error interrupts Atlas | Atlas resumes through reconciliation. Connection errors can record `metal_client_error`. | Current host and runtime state remain unchanged. | No terminal failure from the transient error. |
 | Another Atlas worker error occurs | Atlas records failure. Recovery requests abort before commit and finish after commit. | Source before commit. Destination after commit. Recovery can remain pending. | `migration_worker_error`. `canceling` before commit, `finalizing` after commit. |
 
 The copy deadline starts at `started_at`. A 100 GiB disk gets about 2 hours 8 minutes. Metal's 30-minute copy budget does not interrupt an active interval.
 
-Atlas starts each worker run with a fresh destination visibility timer. A temporary client error cannot replace a definite failure or change a terminal result. The visibility timeout cannot replace an existing cancellation or its cause.
+The visibility timer starts when Atlas selects the destination. Atlas stores the time of each successful poll, so the timer continues from one job to the next. A temporary client error cannot replace a definite failure or change a terminal result. The visibility timeout cannot replace an existing cancellation or its cause.
 
 ### What can happen at cutover and start?
 

@@ -69,7 +69,7 @@ class TestGenericProvider(UnitTestCase):
 		provider = GenericProvider(self.settings())
 
 		with patch.object(provider, "get_bmc_client") as get_bmc_client:
-			self.assertIsNone(provider.read_bmc_power_state(self.server(bmc_url="https://bmc.local")))
+			self.assertIsNone(provider.read_power_state(self.server(bmc_url="https://bmc.local")))
 
 		get_bmc_client.assert_not_called()
 

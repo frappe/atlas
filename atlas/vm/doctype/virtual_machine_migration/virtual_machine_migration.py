@@ -32,6 +32,7 @@ class VirtualMachineMigration(Document):
 		error_message: DF.SmallText | None
 		finished_at: DF.Datetime | None
 		has_memory_snapshot: DF.Check
+		last_contact_at: DF.Datetime | None
 		last_destination_metal_server_selection_at: DF.Datetime | None
 		memory_snapshot_status: DF.Literal[
 			"not_started", "creating", "transferring", "restoring", "completed", "failed", "aborted"

@@ -54,6 +54,10 @@ When the starting VM gets no pin, for example because VMs with shared CPUs have 
 
 A pin is a runtime property of the unit. It survives a unit restart and a metald restart, and a reboot clears it. A stopped unit keeps its last pin, which metald replaces before the next start. A unit that a person starts with `systemctl` uses its last pin until the next pass.
 
+A new pin moves the threads of a running VM, not its memory. New pages go to the node of the new CPUs. Old pages stay on the old node until automatic NUMA balancing moves them. This kernel feature finds pages that a CPU on another node uses and moves them to that node, a little at a time.
+
+On a host with more than one NUMA node, `install-metald.sh` sets `kernel.numa_balancing = 1` in `/etc/sysctl.d/99-metald.conf`. A host with one node keeps the kernel default, which is off, because the balancing scan has no other node to move pages to. A host that was installed before this setting keeps its kernel default. Check it with `sysctl kernel.numa_balancing`.
+
 To check a pin on a host:
 
 ```sh
@@ -88,6 +92,8 @@ A guest restored from memory keeps the wall clock of its snapshot. A warm image 
 Before every resume from memory, Metal writes the host wall clock to the guest metadata as `meta-data/host-time-unix-ms`. This applies to warm starts, saved-state wakes, and memory snapshot migrations. The guest `atlas-metadata.service` steps the clock forward to that time when the guest clock is more than 2 seconds behind it. It never steps the clock back. Time sync then corrects the remaining gap.
 
 Images built before this change ignore the key and wait for time sync.
+
+The host clock comes from `systemd-timesyncd`. `install-metald.sh` installs it in place of chrony and removes `networkd-dispatcher`, which chrony pulls in. `networkd-dispatcher` logs an error each time a VM link goes away before it can read the link. A host that was installed before this change keeps chrony until `install-metald.sh` runs again.
 
 ## Limits and recovery
 

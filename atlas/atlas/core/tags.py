@@ -7,6 +7,7 @@ from frappe import _
 from frappe.query_builder.functions import Count
 from pypika.terms import LiteralValue
 
+from atlas.atlas.core.exceptions import AtlasUserError
 from atlas.auth.overrides import get_permission_query_conditions
 
 if TYPE_CHECKING:
@@ -23,7 +24,7 @@ def validate_tags(document: Document) -> None:
 	"""Trim the tag rows of document and reject a key or value that breaks a tag limit."""
 	rows = document.get(TAG_FIELD) or []
 	if len(rows) > MAXIMUM_TAGS:
-		frappe.throw(_("A document takes at most {0} tags.").format(MAXIMUM_TAGS))
+		frappe.throw(_("A document takes at most {0} tags.").format(MAXIMUM_TAGS), exc=AtlasUserError)
 
 	seen: set[str] = set()
 	for tag in rows:

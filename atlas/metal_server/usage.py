@@ -13,6 +13,7 @@ from atlas.service.doctype.wireguard_gateway_server.wireguard_gateway_server imp
 )
 from atlas.vm.core.metal_client import MetalClient, MetalClientError
 from atlas.vm.core.metal_models import MetalHostCompatibility
+from atlas.vm.core.metal_record_document import METAL_RECORD_DOCTYPES
 from atlas.vm.core.vm_state import report_invalid_virtual_machines, store_reported_states
 
 if TYPE_CHECKING:
@@ -77,7 +78,7 @@ def sync_server(
 	try:
 		response = MetalClient(server).sync(
 			wireguard_peers,
-			get_desired_images(),
+			[] if server.is_externally_managed else get_desired_images(),
 			privileged_vm_addresses,
 			get_wireguard_gateway_routes(),
 			unicast,
@@ -156,15 +157,15 @@ def get_desired_images() -> list[dict[str, Any]]:
 
 def get_privileged_vm_addresses() -> list[str]:
 	"""Return the mesh addresses that Atlas WG Mesh permits across tenants."""
-	virtual_machines = frappe.get_all(
-		"Virtual Machine",
-		filters={"is_privileged": 1, "is_draft": 0, "is_terminating": 0},
-		fields=["name", "tenant_id"],
-	)
 	return [
 		address
-		for virtual_machine in virtual_machines
-		if (address := get_virtual_machine_mesh_address(virtual_machine))
+		for doctype in METAL_RECORD_DOCTYPES
+		for record in frappe.get_all(
+			doctype,
+			filters={"is_privileged": 1, "is_draft": 0, "is_terminating": 0},
+			fields=["name", "tenant_id"],
+		)
+		if (address := get_virtual_machine_mesh_address(record))
 	]
 
 
@@ -186,6 +187,7 @@ def get_wireguard_peers() -> list[dict[str, Any]]:
 			"private_ipv4_address",
 			"port",
 			"private_network_mac_address",
+			"is_externally_managed",
 		],
 	)
 	peers = []
@@ -211,6 +213,7 @@ def get_wireguard_peers() -> list[dict[str, Any]]:
 				"public_address": server.public_ipv4_address,
 				"private_address": server.private_ipv4_address,
 				"private_network_mac_address": server.private_network_mac_address,
+				"is_migration_allowed": not server.is_externally_managed,
 			}
 		)
 	return peers

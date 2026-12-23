@@ -21,19 +21,20 @@ func TestPrepareSourceReadsTheDescription(t *testing.T) {
 		}
 		gotVirtualMachineID = r.URL.Query().Get("virtual_machine_id")
 		gotPath = r.Method + " " + r.URL.Path
-		_, _ = w.Write([]byte(`{"config":{"virtual_machine_id":"vm-1","specification":{"memory_mib":2048}},"observed_state":"running"}`))
+		_, _ = w.Write([]byte(`{"config":{"virtual_machine_id":"vm-1","specification":{"memory_mib":2048}},"observed_state":"running","stream_port":9117}`))
 	}))
 	defer server.Close()
 
-	definition, state, err := NewSourceClient(0, nil).PrepareSource(t.Context(), server.URL, "mig-1", "vm-1")
+	source, err := NewSourceClient(0, nil).PrepareSource(t.Context(), server.URL, "mig-1", "vm-1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if gotVirtualMachineID != "vm-1" || gotPath != "PUT /v1/migrations/mig-1/source" {
 		t.Fatalf("path = %q vm = %q", gotPath, gotVirtualMachineID)
 	}
-	if definition.VirtualMachineID != "vm-1" || definition.Specification.MemoryMiB != 2048 || state != vm.StateRunning {
-		t.Fatalf("definition = %+v state = %s", definition, state)
+	if source.Definition.VirtualMachineID != "vm-1" || source.Definition.Specification.MemoryMiB != 2048 ||
+		source.ObservedState != vm.StateRunning || source.StreamPort != 9117 {
+		t.Fatalf("source = %+v", source)
 	}
 }
 
@@ -149,15 +150,22 @@ func TestSourceClientReportsErrors(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
+		if r.URL.Path == "/v1/migrations/busy/source" {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer server.Close()
 	client := NewSourceClient(0, nil)
 
-	if _, _, err := client.PrepareSource(t.Context(), server.URL, "gone", "vm-1"); !errors.Is(err, vm.ErrNotFound) {
+	if _, err := client.PrepareSource(t.Context(), server.URL, "gone", "vm-1"); !errors.Is(err, vm.ErrNotFound) {
 		t.Fatalf("missing source = %v", err)
 	}
-	if _, _, err := client.PrepareSource(t.Context(), server.URL, "mig-1", "vm-1"); err == nil {
+	if _, err := client.PrepareSource(t.Context(), server.URL, "busy", "vm-1"); !errors.Is(err, ErrNoFreeStreamPort) {
+		t.Fatalf("busy source = %v", err)
+	}
+	if _, err := client.PrepareSource(t.Context(), server.URL, "mig-1", "vm-1"); err == nil {
 		t.Fatal("want an error for HTTP 500")
 	}
 }

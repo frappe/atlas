@@ -40,6 +40,7 @@ type wireGuardPeerRequest struct {
 	PublicAddress     string `json:"public_address"`
 	PrivateAddress    string `json:"private_address"`
 	PrivateNetworkMAC string `json:"private_network_mac_address"`
+	MigrationAllowed  *bool  `json:"is_migration_allowed,omitempty"`
 }
 
 // syncResponse returns host capacity and virtual machine state in the same
@@ -230,6 +231,7 @@ func (request syncRequest) wireGuardPeers() []network.WireGuardPeer {
 			PublicAddress:     peer.PublicAddress,
 			PrivateAddress:    peer.PrivateAddress,
 			PrivateNetworkMAC: peer.PrivateNetworkMAC,
+			MigrationAllowed:  peer.MigrationAllowed,
 		})
 	}
 	return peers

@@ -51,8 +51,6 @@ type tlsOptions struct {
 // migrationOptions holds VM migration settings.
 type migrationOptions struct {
 	finalDeltaMiB int
-	// transferPort is the TCP port the source listens on for disk streams.
-	transferPort int
 }
 
 // meshOptions configures Atlas WG Mesh.
@@ -80,7 +78,7 @@ func defaultOptions() options {
 		wireGuardName:      "wg0",
 		mesh:               meshOptions{enabled: true, binaryPath: "/usr/local/bin/atlas-wg-mesh"},
 		trafficMonitor:     trafficMonitorOptions{enabled: true},
-		migration:          migrationOptions{finalDeltaMiB: 512, transferPort: 9002},
+		migration:          migrationOptions{finalDeltaMiB: 512},
 		coordinationListen: "127.0.0.1:9001",
 		configFile:         defaultConfigPath,
 		telemetry: telemetryOptions{
@@ -184,7 +182,6 @@ type trafficFile struct {
 
 type migrationFile struct {
 	FinalDeltaMiB   *int  `toml:"final_delta_mib"`
-	TransferPort    *int  `toml:"transfer_port"`
 	RequireGuestSSH *bool `toml:"require_guest_ssh"`
 }
 
@@ -261,7 +258,6 @@ func applyFile(resolvedOptions *options, path string) error {
 	overlayInt(&resolvedOptions.cfg.MeshMTU, fc.WGMesh.VMMTU)
 	overlayBool(&resolvedOptions.trafficMonitor.enabled, fc.Traffic.Enabled)
 	overlayInt(&resolvedOptions.migration.finalDeltaMiB, fc.Migration.FinalDeltaMiB)
-	overlayInt(&resolvedOptions.migration.transferPort, fc.Migration.TransferPort)
 	overlayBool(&resolvedOptions.cfg.RequireMigratedGuestSSH, fc.Migration.RequireGuestSSH)
 	overlayInt(&resolvedOptions.capacity.CPUMillicores, fc.Capacity.ReservedCPUMillicores)
 	overlayInt(&resolvedOptions.capacity.MemoryMiB, fc.Capacity.ReservedMemoryMiB)

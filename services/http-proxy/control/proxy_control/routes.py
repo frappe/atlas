@@ -32,7 +32,7 @@ class RouteState:
 		self.map_files = map_files
 		self.state: dict[str, Any] = {}
 		self.changed_kinds: set[str] = set()
-		# The abuse monitor stops sending a waiting block that the cluster removed.
+		# The abuse monitor forgets a client whose block the cluster removed.
 		self.on_block_deleted: Callable[[str], None] | None = None
 
 	async def initial_state(self) -> dict[str, Any]:
@@ -48,6 +48,7 @@ class RouteState:
 	async def restore(self, state: dict[str, Any]) -> None:
 		for kind in KINDS:
 			await self.mappings.replace(kind, state.get(kind, {}))
+		self._report_deleted_blocks(self.state.get("blocks", {}), state.get("blocks", {}))
 		self.state = state
 		self.changed_kinds.update(KINDS)
 
@@ -59,6 +60,8 @@ class RouteState:
 					raise HTTPException(status_code=400, detail="a map replacement needs string values")
 				values = self.mappings.without_reserved(mutation.kind, mutation.value)
 				body = await self.mappings.replace(mutation.kind, values)
+				if mutation.kind == "blocks":
+					self._report_deleted_blocks(state.get("blocks", {}), values)
 				state[mutation.kind] = dict(values)
 				return body
 
@@ -77,6 +80,11 @@ class RouteState:
 		finally:
 			# Mark the map after it changes: the file writer can run while OpenResty answers.
 			self.changed_kinds.add(mutation.kind)
+
+	def _report_deleted_blocks(self, old: dict[str, Any], new: dict[str, Any]) -> None:
+		if self.on_block_deleted:
+			for key in old.keys() - new.keys():
+				self.on_block_deleted(key)
 
 	async def write_map_files(self) -> None:
 		"""Write each changed map to the files that OpenResty loads at start.

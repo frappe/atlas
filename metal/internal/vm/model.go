@@ -12,9 +12,11 @@ const millicoresPerCPU = 1000
 
 // Specification contains the persistent configuration for one VM.
 type Specification struct {
-	CPUMillicores         int `json:"cpu_millicores"`
-	MemoryMiB             int `json:"memory_mib"`
-	SleepAfterIdleSeconds int `json:"sleep_after_idle_seconds,omitempty"`
+	// Kind is empty for a VM, or KindInterface for the network of a host process.
+	Kind                  string `json:"kind,omitempty"`
+	CPUMillicores         int    `json:"cpu_millicores"`
+	MemoryMiB             int    `json:"memory_mib"`
+	SleepAfterIdleSeconds int    `json:"sleep_after_idle_seconds,omitempty"`
 	CPUBurst
 	DiskMiB  int                  `json:"disk_mib"`
 	Disk     Disk                 `json:"disk"`
@@ -26,6 +28,14 @@ type Specification struct {
 	Metadata map[string]string    `json:"metadata"`
 	// RescueImage selects the image for the next cold boot. The VM disk becomes the second drive.
 	RescueImage *Image `json:"rescue_image,omitempty"`
+}
+
+// KindInterface gives a host process the network of a VM, with no guest, disk or compute.
+const KindInterface = "interface"
+
+// IsInterface reports whether the record is the network of a host process.
+func (specification Specification) IsInterface() bool {
+	return specification.Kind == KindInterface
 }
 
 // Compute is the requested compute configuration of one VM.
@@ -253,6 +263,7 @@ func isObservedState(state State) bool {
 
 // Information describes a virtual machine.
 type Information struct {
+	IsInterface                     bool
 	IsInRescueMode                  bool
 	IsRescueModeEnabled             bool
 	ID                              string
@@ -298,6 +309,8 @@ type Information struct {
 // A guest touches its memory lazily, so the host reports less than it holds.
 func (information Information) IsUsingCompute() bool {
 	switch {
+	case information.IsInterface:
+		return false
 	case information.State == StateRunning || information.State == StatePaused:
 		return true
 	case information.SleepState != SleepStateAwake:

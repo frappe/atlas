@@ -632,6 +632,11 @@ class TestPlacementLockQuery(IntegrationTestCase):
 			frappe.db.set_value("Metal Server", self.host_name, "is_in_maintenance", 1)
 			self.assertFalse(self.placement()._host_has_capacity(self.host_name))
 
+	def test_capacity_query_rejects_an_externally_managed_host(self) -> None:
+		with self.primary_connection():
+			frappe.db.set_value("Metal Server", self.host_name, "is_externally_managed", 1)
+			self.assertFalse(self.placement()._host_has_capacity(self.host_name))
+
 	def test_the_locked_affinity_check_reads_a_vm_that_breaks_a_rule(self) -> None:
 		rules = AffinityRules.from_value(
 			[{"resource": "virtual_machine", "operator": "has_not", "tags": {"role": "cargo-server"}}]
@@ -711,6 +716,19 @@ class TestPlacementLockQuery(IntegrationTestCase):
 				self.assertEqual(frappe.db.sql("SELECT GET_LOCK(%s, 0)", lock_name), ((1,),))
 			finally:
 				frappe.db.sql("SELECT RELEASE_LOCK(%s)", lock_name)
+
+	def test_a_locked_host_takes_no_placement_until_the_transaction_ends(self) -> None:
+		with self.secondary_connection():
+			PlacementContext.lock_host_for_transaction(self.host_name)
+
+		with self.primary_connection():
+			self.assertFalse(self.placement().try_select(self.host_name))
+
+		with self.secondary_connection():
+			frappe.db.rollback()
+
+		with self.primary_connection():
+			self.assertTrue(self.placement().try_select(self.host_name))
 
 	def test_selected_host_keeps_its_lock_until_rollback(self) -> None:
 		placement = self.placement()

@@ -111,8 +111,6 @@ class IPv6RouterServerProvisioner:
 
 	def configure_network(self) -> None:
 		"""Give the VM the gateway role and the complete public pool."""
-		from atlas.vm.core.vm_service import VirtualMachineService
-
 		virtual_machine = self.virtual_machine
 		information = virtual_machine.get_metal_vm_info()
 		attached_prefix = information.desired.network.public_ipv6 if information else ""
@@ -131,9 +129,9 @@ class IPv6RouterServerProvisioner:
 				frappe.throw(_("The router has no Public IP Pool."))
 			pool.begin_provider_attach(virtual_machine.server)
 			pool.reconcile()
-			service = VirtualMachineService(virtual_machine)
+			network = virtual_machine.network
 			route = Route(IPV6_INTERNET_DESTINATION, ROUTE_VIA_HOST)
-			service.update_network({"public_ipv6": pool.prefix, "routes": service.get_routes_with(route)})
+			network.write({"public_ipv6": pool.prefix, "routes": network.get_routes_with(route)})
 
 	def wait_for_ssh(self) -> None:
 		"""Wait for root SSH through the guest host."""

@@ -4,6 +4,7 @@ import json
 import logging
 import os
 from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,7 @@ class AbuseMonitor:
 		self.cluster = cluster
 		self.buckets: dict[int, dict[str, dict[str, int]]] = {}
 		self.last_checked_tick = 0
+		self.clients_forgotten_during_poll: set[str] = set()
 		self.waiting_blocks_path = waiting_blocks_path
 		self.waiting_blocks: dict[str, str] = self._read_waiting_blocks()
 
@@ -55,10 +57,20 @@ class AbuseMonitor:
 				logger.error("Cannot check abuse counts: %s", error)
 
 	async def check(self) -> None:
-		status, buckets = await self.proxy.request("GET", "/v1/abuse/buckets")
+		# OpenResty sends only the ticks after the last checked one. The older ticks stay in memory.
+		path = "/v1/abuse/buckets"
+		if self.last_checked_tick:
+			path += f"?since={self.last_checked_tick}"
+		self.clients_forgotten_during_poll = set()
+		status, buckets = await self.proxy.request("GET", path)
 		if status != 200:
 			logger.error("OpenResty returned %s for the abuse buckets", status)
 			return
+
+		# OpenResty can answer before an unblock that reaches the daemon during the request, so the answer can
+		# hold events that OpenResty forgot after it answered.
+		for client in self.clients_forgotten_during_poll:
+			_drop_block_events([bucket["counts"] for bucket in buckets], client)
 
 		new_blocks = {}
 		for client, kind in sorted(self.get_clients_over_limit(buckets)):
@@ -96,8 +108,12 @@ class AbuseMonitor:
 		self._write_waiting_blocks()
 		logger.warning("Blocked %s for %s", client, kind)
 
-	def cancel_block(self, client: str) -> None:
-		"""Stop sending a waiting block, because the cluster removed the block of the client."""
+	def forget_client(self, client: str) -> None:
+		"""Stop sending a waiting block and remove the block events of the client, because the cluster removed its block.
+
+		OpenResty removes the same events from its buckets, but the daemon does not read those ticks again."""
+		self.clients_forgotten_during_poll.add(client)
+		_drop_block_events(self.buckets.values(), client)
 		if self.waiting_blocks.pop(client, None):
 			self._write_waiting_blocks()
 
@@ -147,6 +163,13 @@ class AbuseMonitor:
 		for tick in range(end - WINDOW_TICKS + 1, end + 1):
 			totals.update(self.buckets.get(tick, {}).get(kind, {}))
 		return totals
+
+
+def _drop_block_events(ticks: Iterable[dict[str, dict[str, int]]], client: str) -> None:
+	for counts in ticks:
+		for kind, clients in counts.items():
+			if kind not in THROTTLED_KINDS:
+				clients.pop(client, None)
 
 
 def is_client_key(key: str) -> bool:

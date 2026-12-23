@@ -23,6 +23,6 @@ systemd starts one process for each vsock connection. A reply line is `ok`, `fro
 
 - `Usage` is the wire format between the agent and metald. Add only optional fields, because old agents stay in old images.
 - metald calls the agent in `firecracker/guest_agent.go`. The guest controls the reply, so metald limits its size and time.
-- Each job has its own port, and the ports in `protocol.go` match the socket units in `atlas/vm/scripts/ubuntu_image_functions.sh`. An old agent refuses a new port, and metald then uses its fallback. Never reuse a port for a different job.
+- Each job has its own port, and the ports in `protocol.go` match the socket units in `atlas/vm/scripts/image_functions.sh`. An old agent refuses a new port, and metald then uses its fallback. Never reuse a port for a different job.
 - The agent changes only with a new image. There is no self-update.
 - The agent must work on a guest that has no Python and no network tools other than `ip`, `networkctl`, `resolvectl`, `hostnamectl` and `systemctl`.

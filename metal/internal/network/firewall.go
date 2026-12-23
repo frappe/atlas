@@ -103,7 +103,9 @@ func renderFirewallTable(configuration vm.FirewallConfiguration, isIPv6 bool) (s
 	fmt.Fprintf(&table, "*filter\n:INPUT ACCEPT [0:0]\n:FORWARD %s [0:0]\n:OUTPUT ACCEPT [0:0]\n", forwardPolicy)
 	appendBlockedPortRules(&table, configuration.BlockedPorts)
 	if configuration.Enabled {
-		table.WriteString("-A FORWARD -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT\n")
+		// Only replies skip the rules, so a removed rule also stops a connection that is already open.
+		table.WriteString("-A FORWARD -m conntrack --ctstate ESTABLISHED --ctdir REPLY -j ACCEPT\n")
+		table.WriteString("-A FORWARD -m conntrack --ctstate RELATED -j ACCEPT\n")
 		if err := appendFirewallRules(&table, configuration.Inbound, true, isIPv6); err != nil {
 			return "", err
 		}

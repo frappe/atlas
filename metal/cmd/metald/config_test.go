@@ -92,20 +92,6 @@ func TestLoadMigrationFinalDelta(t *testing.T) {
 	}
 }
 
-func TestLoadMigrationTransferPort(t *testing.T) {
-	if got := defaultOptions().migration.transferPort; got != 9002 {
-		t.Fatalf("default transfer_port = %d, want 9002", got)
-	}
-	path := writeConfig(t, "[migration]\ntransfer_port = 9100\n")
-	options, err := load(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if options.migration.transferPort != 9100 {
-		t.Errorf("transfer_port = %d, want the file value", options.migration.transferPort)
-	}
-}
-
 func TestLoadCPUTemplate(t *testing.T) {
 	for _, body := range []string{"\n{\"cpuid_modifiers\": []}\n", "[]", "null", "{", ""} {
 		t.Run(body, func(t *testing.T) {
@@ -206,15 +192,15 @@ func TestMakeDirs(t *testing.T) {
 }
 
 func TestTransferListenAddressNeedsANodeAddress(t *testing.T) {
-	address, err := transferListenAddress("[fdab::12]:9001", 9002)
+	address, err := transferListenAddress("[fdab::12]:9001")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if address != "[fdab::12]:9002" {
+	if address != "fdab::12" {
 		t.Fatalf("transfer address = %q", address)
 	}
 	for _, coordination := range []string{"0.0.0.0:9001", "[::]:9001", "unix:/run/metal.sock"} {
-		if _, err := transferListenAddress(coordination, 9002); err == nil {
+		if _, err := transferListenAddress(coordination); err == nil {
 			t.Fatalf("coordination address %q was accepted", coordination)
 		}
 	}

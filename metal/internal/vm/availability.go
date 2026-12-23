@@ -72,7 +72,7 @@ func (manager *Manager) CheckGuests(ctx context.Context) error {
 	slots := make(chan struct{}, guestCheckConcurrency)
 	for _, identifier := range identifiers {
 		desired, observed, err := manager.newVirtualMachine(identifier).records()
-		if err != nil || desired.State != StateRunning || observed.State != StateRunning {
+		if err != nil || desired.State != StateRunning || observed.State != StateRunning || desired.Specification.IsInterface() {
 			continue
 		}
 		slots <- struct{}{}

@@ -71,6 +71,7 @@ def ensure_capacity(architecture: str, memory_mib: int, disk_mib: int, *, is_sle
 				"server_size": size.name,
 				"architecture": architecture,
 				"is_sleepy_vm_host": int(is_sleepy),
+				"is_externally_managed": 0,
 				"status": ["in", ["Pending", "Installing"]],
 			},
 		)

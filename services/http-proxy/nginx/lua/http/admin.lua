@@ -277,7 +277,11 @@ if uri == "/v1/blocks" then
 	return send_json(200, { synced = true, entries = table_size(desired) })
 end
 if method == "GET" and uri == "/v1/abuse/buckets" then
-	return send_json(200, abuse.get_buckets())
+	local since = ngx.var.arg_since
+	if since and not since:match("^%d+$") then
+		return send_json(400, { error = "since must be a tick number" })
+	end
+	return send_json(200, abuse.get_buckets(tonumber(since)))
 end
 local block_key = uri:match("^/v1/blocks/(.+)$")
 if block_key and method == "PUT" then

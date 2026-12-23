@@ -26,6 +26,12 @@ class ScalewayServers:
 		"stopped": "Stopped",
 		"error": "Failed",
 	}
+	power_state_map: ClassVar[dict[str, str]] = {
+		"starting": "PoweringOn",
+		"ready": "On",
+		"stopping": "PoweringOff",
+		"stopped": "Off",
+	}
 
 	def __init__(
 		self,
@@ -167,9 +173,13 @@ class ScalewayServers:
 		"""Apply one power action to a Scaleway server."""
 		self.client.request(
 			"POST",
-			f"/baremetal/v1/zones/{self.configuration.zone}/servers/{provider_server_id}/{action.value}",
+			f"/baremetal/v1/zones/{self.configuration.zone}/servers/{provider_server_id}/{action.without_force}",
 			json={},
 		)
+
+	def read_power_state(self, provider_server_id: str) -> str | None:
+		"""Return the Redfish name of the Scaleway server status."""
+		return self.power_state_map.get(self.fetch(provider_server_id).get("status"))
 
 	def delete(self, provider_server_id: str) -> None:
 		"""Delete one Scaleway server if it exists."""

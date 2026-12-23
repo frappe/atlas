@@ -1,10 +1,10 @@
-# Shared steps of the Ubuntu image recipes. A recipe sets these variables before it calls build_rootfs:
+# Shared steps of the image recipes. A recipe sets these variables before it calls build_ubuntu_rootfs or configure_rootfs:
 #   output, kernel_output  where to write the root file system and the kernel
 #   script_directory       the folder that holds this file and guest/
 #   guest_agent            the atlas-guest-agent binary
-#   series, series_url     the Ubuntu release and its cloud image folder
-#   rootfs_name            the cloud image file name, without its extension
-#   kernel_package         the metapackage that selects the boot kernel
+#   series                 the Ubuntu release of the kernel, and of the cloud image for build_ubuntu_rootfs
+#   series_url, rootfs_name  the Ubuntu cloud image folder and file name without its extension, for build_ubuntu_rootfs
+#   kernel_package         the Ubuntu metapackage that selects the boot kernel
 
 archive_url="https://archive.ubuntu.com/ubuntu"
 
@@ -30,15 +30,16 @@ fetch() {
 	local url=$1
 	local checksum=$2
 	local path=$3
+	local checksum_command=${4:-sha256sum}
 	[[ -n $checksum ]] || { echo "no checksum for $(basename "$path")" >&2; return 1; }
 	step "download $url"
 	curl -fL --progress-bar --output "$path" "$url"
-	echo "$checksum  $path" | sha256sum --check --status
+	echo "$checksum  $path" | "$checksum_command" --check --status
 	step "verified $(basename "$path")"
 }
 
 # Use the dated folder of the latest release, so a release published during the build cannot mix files.
-fetch_rootfs() {
+fetch_ubuntu_rootfs() {
 	local serial release_url checksum
 	serial=$(curl -fsSL "$series_url/release/unpacked/build-info.txt" | sed -n 's/^serial=//p')
 	release_url="$series_url/release-$serial"
@@ -246,6 +247,8 @@ reboot 100003 reboot
 JOBS
 }
 
+# Every image boots this Ubuntu kernel. Firecracker boots without an initrd, and the Debian kernels build the
+# virtio disk and network drivers as modules, so a Debian kernel cannot find the root disk.
 install_kernel() {
 	packages_path="$work_path/Packages"
 	curl -fsSL "$archive_url/dists/$series-updates/main/binary-amd64/Packages.gz" | zcat > "$packages_path"
@@ -299,15 +302,19 @@ EOF
 		"$rootfs_directory/etc/systemd/system/multi-user.target.wants/atlas-kernel-modules.service"
 }
 
-# Every Atlas Ubuntu image starts from these steps, so all of them boot and connect the same way.
-build_rootfs() {
+build_ubuntu_rootfs() {
 	local rootfs_path="$work_path/rootfs.squashfs"
-	fetch_rootfs "$rootfs_path"
+	fetch_ubuntu_rootfs "$rootfs_path"
 	step "extract root file system"
 	unsquashfs -q -d "$rootfs_directory" "$rootfs_path"
 
-	install_kernel
+	configure_rootfs
 	install_kernel_modules_service
+}
+
+# Every Atlas image runs these steps on its root file system, so all of them boot and connect the same way.
+configure_rootfs() {
+	install_kernel
 	install_cloud_init_datasource
 	install_guest_network
 	install_metadata_service

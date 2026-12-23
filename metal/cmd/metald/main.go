@@ -18,7 +18,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -135,9 +134,9 @@ func listen(descriptorStore *platform.FileDescriptorStore, name, addr string) (n
 	return descriptorStore.Listen(name, addr)
 }
 
-// transferListenAddress keeps the coordination host and replaces its port. The
+// transferListenAddress returns the coordination host without its port. The
 // snapshot server binds one node address, so a wildcard host is rejected.
-func transferListenAddress(coordinationAddress string, transferPort int) (string, error) {
+func transferListenAddress(coordinationAddress string) (string, error) {
 	host, _, err := net.SplitHostPort(coordinationAddress)
 	if err != nil {
 		return "", fmt.Errorf("parse metald.coordination_listen %q: %w", coordinationAddress, err)
@@ -146,7 +145,7 @@ func transferListenAddress(coordinationAddress string, transferPort int) (string
 	if err != nil || address.IsUnspecified() {
 		return "", fmt.Errorf("metald.coordination_listen needs a node IP address, not %q", coordinationAddress)
 	}
-	return net.JoinHostPort(host, strconv.Itoa(transferPort)), nil
+	return host, nil
 }
 
 func makeDirs(options options) error {
@@ -184,6 +183,8 @@ func connectMesh(options options) (*network.Mesh, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), meshSetupTimeout)
 	defer cancel()
+	// The setup can outlast WatchdogSec on a host with many VMs.
+	go platform.RunWatchdog(ctx)
 	if err := mesh.EnsureHost(ctx); err != nil {
 		return nil, fmt.Errorf("configure Atlas WG Mesh host: %w", err)
 	}
@@ -277,11 +278,11 @@ func adoptConsoles(
 }
 
 func serve(options options, logger *slog.Logger) (serveError error) {
-	tlsConfigurations, err := loadTLS(options.tls)
+	tlsConfigurations, err := loadTLS(options.tls, network.NewMigrationPeers(wireGuardStatePath(options)))
 	if err != nil {
 		return err
 	}
-	transferAddress, err := transferListenAddress(options.coordinationListen, options.migration.transferPort)
+	transferAddress, err := transferListenAddress(options.coordinationListen)
 	if err != nil {
 		return err
 	}
@@ -518,7 +519,7 @@ func serve(options options, logger *slog.Logger) (serveError error) {
 			CertificateFile: options.tls.certificateFile,
 			PrivateKeyFile:  options.tls.privateKeyFile,
 			ListenAddress:   transferAddress,
-			TransferPort:    options.migration.transferPort,
+			Peers:           network.NewMigrationPeers(wireGuardStatePath(options)),
 		}),
 		stores.Images,
 		migrationCapacity,

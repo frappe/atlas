@@ -27,6 +27,12 @@ else
 end
 
 if subdomain and subdomain ~= "" then
+	-- A redirect is the only entry that can override an auto-proxy name.
+	local address = sites:get(subdomain)
+	if address and address:find("^https?://") then
+		return ngx.redirect(address, ngx.HTTP_MOVED_TEMPORARILY)
+	end
+
 	local virtual_machine_address = auto_proxy.get_virtual_machine_address(
 		subdomain,
 		atlas_auto_proxy_address_prefix,
@@ -38,15 +44,11 @@ if subdomain and subdomain ~= "" then
 		return
 	end
 
-	local address = sites:get(subdomain)
 	if not address then
 		return pages.serve("not_found", ngx.HTTP_NOT_FOUND)
 	end
 	if address == "-" then
 		return pages.serve("not_found", ngx.HTTP_SERVICE_UNAVAILABLE)
-	end
-	if address:find("^https?://") then
-		return ngx.redirect(address, ngx.HTTP_MOVED_TEMPORARILY)
 	end
 	ngx.ctx.vm_address = address
 	ngx.var.vm_upstream = "http://site_vm"

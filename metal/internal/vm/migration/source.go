@@ -13,7 +13,14 @@ import (
 type SourceDescription struct {
 	Definition    VirtualMachineDefinition `json:"config"`
 	ObservedState vm.State                 `json:"observed_state"`
+	StreamPort    int                      `json:"stream_port"`
 }
+
+// The host firewall must admit the same ports.
+const (
+	firstStreamPort = 9100
+	streamPortCount = 100
+)
 
 // SourceSnapshot is the source reply to a snapshot request.
 type SourceSnapshot struct {
@@ -119,6 +126,7 @@ func (m *Manager) ExpireSource(ctx context.Context, virtualMachineID string) err
 	}
 
 	record.State = sourceExpired
+	record.StreamPort = 0
 	if err := m.store.writeSource(record); err != nil {
 		return err
 	}
@@ -128,7 +136,7 @@ func (m *Manager) ExpireSource(ctx context.Context, virtualMachineID string) err
 	return nil
 }
 
-// LockSource locks the source and returns the VM definition and observed state.
+// LockSource locks the source, reserves a stream port, and returns the VM definition and observed state.
 // Missing, failed, unknown, or already-migrating VMs are rejected.
 func (m *Manager) LockSource(ctx context.Context, migrationID, virtualMachineID string, allowSleepState bool) (SourceDescription, error) {
 	if !vm.ValidIdentifier(migrationID) || !vm.ValidIdentifier(virtualMachineID) {
@@ -188,10 +196,36 @@ func (m *Manager) LockSource(ctx context.Context, migrationID, virtualMachineID 
 		OriginalDesired:  desired.State,
 		State:            sourceLocked,
 	}
-	if err := m.writeSourceContact(record); err != nil {
+	if err := m.reserveStreamPort(record); err != nil {
 		return SourceDescription{}, err
 	}
 	return m.describeSource(virtualMachineID)
+}
+
+// reserveStreamPort writes a new source record with the first port that no other record holds.
+func (m *Manager) reserveStreamPort(record sourceRecord) error {
+	m.streamPortMutex.Lock()
+	defer m.streamPortMutex.Unlock()
+
+	virtualMachineIDs, err := m.store.listVirtualMachineIDs()
+	if err != nil {
+		return err
+	}
+	used := make(map[int]bool, len(virtualMachineIDs))
+	for _, virtualMachineID := range virtualMachineIDs {
+		// A migration with an unreadable record cannot stream, so it does not block the others.
+		if existing, err := m.store.readSource(virtualMachineID); err == nil {
+			used[existing.StreamPort] = true
+		}
+	}
+
+	for port := firstStreamPort; port < firstStreamPort+streamPortCount; port++ {
+		if !used[port] {
+			record.StreamPort = port
+			return m.writeSourceContact(record)
+		}
+	}
+	return ErrNoFreeStreamPort
 }
 
 // UnlockSource removes snapshots, restores the disk limit, and unlocks the VM.
@@ -563,7 +597,7 @@ func (m *Manager) StartSourceStream(ctx context.Context, migrationID, virtualMac
 	}()
 
 	m.sourceStreamsMutex.Lock()
-	if len(m.sourceStreams) > 0 {
+	if m.sourceStreams[virtualMachineID] != nil {
 		m.sourceStreamsMutex.Unlock()
 		return vm.ErrConflict
 	}
@@ -583,7 +617,7 @@ func (m *Manager) StartSourceStream(ctx context.Context, migrationID, virtualMac
 	if sequence > 1 {
 		base = migrationSnapshotName(migrationID, sequence-1)
 	}
-	server, err := m.disks.StartSnapshotServer(streamContext, virtualMachineID, name, base, resumeToken)
+	server, err := m.disks.StartSnapshotServer(streamContext, virtualMachineID, name, base, resumeToken, record.StreamPort)
 	if err != nil {
 		m.endSourceStream(virtualMachineID, handle)
 		return err
@@ -697,5 +731,6 @@ func (m *Manager) describeSource(virtualMachineID string) (SourceDescription, er
 			Specification:           vm.CloneSpecification(desired.Specification),
 		},
 		ObservedState: observed.State,
+		StreamPort:    source.StreamPort,
 	}, nil
 }

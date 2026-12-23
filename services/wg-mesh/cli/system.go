@@ -1,11 +1,14 @@
 package main
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -136,10 +139,42 @@ func attachHook(interfaceName, program, direction string) error {
 }
 
 func attachProgram(interfaceName, path, direction string) error {
+	return attachPrograms([]programAttachment{{interfaceName: interfaceName, direction: direction, path: path}})
+}
 
-	_ = runCommand("tc", "qdisc", "add", "dev", interfaceName, "clsact")
+type programAttachment struct {
+	interfaceName string
+	direction     string
+	path          string
+}
 
-	return runCommand("tc", "filter", "replace", "dev", interfaceName, direction, "prio", "10", "handle", "1", "bpf", "direct-action", "object-pinned", path)
+// attachPrograms attaches pinned programs in a tc batch.
+func attachPrograms(attachments []programAttachment) error {
+	lines := make([]string, 0, 2*len(attachments))
+	for _, attachment := range attachments {
+		lines = append(lines,
+			"qdisc add dev "+attachment.interfaceName+" clsact",
+			"filter replace dev "+attachment.interfaceName+" "+attachment.direction+" prio 10 handle 1 bpf direct-action object-pinned "+attachment.path)
+	}
+
+	_, failures, err := runTCBatch(lines)
+	if err != nil {
+		return err
+	}
+
+	return attachFailures(attachments, failures)
+}
+
+// attachFailures reports the failed filter lines of an attach batch. clsact may exist already, so its line does not count.
+func attachFailures(attachments []programAttachment, failures map[int]string) error {
+	var attachErrors []error
+	for index, attachment := range attachments {
+		if message, failed := failures[2*index+2]; failed {
+			attachErrors = append(attachErrors, fmt.Errorf("attach %s to %s %s: %s", attachment.path, attachment.interfaceName, attachment.direction, message))
+		}
+	}
+
+	return errors.Join(attachErrors...)
 }
 
 func detachHook(interfaceName, direction string) error {
@@ -147,9 +182,123 @@ func detachHook(interfaceName, direction string) error {
 }
 
 func isHookAttached(interfaceName, direction string) bool {
-	output, err := commandOutput("tc", "filter", "show", "dev", interfaceName, direction)
+	hooks := []programHook{{interfaceName: interfaceName, direction: direction}}
 
-	return err == nil && strings.Contains(output, "handle 0x1")
+	return markAttachedHooks(hooks) == nil && hooks[0].wasAttached
+}
+
+// markAttachedHooks sets wasAttached on each hook that has the mesh filter, in one tc batch.
+func markAttachedHooks(hooks []programHook) error {
+	lines := make([]string, len(hooks))
+	for index, hook := range hooks {
+		lines[index] = "filter show dev " + hook.interfaceName + " " + hook.direction
+	}
+
+	output, failures, err := runTCBatch(lines, "-json")
+	if err != nil {
+		return err
+	}
+
+	return readAttachedHooks(hooks, output, failures)
+}
+
+// readAttachedHooks reads the JSON array that tc prints for each show line that did not fail.
+func readAttachedHooks(hooks []programHook, output string, failures map[int]string) error {
+	decoder := json.NewDecoder(strings.NewReader(output))
+	for index, hook := range hooks {
+		// A missing interface has no hook and prints no array. Other failures can print one.
+		if message, failed := failures[index+1]; failed {
+			if !strings.HasPrefix(message, "Cannot find device") {
+				return fmt.Errorf("show the tc filters of %s %s: %s", hook.interfaceName, hook.direction, message)
+			}
+			continue
+		}
+
+		var filters []struct {
+			Options struct {
+				Handle json.RawMessage `json:"handle"`
+			} `json:"options"`
+		}
+		if err := decoder.Decode(&filters); err != nil {
+			return fmt.Errorf("read the tc filters of %s %s: %w", hook.interfaceName, hook.direction, err)
+		}
+
+		// cls_bpf prints its handle as a hex string.
+		for _, filter := range filters {
+			if string(filter.Options.Handle) == `"0x1"` {
+				hooks[index].wasAttached = true
+			}
+		}
+	}
+
+	return nil
+}
+
+// tcBatchLines bounds one tc process, which keeps a descriptor open for each program it attaches.
+const tcBatchLines = 512
+
+// runTCBatch runs tc in few processes, because each tc start reads every host link. It returns the message of each failed line by number.
+func runTCBatch(lines []string, options ...string) (string, map[int]string, error) {
+	// tc stops the whole batch on these characters without a failed line number.
+	for _, line := range lines {
+		if strings.ContainsAny(line, "\"'#\\") {
+			return "", nil, fmt.Errorf("tc -batch cannot take %q", line)
+		}
+	}
+
+	var output strings.Builder
+	failures := make(map[int]string)
+	for start := 0; start < len(lines); start += tcBatchLines {
+		chunkOutput, chunkFailures, err := runTCProcess(lines[start:min(start+tcBatchLines, len(lines))], options)
+		if err != nil {
+			return "", nil, err
+		}
+
+		output.WriteString(chunkOutput)
+		for number, message := range chunkFailures {
+			failures[start+number] = message
+		}
+	}
+
+	return output.String(), failures, nil
+}
+
+func runTCProcess(lines []string, options []string) (string, map[int]string, error) {
+	command := exec.Command("tc", append(options, "-force", "-batch", "-")...)
+	command.Stdin = strings.NewReader(strings.Join(lines, "\n") + "\n")
+	var output, errorOutput strings.Builder
+	command.Stdout, command.Stderr = &output, &errorOutput
+	runError := command.Run()
+
+	failures := readTCBatchFailures(errorOutput.String())
+
+	// Exit 1 with failed lines is a finished batch. Anything else stopped it early.
+	var exitError *exec.ExitError
+	if runError != nil && !(errors.As(runError, &exitError) && exitError.ExitCode() == 1 && len(failures) > 0) {
+		return "", nil, fmt.Errorf("tc -batch: %w: %s", runError, strings.TrimSpace(errorOutput.String()))
+	}
+
+	return output.String(), failures, nil
+}
+
+// readTCBatchFailures maps each "Command failed -:N" line to the messages tc printed before it.
+func readTCBatchFailures(errorOutput string) map[int]string {
+	failures := make(map[int]string)
+	var messages []string
+	for line := range strings.Lines(errorOutput) {
+		line = strings.TrimSpace(line)
+		text, found := strings.CutPrefix(line, "Command failed -:")
+		number, err := strconv.Atoi(text)
+		if !found || err != nil {
+			messages = append(messages, line)
+			continue
+		}
+
+		failures[number] = strings.Join(messages, "; ")
+		messages = nil
+	}
+
+	return failures
 }
 
 // ignoreMissing hides the error of deleting something that is already gone.

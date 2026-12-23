@@ -41,13 +41,16 @@ func TestFirewallRendersRulesForEachAddressFamily(t *testing.T) {
 	}
 	for _, expected := range []string{
 		":FORWARD DROP [0:0]",
-		"--ctstate RELATED,ESTABLISHED",
+		"-A FORWARD -m conntrack --ctstate ESTABLISHED --ctdir REPLY -j ACCEPT",
 		"-s 203.0.113.0/24 -o tap0 -p tcp -m tcp --dport 8000:9000 -j ACCEPT",
 		"-d 0.0.0.0/0 -i tap0 -p icmp -j ACCEPT",
 	} {
 		if !strings.Contains(ipv4, expected) {
 			t.Errorf("IPv4 table does not contain %q:\n%s", expected, ipv4)
 		}
+	}
+	if strings.Contains(ipv4, "ESTABLISHED -j ACCEPT") {
+		t.Fatalf("IPv4 table lets an open connection skip the rules in both directions:\n%s", ipv4)
 	}
 	if strings.Contains(ipv4, "2001:db8") || strings.Contains(ipv4, "::/0") {
 		t.Fatalf("IPv4 table contains IPv6 rules:\n%s", ipv4)

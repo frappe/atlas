@@ -100,6 +100,14 @@ class IntegrationTestVirtualMachineMigration(IntegrationTestCase):
 				frappe.db.get_value("Virtual Machine", service.migration.virtual_machine, "active_migration")
 			)
 
+	def test_the_next_run_keeps_the_last_contact_with_the_destination(self) -> None:
+		service = self.create_migration()
+		with patch("frappe.db.commit"):
+			self.assertTrue(service.is_expired)
+			service.store_progress({"status": "running", "phase": "copying"})
+		next_run = MigrationService(frappe.get_doc(service.migration.doctype, service.migration.name))
+		self.assertFalse(next_run.is_expired)
+
 	def test_stale_progress_cannot_reopen_a_settled_migration(self) -> None:
 		service = self.create_migration()
 		stale = MigrationService(frappe.get_doc(service.migration.doctype, service.migration.name))

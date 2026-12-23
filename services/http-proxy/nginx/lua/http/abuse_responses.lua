@@ -16,7 +16,7 @@ if status >= 200 and status < 300 then
 	abuse.count("2xx")
 elseif status >= 400 and status < 500 then
 	abuse.count("4xx")
-	if bot_scan.is_scanner_path() and (fetch_site == nil or fetch_site == "none") then
+	if bot_scan.is_scanner_path() and (fetch_site == nil or fetch_site == "cross-site") then
 		abuse.count("bot_scan")
 	end
 elseif status >= 500 and ngx.var.upstream_status == tostring(status) and tonumber(ngx.var.upstream_header_time) then

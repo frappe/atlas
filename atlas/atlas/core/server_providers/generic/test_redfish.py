@@ -35,6 +35,25 @@ class TestRedfishClient(UnitTestCase):
 		self.assertEqual(post.args, ("POST", f"{SYSTEM_URL}/Actions/ComputerSystem.Reset"))
 		self.assertEqual(post.kwargs["json"], {"ResetType": "ForceOff"})
 
+	def test_a_forced_action_prefers_the_forced_reset_type(self) -> None:
+		cases = (
+			(ServerPowerAction.FORCE_STOP, ["GracefulShutdown", "ForceOff"], "ForceOff"),
+			(ServerPowerAction.FORCE_STOP, ["GracefulShutdown"], "GracefulShutdown"),
+			(ServerPowerAction.FORCE_REBOOT, ["GracefulRestart", "ForceRestart"], "ForceRestart"),
+			(ServerPowerAction.FORCE_REBOOT, ["GracefulRestart"], "GracefulRestart"),
+		)
+		for action, allowed, expected in cases:
+			reset = {"target": "/reset", "ResetType@Redfish.AllowableValues": allowed}
+			with (
+				self.subTest(action=action, allowed=allowed),
+				patch(
+					REQUEST, side_effect=[system_response(reset), Mock(status_code=204, content=b"")]
+				) as request,
+			):
+				RedfishClient(SYSTEM_URL, "admin", "secret").set_power_state(action)
+
+				self.assertEqual(request.call_args_list[1].kwargs["json"], {"ResetType": expected})
+
 	def test_set_power_state_reads_the_reset_types_from_the_action_info(self) -> None:
 		reset = {
 			"target": "/redfish/v1/Systems/1/Actions/ComputerSystem.Reset",

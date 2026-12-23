@@ -5,10 +5,12 @@ from contextlib import nullcontext
 from datetime import datetime
 from types import MethodType, SimpleNamespace
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 import frappe
-from frappe.tests import UnitTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
+from atlas.atlas.core.exceptions import AtlasConflictError
 from atlas.atlas.core.server_providers.base import ProviderServer, ServerPowerAction, ServerProvider
 from atlas.atlas.core.server_providers.generic import RedfishError
 from atlas.atlas.core.tls.metal import CERTIFICATE_RENEWAL_WINDOW_DAYS
@@ -17,6 +19,8 @@ from atlas.metal_server.doctype.metal_server.metal_server import (
 	renew_expiring_tls_certificates,
 )
 from atlas.vm.core.metal_client import MetalClientError
+from atlas.vm.core.models import MetalRecordCreateRequest
+from atlas.vm.core.virtual_interface_service import VirtualInterfaceService
 
 
 def _disk(device: str) -> dict:
@@ -136,6 +140,7 @@ class TestServer(UnitTestCase):
 			get=lambda fieldname: tags,
 			_validate_title=Mock(),
 			_validate_cpu_template=Mock(),
+			_validate_externally_managed=Mock(),
 			_set_wireguard_ip_address_if_not_set=Mock(),
 		)
 
@@ -199,9 +204,11 @@ class TestServer(UnitTestCase):
 
 	def test_bmc_power_state_shows_a_failed_read_in_the_form(self) -> None:
 		provider = Mock()
-		provider.read_bmc_power_state.side_effect = RedfishError("status 401")
+		provider.read_power_state.side_effect = RedfishError("status 401")
 		server = SimpleNamespace(
 			name="bmc-failure",
+			status="Running",
+			provider_server_id="server-id",
 			modified="2026-10-15 10:00:00",
 			settings=SimpleNamespace(server_provider_controller=provider),
 			set_onload=Mock(),
@@ -211,11 +218,25 @@ class TestServer(UnitTestCase):
 
 		server.set_onload.assert_called_once_with("bmc_power_error", "status 401")
 
+	def test_power_state_is_not_read_without_a_provider_server(self) -> None:
+		provider = Mock()
+		for change in ({"status": "Pending", "provider_server_id": None}, {"status": "Deleted"}):
+			server = SimpleNamespace(
+				**{"name": "no-host", "modified": None, "provider_server_id": "server-id"} | change,
+				settings=SimpleNamespace(server_provider_controller=provider),
+			)
+			with self.subTest(change):
+				self.assertIsNone(MetalServer.bmc_power_state.fget(server))
+
+		provider.read_power_state.assert_not_called()
+
 	def test_bmc_power_state_is_read_again_after_the_server_is_saved(self) -> None:
 		provider = Mock()
-		provider.read_bmc_power_state.side_effect = ["On", "Off"]
+		provider.read_power_state.side_effect = ["On", "Off"]
 		server = SimpleNamespace(
 			name="bmc-cache",
+			status="Running",
+			provider_server_id="server-id",
 			modified="2026-10-15 10:00:00",
 			settings=SimpleNamespace(server_provider_controller=provider),
 			set_onload=Mock(),
@@ -223,11 +244,11 @@ class TestServer(UnitTestCase):
 
 		self.assertEqual(MetalServer.bmc_power_state.fget(server), "On")
 		self.assertEqual(MetalServer.bmc_power_state.fget(server), "On")
-		self.assertEqual(provider.read_bmc_power_state.call_count, 1)
+		self.assertEqual(provider.read_power_state.call_count, 1)
 
 		server.modified = "2026-10-15 10:05:00"
 		self.assertEqual(MetalServer.bmc_power_state.fget(server), "Off")
-		self.assertEqual(provider.read_bmc_power_state.call_count, 2)
+		self.assertEqual(provider.read_power_state.call_count, 2)
 
 	def test_ensure_provider_server_identifies_the_host_by_name(self) -> None:
 		provider = SimpleNamespace(
@@ -1294,21 +1315,6 @@ class TestServer(UnitTestCase):
 			with self.assertRaises(ValueError):
 				MetalServer.poweroff_server(server)
 
-	def test_archive_server_deletes_the_provider_server(self) -> None:
-		server = self._server(status="Failed")
-
-		with (
-			patch("atlas.metal_server.doctype.metal_server.metal_server.frappe.only_for"),
-			patch("atlas.metal_server.doctype.metal_server.metal_server.is_job_enqueued", return_value=False),
-			patch(
-				"atlas.metal_server.doctype.metal_server.metal_server.frappe.db.exists", return_value=False
-			),
-		):
-			MetalServer.archive_server(server)
-
-		server.settings.server_provider_controller.delete_server.assert_called_once_with("server-id", {})
-		server.db_set.assert_called_once_with({"status": "Deleted", "is_provisioning_completed": 0})
-
 	def test_archive_server_skips_a_deleted_server(self) -> None:
 		server = self._server(status="Deleted")
 
@@ -1330,22 +1336,6 @@ class TestServer(UnitTestCase):
 		):
 			with self.assertRaises(ValueError):
 				MetalServer.archive_server(server)
-
-	def test_archive_server_rejects_a_server_with_a_virtual_machine(self) -> None:
-		server = self._server(status="Running")
-
-		with (
-			patch("atlas.metal_server.doctype.metal_server.metal_server.frappe.only_for"),
-			patch("atlas.metal_server.doctype.metal_server.metal_server.is_job_enqueued", return_value=False),
-			patch(
-				"atlas.metal_server.doctype.metal_server.metal_server.frappe.db.exists", return_value=True
-			) as exists,
-			self.assertRaises(frappe.ValidationError),
-		):
-			MetalServer.archive_server(server)
-
-		exists.assert_called_once_with("Virtual Machine", {"server": SERVER_NAME})
-		server.settings.server_provider_controller.delete_server.assert_not_called()
 
 	@staticmethod
 	def _server(*, status: str) -> SimpleNamespace:
@@ -1410,6 +1400,7 @@ class TestServer(UnitTestCase):
 		server._set_wireguard_ip_address_if_not_set = MethodType(
 			MetalServer._set_wireguard_ip_address_if_not_set, server
 		)
+		server.run_power_action = MethodType(MetalServer.run_power_action, server)
 		server._validate_power_action = MethodType(MetalServer._validate_power_action, server)
 		server._provider_server_id = MethodType(MetalServer._provider_server_id, server)
 		return server
@@ -1499,3 +1490,169 @@ class TestExpiringCertificateRenewal(UnitTestCase):
 			renew_expiring_tls_certificates()
 
 		log_error.assert_called_once()
+
+
+class TestExternallyManagedFlag(IntegrationTestCase):
+	def setUp(self) -> None:
+		self.addCleanup(frappe.db.rollback)
+		self.enterContext(patch.object(MetalServer, "settings", Mock()))
+		self.enterContext(patch.object(MetalServer, "_validate_title"))
+		self.host_name = str(uuid4())
+		frappe.get_doc(
+			doctype="Metal Server",
+			name=self.host_name,
+			title=f"metal-test-{self.host_name[:8]}",
+			status="Running",
+			provider_server_id=f"provider-{self.host_name}",
+			is_cpu_template_disabled=1,
+			wireguard_ip_address="fdab::7",
+		).db_insert()
+
+	def assign_to_a_tenant(self) -> None:
+		server = frappe.get_doc("Metal Server", self.host_name)
+		server.is_externally_managed = 1
+		server.flags.ignore_links = True
+		server.flags.ignore_mandatory = True
+		server.save()
+
+	def test_a_host_with_a_vm_is_refused(self) -> None:
+		frappe.get_doc(
+			doctype="Virtual Machine", name=str(uuid4()), tenant_id=7, server=self.host_name
+		).db_insert()
+
+		with self.assertRaisesRegex(frappe.ValidationError, "every Virtual Machine"):
+			self.assign_to_a_tenant()
+
+	def test_a_host_with_an_incoming_migration_is_refused(self) -> None:
+		frappe.get_doc(
+			doctype="Virtual Machine Migration",
+			name=str(uuid4()),
+			destination_metal_server=self.host_name,
+			status="copying",
+		).db_insert()
+
+		with self.assertRaisesRegex(frappe.ValidationError, "migrates to"):
+			self.assign_to_a_tenant()
+
+	def test_a_host_with_a_virtual_interface_stays_with_its_tenant(self) -> None:
+		self.assign_to_a_tenant()
+		frappe.get_doc(
+			doctype="Virtual Interface", name=str(uuid4()), tenant_id=0, server=self.host_name
+		).db_insert()
+
+		for change in ({"is_externally_managed": 0}, {"managed_by_tenant_id": 7}):
+			server = frappe.get_doc("Metal Server", self.host_name).update(change)
+			server.flags.ignore_links = True
+			server.flags.ignore_mandatory = True
+			with (
+				self.subTest(change),
+				self.assertRaisesRegex(frappe.ValidationError, "every Virtual Interface"),
+			):
+				server.save()
+
+	def test_an_empty_host_is_accepted(self) -> None:
+		self.assign_to_a_tenant()
+
+		self.assertEqual(frappe.db.get_value("Metal Server", self.host_name, "is_externally_managed"), 1)
+
+
+class TestArchiveServer(IntegrationTestCase):
+	"""The archive commits, so each test uses two connections and deletes its rows."""
+
+	def setUp(self) -> None:
+		self.addCleanup(frappe.local.flags.pop, "is_read_committed", None)
+		self.provider = Mock()
+		self.enterContext(
+			patch.object(MetalServer, "settings", Mock(server_provider_controller=self.provider))
+		)
+		self.host_name = str(uuid4())
+		self.addCleanup(self.delete_rows)
+		with self.secondary_connection():
+			self.insert(
+				"Metal Server",
+				self.host_name,
+				title=f"metal-test-{self.host_name[:8]}",
+				status="Running",
+				is_provisioning_completed=1,
+				is_externally_managed=1,
+				managed_by_tenant_id=7,
+				provider_server_id="provider-1",
+				provider_metadata="{}",
+			)
+		self.server: MetalServer = frappe.get_doc("Metal Server", self.host_name)
+
+	def insert(self, doctype: str, name: str, **values: object) -> None:
+		frappe.get_doc(doctype=doctype, name=name, **values).db_insert()
+		frappe.db.commit()  # nosemgrep
+
+	def delete_rows(self) -> None:
+		frappe.db.rollback()
+		for doctype in ("Virtual Machine", "Virtual Interface"):
+			frappe.db.delete(doctype, {"server": self.host_name})
+		frappe.db.delete("Virtual Machine Migration", {"destination_metal_server": self.host_name})
+		frappe.db.delete("Metal Server", {"name": self.host_name})
+		frappe.db.commit()  # nosemgrep
+
+	def host_values(self) -> tuple:
+		frappe.db.rollback()
+		return frappe.db.get_value("Metal Server", self.host_name, ["status", "is_in_maintenance"])
+
+	def test_an_empty_host_is_deleted(self) -> None:
+		self.server.archive_server()
+
+		self.provider.delete_server.assert_called_once_with("provider-1", {})
+		self.assertEqual(self.server.status, "Deleted")
+		self.assertFalse(self.server.is_provisioning_completed)
+
+	def test_a_record_committed_after_the_archive_started_is_seen(self) -> None:
+		# The server read in setUp started the transaction, so a plain read misses these rows.
+		for doctype, values, message in (
+			("Virtual Machine", {"tenant_id": 7, "server": self.host_name}, "every Virtual Machine"),
+			("Virtual Interface", {"tenant_id": 7, "server": self.host_name}, "every Virtual Interface"),
+			(
+				"Virtual Machine Migration",
+				{"destination_metal_server": self.host_name, "status": "copying"},
+				"migrates to",
+			),
+		):
+			frappe.db.rollback()
+			frappe.db.count(doctype)
+			name = str(uuid4())
+			with self.secondary_connection():
+				self.insert(doctype, name, **values)
+
+			with self.subTest(doctype), self.assertRaisesRegex(frappe.ValidationError, message):
+				self.server.archive_server()
+
+			frappe.db.rollback()
+			with self.secondary_connection():
+				frappe.db.delete(doctype, {"name": name})
+				frappe.db.commit()  # nosemgrep
+
+		self.provider.delete_server.assert_not_called()
+		self.assertEqual(self.host_values(), ("Running", 0))
+
+	def test_a_host_takes_nothing_while_the_provider_deletes_it(self) -> None:
+		def create_interface(*_arguments: object) -> None:
+			with (
+				self.secondary_connection(),
+				patch.object(VirtualInterfaceService, "submit", return_value=True),
+				self.assertRaisesRegex(AtlasConflictError, "not ready"),
+			):
+				VirtualInterfaceService.create(self.host_name, 7, MetalRecordCreateRequest())
+			with self.secondary_connection():
+				frappe.db.rollback()
+
+		self.provider.delete_server.side_effect = create_interface
+
+		self.server.archive_server()
+
+		self.provider.delete_server.assert_called_once()
+
+	def test_a_failed_provider_delete_keeps_the_host_in_maintenance(self) -> None:
+		self.provider.delete_server.side_effect = ConnectionError
+
+		with self.assertRaises(ConnectionError):
+			self.server.archive_server()
+
+		self.assertEqual(self.host_values(), ("Running", 1))

@@ -15,6 +15,7 @@ that the controller uses.
 """
 
 import json
+import socket
 import subprocess
 import threading
 import time
@@ -194,6 +195,18 @@ def test_a_map_entry_never_overrides_an_auto_proxy_host():
 
 	assert status == 200
 	assert "upstream=vm-auto" in body
+
+	admin("POST", "/v1/sites/sync", "{}")
+
+
+def test_a_redirect_entry_closes_an_auto_proxy_host():
+	target = "https://central.example.com/site-unavailable?state=closed"
+	set_site(AUTO_PROXY_SUBDOMAINS[0], target)
+
+	for scheme in ("https", "http"):
+		status, _, headers = fetch(AUTO_PROXY_SUBDOMAINS[0], scheme=scheme)
+		assert status == 302, scheme
+		assert f"location: {target}" in headers.lower(), scheme
 
 	admin("POST", "/v1/sites/sync", "{}")
 
@@ -379,6 +392,18 @@ def test_socketio_upgrade():
 	assert "upgrade: websocket" in headers.lower()
 
 
+def abuse_buckets(path: str = "/v1/abuse/buckets") -> list[dict]:
+	"""Read the abuse buckets from the admin socket."""
+	return json.loads(admin("GET", path)[1])
+
+
+def kinds_with(client: str) -> set[str]:
+	"""Return the kinds of events that the buckets hold for the client."""
+	return {
+		kind for bucket in abuse_buckets() for kind, clients in bucket["counts"].items() if client in clients
+	}
+
+
 def test_abuse_events_reach_a_bucket_and_a_block_rejects_the_client():
 	"""OpenResty only counts. The control daemon decides and blocks through the admin socket.
 
@@ -388,13 +413,14 @@ def test_abuse_events_reach_a_bucket_and_a_block_rejects_the_client():
 	assert fetch("acme", "/.env")[0] == 200
 	assert fetch("nope", "/.env")[0] == 404
 	assert fetch("nope", "/.env", extra=["-H", "Sec-Fetch-Site: cross-site"])[0] == 404
+	assert fetch("nope", "/.env", extra=["-H", "Sec-Fetch-Site: none"])[0] == 404
 	time.sleep(21)  # OpenResty writes the bucket of a tick 2 ticks later
 
 	_, buckets = admin("GET", "/v1/abuse/buckets")
 	counts = [bucket["counts"] for bucket in json.loads(buckets)]
 	(client,) = {key for bucket in counts for key in bucket.get("bot_scan", {})}
-	# The site served its own /.env, and a page sent the browser request, so only the first 404 counts as a scan.
-	assert sum(bucket.get("bot_scan", {}).get(client, 0) for bucket in counts) == 1
+	# The site served its own /.env, and a person opened the last one, so only the 2 other 404s count as a scan.
+	assert sum(bucket.get("bot_scan", {}).get(client, 0) for bucket in counts) == 2
 	assert any(client in bucket.get("4xx", {}) for bucket in counts)
 	assert any(client in bucket.get("2xx", {}) for bucket in counts)
 	try:
@@ -406,7 +432,24 @@ def test_abuse_events_reach_a_bucket_and_a_block_rejects_the_client():
 		assert admin("DELETE", f"/v1/blocks/{client}")[0] == 204
 
 	assert "upstream=vm-a" in fetch("acme")[1]
-	assert client not in admin("GET", "/v1/abuse/buckets")[1]
+	# An unblock forgets the events that lead to a block. The 2xx events lead only to a throttle and stay.
+	assert kinds_with(client) == {"2xx"}
+
+
+def test_a_request_without_a_uri_does_not_fail_the_abuse_count():
+	"""nginx answers a malformed request line with 400 before it parses the URI, and the log phase still runs."""
+	ip, _, port = HTTP.partition(":")
+	with socket.create_connection((ip, int(port)), timeout=5) as connection:
+		connection.sendall(b"GET\r\n\r\n")
+		response = b""
+		# nginx runs the log phase before it closes the connection.
+		while chunk := connection.recv(4096):
+			response += chunk
+	assert response.startswith(b"HTTP/1.1 400")
+
+	res = exec_proxy_text("grep", "-ac", "failed to run log_by_lua", "/var/log/nginx/error.log", check=False)
+	assert res.returncode in (0, 1), res.stderr
+	assert res.stdout.strip() == "0", res.stdout
 
 
 def test_a_block_removed_by_a_full_map_forgets_the_events_of_the_client():
@@ -419,9 +462,71 @@ def test_a_block_removed_by_a_full_map_forgets_the_events_of_the_client():
 	assert admin("PUT", "/v1/blocks", json.dumps({client: "bot_scan"}))[0] == 200
 	assert admin("PUT", "/v1/blocks", json.dumps({}))[0] == 200
 
-	assert client not in admin("GET", "/v1/abuse/buckets")[1]
+	assert not kinds_with(client) & {"4xx", "5xx", "bot_scan"}
 	set_site("acme", VM_A)
 	assert fetch("acme")[0] == 200
+
+
+def test_the_abuse_buckets_after_a_tick_hold_only_the_later_ticks():
+	"""The control daemon reads only the ticks after the last one that it checked."""
+	time.sleep(21)  # OpenResty writes a tick entry every 10 seconds
+	ticks = [bucket["tick"] for bucket in abuse_buckets()]
+	assert len(ticks) >= 2
+
+	later = [bucket["tick"] for bucket in abuse_buckets(f"/v1/abuse/buckets?since={ticks[-2]}")]
+	assert later[0] == ticks[-1]
+	assert all(tick > ticks[-2] for tick in later)
+	assert abuse_buckets(f"/v1/abuse/buckets?since={ticks[-1] + 1000}") == []
+	assert admin("GET", "/v1/abuse/buckets?since=abc")[0] == 400
+
+
+def test_a_second_roll_in_one_tick_keeps_the_bucket():
+	"""ngx.timer.at rounds the delay down, so roll() can run twice in one tick. A fake clock forces this."""
+	config = """
+events {}
+http {
+	lua_package_path "/etc/nginx/lua/?.lua;;";
+	lua_shared_dict abuse_blocked 1m;
+	lua_shared_dict abuse_throttled 1m;
+	lua_shared_dict abuse_throttle_limiter 1m;
+	lua_shared_dict abuse_counts 1m;
+	lua_shared_dict abuse_buckets 1m;
+	init_by_lua_block {
+		local abuse = require("abuse")
+		local now = 1000
+		ngx.update_time = function() end
+		ngx.now = function() return now end
+		ngx.timer.at = function() return true end
+		local counts, buckets = ngx.shared.abuse_counts, ngx.shared.abuse_buckets
+		counts:set("98|2xx|client", 1)
+		abuse.roll(false)
+		now = 1009.999
+		abuse.roll(false)
+		counts:set("99|2xx|client", 2)
+		now = 1010
+		abuse.roll(false)
+		io.stderr:write(buckets:get("98|2xx"), "\\n", buckets:get("99|2xx"), "\\n")
+		os.exit(0)
+	}
+}
+"""
+	compose_exec("proxy", "sh", "-c", "mkdir -p /tmp/roll/logs && cat > /tmp/roll/nginx.conf", stdin=config)
+	res = exec_proxy_text(
+		"openresty",
+		"-p",
+		"/tmp/roll",
+		"-e",
+		"stderr",
+		"-c",
+		"/tmp/roll/nginx.conf",
+		"-g",
+		"daemon off; master_process off; pid /tmp/roll/nginx.pid;",
+	)
+
+	assert [json.loads(line) for line in res.stderr.splitlines()] == [
+		{"client": 1},
+		{"client": 2},
+	], res.stderr
 
 
 def test_a_gateway_error_does_not_count_as_a_5xx_of_the_site():
@@ -483,7 +588,7 @@ def test_dead_upstream_serves_the_waking_page_to_a_browser(scheme: str):
 	set_site("dead", "fd00:a71a:5::dead")
 	status, body, headers = fetch("dead", scheme=scheme, extra=["--max-time", "8", "-H", "Accept: text/html"])
 	assert status == 503
-	assert "Your machine is waking up" in body
+	assert "<title>Waking up" in body
 	assert "cache-control: no-store" in headers.lower()
 	assert "x-atlas-waking: 1" in headers.lower()
 

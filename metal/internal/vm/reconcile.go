@@ -46,6 +46,10 @@ func (manager *Manager) Reconcile(ctx context.Context, identifier string) error 
 // RestoreSleepState reconciles VMs whose sleep state is in object storage, so a
 // slow download does not hold a normal VM worker.
 func (manager *Manager) RestoreSleepState(ctx context.Context, identifier string) error {
+	// Skip a VM without remote sleep state before the VM lock, so this loop does not keep the normal reconcile out.
+	if observed, err := manager.store.readObserved(identifier); err == nil && !observed.hasRemoteSleepState() {
+		return nil
+	}
 	return manager.reconcile(ctx, identifier, true)
 }
 
@@ -140,6 +144,8 @@ func (manager *Manager) reconcileRecords(ctx context.Context, desired DesiredRec
 	var err error
 	if desired.State == StateDestroyed {
 		err = manager.reconcileDestroyed(ctx, desired, observed, operationID)
+	} else if desired.Specification.IsInterface() {
+		err = manager.reconcileInterface(ctx, desired, observed, operationID)
 	} else {
 		err = manager.reconcileActive(ctx, desired, observed, operationID)
 	}
@@ -273,6 +279,27 @@ func (manager *Manager) reconcileActive(
 	// A wake whose awake write failed after the restore is recorded here.
 	manager.releaseWake(desired.ID)
 	return nil
+}
+
+// reconcileInterface applies only the network, because an interface has no guest, disk or
+// compute. It runs while its network exists, whatever power state a caller requests.
+func (manager *Manager) reconcileInterface(ctx context.Context, desired DesiredRecord, observed ObservedRecord, operationID string) error {
+	err := manager.runOperation(ctx, desired.ID, &observed, operationID, phaseNetwork, func() error {
+		var ensureError error
+		observed.NetworkInterface, ensureError = manager.network.Ensure(ctx, manager.networkRequest(desired))
+		return ensureError
+	})
+	if err != nil {
+		return err
+	}
+
+	observed.State = StateRunning
+	observed.SleepState = SleepStateAwake
+	observed.Generation = desired.Generation
+	observed.SpecificationGeneration = desired.SpecificationGeneration
+	observed.RestartGeneration = desired.RestartGeneration
+	observed.completeOperation()
+	return manager.store.writeObserved(desired.ID, observed)
 }
 
 // reconcileSavedState applies the desired state when saved state is present.
@@ -649,6 +676,9 @@ func (manager *Manager) reconcileDestroyed(
 	operationID string,
 ) error {
 	machine := runtimeMachine(desired, NetworkInterface{})
+	if desired.Specification.IsInterface() {
+		observed.RuntimeCleanupComplete, observed.StorageCleanupComplete = true, true
+	}
 	steps := []struct {
 		complete *bool
 		phase    string
@@ -657,9 +687,10 @@ func (manager *Manager) reconcileDestroyed(
 		{&observed.RuntimeCleanupComplete, phaseDestroyRuntime, func() error { return manager.runtime.Remove(ctx, machine) }},
 		{&observed.NetworkCleanupComplete, phaseDestroyNetwork, func() error {
 			return manager.network.Release(ctx, NetworkReleaseRequest{
-				VirtualMachineID:  desired.ID,
-				UserID:            desired.UserID,
-				WireGuardMeshIPv6: desired.Specification.Network.WireGuardMeshIPv6,
+				VirtualMachineID:    desired.ID,
+				UserID:              desired.UserID,
+				WireGuardMeshIPv6:   desired.Specification.Network.WireGuardMeshIPv6,
+				HasProcessNamespace: desired.Specification.IsInterface(),
 			})
 		}},
 		{&observed.StorageCleanupComplete, phaseDestroyStorage, func() error { return manager.storage.Release(ctx, desired.ID) }},

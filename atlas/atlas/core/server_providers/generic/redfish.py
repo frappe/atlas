@@ -18,12 +18,14 @@ READ_TIMEOUT_SECONDS = 10
 ACTION_TIMEOUT_SECONDS = 30
 # Large lifecycle logs can exhaust the read budget.
 MAXIMUM_MEMBERS = 1024
-# Atlas sends the first ResetType that the BMC allows. A forced type is only a fallback for a BMC
-# that does not offer the graceful one, never a retry.
+# Atlas sends the first ResetType that the BMC allows. The second type is only a fallback for a BMC
+# that does not offer the first one, never a retry.
 RESET_TYPES = {
 	ServerPowerAction.START: ("On", "ForceOn"),
 	ServerPowerAction.STOP: ("GracefulShutdown", "ForceOff"),
 	ServerPowerAction.REBOOT: ("GracefulRestart", "ForceRestart"),
+	ServerPowerAction.FORCE_STOP: ("ForceOff", "GracefulShutdown"),
+	ServerPowerAction.FORCE_REBOOT: ("ForceRestart", "GracefulRestart"),
 }
 
 

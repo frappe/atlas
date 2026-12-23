@@ -64,7 +64,7 @@ print(name, mesh)  # site-lpc8lqa.example.com fdaa:1:0:2::b
 
 :::
 
-The proxy accepts only configured host prefixes and a canonical lowercase label. The label has at most 10 digits and no leading zero. Values larger than 48 bits and unsupported prefixes do not route. The control daemon reserves matching site keys so a stored route cannot override an auto-proxy name.
+The proxy accepts only configured host prefixes and a canonical lowercase label. The label has at most 10 digits and no leading zero. Values larger than 48 bits and unsupported prefixes do not route. A site-map entry for an auto-proxy name counts only when it is a redirect URL, so a stored route cannot send the name to another VM.
 
 ::: info Static route, live destination
 The name encodes tenant and VM identity, not a host location. WG Mesh finds the VM's current Metal host after a move. An auto-proxy name alone does not grant access through tenant or guest firewall rules.
@@ -126,12 +126,14 @@ The counts move through these steps:
 
 1. OpenResty adds 1 to the count of the client for each event.
 2. Every 10 seconds, one worker moves the counts of the tick before the last one into a bucket for that 10 second tick. No worker counts into that tick any more. A bucket expires after 2 minutes.
-3. Every 65 seconds, the control daemon reads the buckets from `GET /v1/abuse/buckets` on the admin socket. It keeps the last 12 ticks and adds each window of 6 consecutive ticks that it did not check before. The first read checks only its newest window.
+3. Every 65 seconds, the control daemon reads the buckets from `GET /v1/abuse/buckets?since=<tick>` on the admin socket. OpenResty sends only the ticks after `since`, the last tick that the daemon checked. The first read has no `since` and gets all buckets. The daemon keeps the last 12 ticks and adds each window of 6 consecutive ticks that it did not check before. The first read checks only its newest window.
 4. For each client above a block limit in a window, the daemon sends a block to every node of the cluster. For a client above the throttle limit, it calls `PUT /v1/throttles/<client>` on its local OpenResty.
 
 Every node holds the same blocks. Each node keeps its own throttles. [Control daemon abuse protection](control-daemon.md#abuse-protection) explains how a block reaches every node and how to remove it.
 
 When the `abuse_blocked` dictionary is full, a new block removes the least recently used block and OpenResty logs a warning. A cluster snapshot with more blocks than the dictionary holds installs the same way.
+
+The `abuse_counts` and `abuse_buckets` dictionaries have 64 MB each, enough for about 170,000 clients with one kind of event in each tick. When one of them is full, OpenResty removes the least recently used entries and logs a warning. The removed events are lost, so the daemon can miss a client above a limit.
 
 To find and remove a throttle on a node:
 

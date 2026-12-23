@@ -1,6 +1,6 @@
 # Hosts running out of capacity
 
-The hosts of one pool use more than 90% of their memory or storage for 1 hour (High). CPU does not count. A pool is the running hosts, out of maintenance, of one kind (sleepy or regular) and one architecture. Placement puts new VMs and moves only in the same pool, so a full pool fails new VMs even when another pool has room.
+The hosts of one pool use more than 90% of their memory or storage for 1 hour (High). CPU does not count. A pool is the running hosts, out of maintenance and not externally managed, of one kind (sleepy or regular) and one architecture. Placement puts new VMs and moves only in the same pool, so a full pool fails new VMs even when another pool has room.
 
 The alert stays open for 1 day after use drops to 90% or less, so it notifies at most once a day.
 

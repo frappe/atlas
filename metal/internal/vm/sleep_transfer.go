@@ -25,6 +25,11 @@ func (manager *Manager) OffloadSleepArtifacts(ctx context.Context, identifier st
 		return err
 	}
 	defer unlock()
+
+	// A VM without a sleep record has nothing to upload. Skip it before the VM lock, so this loop does not keep the reconcile out.
+	if record, err := manager.readSleepRecord(identifier); err == nil && record == nil {
+		return nil
+	}
 	return manager.offloadSleepArtifacts(ctx, identifier)
 }
 

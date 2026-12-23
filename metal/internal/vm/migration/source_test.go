@@ -3,6 +3,9 @@ package migration
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -285,27 +288,32 @@ func TestStartSourceStreamAppliesDiskLimit(t *testing.T) {
 	}
 }
 
-func TestStartSourceStreamRejectsASecondHostStreamBeforeChangingItsDiskLimit(t *testing.T) {
+func TestStartSourceStreamAllowsOneStreamForEachVirtualMachine(t *testing.T) {
 	migrationManager, machines, _ := newMigrationManager(t)
 	transfer := migrationManager.disks.(*fakeMigrationStorage)
 	transfer.sendHang = true
 	seedSourceVM(t, migrationManager, machines, vm.StateRunning, 1)
 	if err := migrationManager.store.writeSource(sourceRecord{
-		ID: "mig-2", VirtualMachineID: "vm-2", State: sourceLocked, Sequence: 1,
+		ID: "mig-2", VirtualMachineID: "vm-2", State: sourceLocked, Sequence: 1, StreamPort: 9101,
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := migrationManager.StartSourceStream(context.Background(), "mig-1", "vm-1", 1, "", 32); err != nil {
-		t.Fatal(err)
+	for _, identifier := range []string{"1", "2"} {
+		if err := migrationManager.StartSourceStream(t.Context(), "mig-"+identifier, "vm-"+identifier, 1, "", 32); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := migrationManager.StartSourceStream(context.Background(), "mig-2", "vm-2", 1, "", 64); !errors.Is(err, vm.ErrConflict) {
-		t.Fatalf("second stream = %v, want ErrConflict", err)
+	if err := migrationManager.StartSourceStream(t.Context(), "mig-2", "vm-2", 1, "", 64); !errors.Is(err, vm.ErrConflict) {
+		t.Fatalf("second stream of one VM = %v, want ErrConflict", err)
 	}
-	if machines.limitDiskCalls != 1 {
-		t.Fatalf("disk limit calls = %d, want 1", machines.limitDiskCalls)
+	if machines.limitDiskCalls != 2 {
+		t.Fatalf("disk limit calls = %d, want 2", machines.limitDiskCalls)
 	}
-	if err := migrationManager.stopSourceStream(context.Background(), "vm-1"); err != nil {
+	if len(transfer.sendPorts) != 2 || transfer.sendPorts[1] != 9101 {
+		t.Fatalf("stream ports = %v, want the port of each record", transfer.sendPorts)
+	}
+	if err := migrationManager.Shutdown(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -551,6 +559,57 @@ func TestLockSourceIsIdempotentForOneMigration(t *testing.T) {
 	}
 }
 
+func TestLockSourceReservesAStreamPortForEachMigration(t *testing.T) {
+	manager, machines, source := newMigrationManager(t)
+	ctx := t.Context()
+	for index := range streamPortCount + 1 {
+		virtualMachineID := fmt.Sprintf("vm-%d", index)
+		machines.create(virtualMachineID, testSpecification())
+		setObservedState(t, machines, virtualMachineID, vm.StateRunning)
+	}
+
+	ports := make([]int, streamPortCount)
+	var locks sync.WaitGroup
+	for index := range streamPortCount {
+		locks.Go(func() {
+			description, err := manager.LockSource(ctx, fmt.Sprintf("mig-%d", index), fmt.Sprintf("vm-%d", index), false)
+			if err != nil {
+				t.Error(err)
+			}
+			ports[index] = description.StreamPort
+		})
+	}
+	locks.Wait()
+	sorted := slices.Sorted(slices.Values(ports))
+	if sorted[0] != 9100 || sorted[99] != 9199 || len(slices.Compact(sorted)) != 100 {
+		t.Fatalf("ports = %v, want 9100 to 9199 once each", sorted)
+	}
+
+	// A new manager reads the ports from the records, like metald after a restart.
+	manager, err := newManager(machines, source, manager.disks, manager.kernels, ampleCapacity, 0, nil, telemetry.NewRegistry(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeated, err := manager.LockSource(ctx, "mig-7", "vm-7", false)
+	if err != nil || repeated.StreamPort != ports[7] {
+		t.Fatalf("repeat lock = port %d, %v, want port %d", repeated.StreamPort, err, ports[7])
+	}
+	if _, err := manager.LockSource(ctx, "mig-100", "vm-100", false); !errors.Is(err, ErrNoFreeStreamPort) {
+		t.Fatalf("lock without a free port = %v, want ErrNoFreeStreamPort", err)
+	}
+	if manager.IsSourceLocked("vm-100") {
+		t.Fatal("a refused migration locked its VM")
+	}
+
+	if err := manager.UnlockSource(ctx, "mig-7", "vm-7"); err != nil {
+		t.Fatal(err)
+	}
+	description, err := manager.LockSource(ctx, "mig-100", "vm-100", false)
+	if err != nil || description.StreamPort != ports[7] {
+		t.Fatalf("lock after unlock = port %d, %v, want the freed port %d", description.StreamPort, err, ports[7])
+	}
+}
+
 func TestUnlockSourceClearsTheLock(t *testing.T) {
 	migrationManager, machines, _ := newMigrationManager(t)
 	ctx := context.Background()
@@ -586,6 +645,7 @@ func TestExpireSourceReleasesAnIdlePreStopLock(t *testing.T) {
 	manager, machines, _ := newMigrationManager(t)
 	record := expirableSourceRecord(manager, "vm-1")
 	record.TemporaryDiskLimitMiBps = 8
+	record.StreamPort = 9100
 	if err := manager.store.writeSource(record); err != nil {
 		t.Fatal(err)
 	}
@@ -609,6 +669,9 @@ func TestExpireSourceReleasesAnIdlePreStopLock(t *testing.T) {
 	}
 	if stored.State != sourceExpired {
 		t.Fatal("the tombstone must stay on disk")
+	}
+	if stored.StreamPort != 0 {
+		t.Fatal("the tombstone must not hold a stream port")
 	}
 }
 

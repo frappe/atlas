@@ -123,6 +123,7 @@ class AtlasGauges:
 				"status",
 				"is_in_maintenance",
 				"is_sleepy_vm_host",
+				"is_externally_managed",
 				"architecture",
 				"bmc_url",
 			],
@@ -139,6 +140,7 @@ class AtlasGauges:
 				maintenance=str(bool(server.is_in_maintenance)).lower(),
 				architecture=server.architecture or "",
 				sleepy=str(bool(server.is_sleepy_vm_host)).lower(),
+				external=str(bool(server.is_externally_managed)).lower(),
 				bmc=str(has_bmc_driver and bool(server.bmc_url)).lower(),
 			)
 

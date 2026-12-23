@@ -123,6 +123,18 @@ else
 	skip "packages"
 fi
 
+step "time sync"
+# chrony pulls in networkd-dispatcher, which logs an error for each VM link that goes away. timesyncd replaces chrony.
+if ! dpkg-query -W -f='${Status}' systemd-timesyncd 2>/dev/null | grep -q "ok installed"; then
+	export DEBIAN_FRONTEND=noninteractive
+	apt update -qq
+	apt install -y -qq systemd-timesyncd
+fi
+if dpkg-query -W -f='${Status}' networkd-dispatcher 2>/dev/null | grep -q "ok installed"; then
+	DEBIAN_FRONTEND=noninteractive apt remove -y -qq networkd-dispatcher
+fi
+systemctl enable --now systemd-timesyncd.service
+
 
 step "install firecracker and jailer"
 if [ -x /usr/bin/firecracker ] && [ -x /usr/bin/jailer ]; then
@@ -422,12 +434,18 @@ OnUnitActiveSec=30
 WantedBy=timers.target
 EOF
 
-step "enable IP forwarding"
+step "set kernel parameters"
 # A forwarding host ignores router advertisements unless accept_ra is 2, and a
 # gateway VM needs its host to hold the IPv6 default route.
+# A new CPU pin does not move memory. NUMA balancing moves the pages of a VM to
+# the node of its new CPUs. On a host with one node it scans and moves nothing.
 public_interface=$(ip -4 route show default | awk 'NR == 1 { print $5 }')
+numa_nodes=(/sys/devices/system/node/node[0-9]*)
 {
 	printf 'net.ipv4.ip_forward = 1\n'
+	if [ "${#numa_nodes[@]}" -gt 1 ]; then
+		printf 'kernel.numa_balancing = 1\n'
+	fi
 	if [ -n "$public_interface" ]; then
 		printf 'net.ipv6.conf.%s.accept_ra = 2\n' "$public_interface"
 	fi

@@ -8,7 +8,8 @@ import (
 	platform "github.com/frappe/atlas/metal/internal/platform"
 )
 
-// ensureNamespaceBase creates the namespace loopback and guest tap.
+// ensureNamespaceBase creates the namespace loopback and tap0: a TAP for a guest,
+// or a veth to eth0 in the process namespace.
 func ensureNamespaceBase(ctx context.Context, request request) error {
 	namespace := namespaceName(request.VirtualMachineID)
 	if _, err := platform.RunInNetworkNamespace(ctx, namespace, "ip", "link", "set", "lo", "up"); err != nil {
@@ -19,8 +20,7 @@ func ensureNamespaceBase(ctx context.Context, request request) error {
 		return err
 	}
 	if !tapExists {
-		userID, groupID := fmt.Sprint(request.UserID), fmt.Sprint(request.GroupID)
-		if _, err := platform.RunInNetworkNamespace(ctx, namespace, "ip", "tuntap", "add", tapName, "mode", "tap", "user", userID, "group", groupID); err != nil {
+		if err := createTap(ctx, request); err != nil {
 			return err
 		}
 	}
@@ -34,6 +34,22 @@ func ensureNamespaceBase(ctx context.Context, request request) error {
 	// Keep wake packets routable while the guest cannot answer ARP.
 	_, err = platform.RunInNetworkNamespace(ctx, namespace, "ip", "neigh", "replace",
 		guestIPAddress, "lladdr", guestMACAddress, "dev", tapName, "nud", "permanent")
+	return err
+}
+
+func createTap(ctx context.Context, request request) error {
+	namespace := namespaceName(request.VirtualMachineID)
+	if !request.HasProcessNamespace {
+		userID, groupID := fmt.Sprint(request.UserID), fmt.Sprint(request.GroupID)
+		_, err := platform.RunInNetworkNamespace(ctx, namespace, "ip", "tuntap", "add", tapName, "mode", "tap", "user", userID, "group", groupID)
+		return err
+	}
+
+	if err := ensureProcessNamespace(ctx, request.VirtualMachineID); err != nil {
+		return err
+	}
+	_, err := platform.RunInNetworkNamespace(ctx, namespace, "ip", "link", "add", tapName, "type", "veth",
+		"peer", "name", processInterfaceName, "address", guestMACAddress, "netns", processNamespaceName(request.VirtualMachineID))
 	return err
 }
 
@@ -171,12 +187,15 @@ func addressString(value uint32) string {
 
 // networkNamespaceExists reports whether the namespace of one VM is present.
 func networkNamespaceExists(ctx context.Context, virtualMachineID string) (bool, error) {
+	return namespaceExists(ctx, namespaceName(virtualMachineID))
+}
+
+func namespaceExists(ctx context.Context, name string) (bool, error) {
 	output, err := platform.Output(ctx, "ip", "netns", "list")
 	if err != nil {
 		return false, fmt.Errorf("list network namespaces: %w", err)
 	}
 
-	name := namespaceName(virtualMachineID)
 	for _, line := range strings.Split(output, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) > 0 && fields[0] == name {

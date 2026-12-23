@@ -80,7 +80,7 @@ maps = MappingStore(
 route_state = RouteState(maps)
 cluster = ClusterManager(_config.cluster, route_state)
 abuse = AbuseMonitor(proxy, cluster)
-route_state.on_block_deleted = abuse.cancel_block
+route_state.on_block_deleted = abuse.forget_client
 
 
 @asynccontextmanager

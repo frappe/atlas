@@ -11,7 +11,7 @@ This page lists current limitations, experimental features, and planned work in 
 | Placement ignores a host whose capacity sample is older than two minutes. | [Placement](../compute/placement.md) |
 | An uncertain create keeps its draft and capacity reservation until Atlas checks Metal. | [VM request](../start/how-a-vm-request-works.md) |
 | The first packet can be lost during WG Mesh discovery or an idle VM restore. | [WG Mesh](../networking/wg-mesh/index.md), [sleepy VMs](../compute/sleepy-vms.md) |
-| A source host runs one outbound migration stream at a time. | [Metal migration](../compute/migration-engine.md) |
+| A source host runs at most 100 outbound migrations at a time. | [Metal migration](../compute/migration-engine.md) |
 | Proxy route writes need a leader and enough node acknowledgements. | [HTTP proxy](../networking/http-proxy/index.md) |
 | Atlas installs Cargo with a placeholder Central URL. | [Cargo service](../region/cargo.md) |
 | Atlas API tokens have no route scopes, and Atlas has no tenant quotas. | [Security model](../interfaces/security.md#limitations) |

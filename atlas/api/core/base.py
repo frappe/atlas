@@ -135,7 +135,7 @@ class Page[PageItem](PydanticBaseModel):
 	has_more: bool = Field(description="Whether another page follows this page.")
 
 
-def get_owned_document(doctype: str, name: str, label: str | None = None):
+def get_owned_document(doctype: str, name: str, label: str | None = None, *, for_update: bool = False):
 	"""Return one document that the tenant of the request may read, or report that it is absent."""
 	absent = ResourceNotFound(f"The {label or doctype} does not exist.")
 	if not name:
@@ -144,7 +144,7 @@ def get_owned_document(doctype: str, name: str, label: str | None = None):
 	get_current_tenant_id()
 
 	try:
-		document = frappe.get_doc(doctype, name)
+		document = frappe.get_doc(doctype, name, for_update=for_update)
 	except frappe.DoesNotExistError:
 		raise absent from None
 

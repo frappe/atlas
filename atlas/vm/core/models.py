@@ -317,8 +317,23 @@ class FirewallConfiguration:
 		}
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MetalRecordCreateRequest:
+	"""The create values that a Virtual Machine and a Virtual Interface share."""
+
+	is_privileged: bool = False
+	is_termination_protected: bool = False
+	routes: tuple[Route, ...] = DEFAULT_ROUTES
+	private_network_throughput_mibps: int = 0
+	public_network_throughput_mibps: int = 0
+	public_ipv4: str | None = None
+	public_ipv6: str | None = None
+	firewall: FirewallConfiguration = field(default_factory=FirewallConfiguration)
+	tags: dict[str, str] = field(default_factory=dict)
+
+
 @dataclass(frozen=True, slots=True)
-class VirtualMachineCreateRequest:
+class VirtualMachineCreateRequest(MetalRecordCreateRequest):
 	"""Store the validated values for one virtual machine request."""
 
 	virtual_machine_image: str
@@ -326,25 +341,16 @@ class VirtualMachineCreateRequest:
 	memory_mib: int
 	disk_mib: int
 	tenant_id: int
-	is_privileged: bool = False
-	is_termination_protected: bool = False
 	hostname: str = ""
 	ssh_keys: tuple[str, ...] = ()
 	user_data: str = ""
-	routes: tuple[Route, ...] = DEFAULT_ROUTES
 	sleep_after_idle_seconds: int = 0
 	deep_sleep_after_idle_seconds: int = 0
 	coma_after_idle_seconds: int = 0
 	burst: CPUBurst = CPUBurst()
 	disk_throughput_mibps: int = 0
 	disk_iops: int = 0
-	private_network_throughput_mibps: int = 0
-	public_network_throughput_mibps: int = 0
-	public_ipv4: str | None = None
-	public_ipv6: str | None = None
 	metadata: dict[str, str] = field(default_factory=dict)
-	firewall: FirewallConfiguration = field(default_factory=FirewallConfiguration)
-	tags: dict[str, str] = field(default_factory=dict)
 	placement_rules: AffinityRules = field(default_factory=AffinityRules)
 
 	@classmethod

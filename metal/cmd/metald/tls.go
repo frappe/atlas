@@ -5,6 +5,8 @@ import (
 	"crypto/x509"
 	"fmt"
 	"os"
+
+	"github.com/frappe/atlas/metal/internal/network"
 )
 
 type tlsConfigurations struct {
@@ -13,7 +15,7 @@ type tlsConfigurations struct {
 	client       *tls.Config
 }
 
-func loadTLS(options tlsOptions) (tlsConfigurations, error) {
+func loadTLS(options tlsOptions, migrationPeers network.MigrationPeers) (tlsConfigurations, error) {
 	if options.caFile == "" || options.certificateFile == "" || options.privateKeyFile == "" {
 		return tlsConfigurations{}, fmt.Errorf("tls.ca_file, tls.certificate_file, and tls.private_key_file are required")
 	}
@@ -55,6 +57,7 @@ func loadTLS(options tlsOptions) (tlsConfigurations, error) {
 	coordination := base.Clone()
 	coordination.ClientAuth = tls.RequireAndVerifyClientCert
 	coordination.ClientCAs = certificateAuthorities
+	coordination = migrationPeers.ServerTLS(coordination)
 
 	client := base.Clone()
 	client.RootCAs = certificateAuthorities
