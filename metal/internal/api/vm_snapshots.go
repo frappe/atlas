@@ -154,6 +154,32 @@ func (s *Server) createVirtualMachineSnapshot(c *echo.Context) error {
 	return c.JSON(http.StatusCreated, response)
 }
 
+// @Summary	Prune superseded backup bookmarks
+// @Description	Remove owned backup bookmarks older than the confirmed base bookmark on one virtual machine.
+// @ID			pruneVirtualMachineBackupBookmarks
+// @Tags		Snapshots
+// @Param		id		path		string	true	"Virtual machine identifier"
+// @Param		keep	query		string	true	"Confirmed base bookmark to keep"
+// @Success	204		"No content"
+// @Failure	400		{object}	errorResponse
+// @Failure	401		{object}	errorResponse
+// @Failure	500		{object}	errorResponse
+// @Router		/v1/vms/{id}/backup-bookmarks [delete]
+func (s *Server) pruneVirtualMachineBackupBookmarks(c *echo.Context) error {
+	identifier, err := virtualMachineID(c)
+	if err != nil {
+		return err
+	}
+	keep := c.QueryParam("keep")
+	if !storage.ValidBackupBookmark(keep) {
+		return badRequest("invalid keep bookmark name")
+	}
+	if err := s.snapshotStore.PruneBackupBookmarks(c.Request().Context(), identifier, keep); err != nil {
+		return err
+	}
+	return c.NoContent(http.StatusNoContent)
+}
+
 // @Summary	Start an image staging snapshot upload
 // @Description	Start asynchronous multipart uploads for the staged root file system and kernel.
 // @ID			uploadSnapshot

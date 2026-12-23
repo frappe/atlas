@@ -293,11 +293,14 @@ func (manager *fakeVirtualMachineManager) ConnectSSH(context.Context, string, st
 }
 
 type fakeRuntimeServices struct {
-	policies   []vm.Image
-	privileged []string
-	unicast    bool
-	peerSyncs  int
-	snapshots  map[string]storage.StagedSnapshot
+	policies         []vm.Image
+	privileged       []string
+	unicast          bool
+	peerSyncs        int
+	snapshots        map[string]storage.StagedSnapshot
+	prunedVM         string
+	prunedKeep       string
+	pruneBookmarkErr error
 
 	gatewayRoutes []vm.Route
 }
@@ -370,6 +373,12 @@ func (services *fakeRuntimeServices) UploadStatus(
 func (services *fakeRuntimeServices) DeleteSnapshot(_ context.Context, snapshotID string) error {
 	delete(services.snapshots, snapshotID)
 	return nil
+}
+
+func (services *fakeRuntimeServices) PruneBackupBookmarks(_ context.Context, virtualMachineID, keepBookmark string) error {
+	services.prunedVM = virtualMachineID
+	services.prunedKeep = keepBookmark
+	return services.pruneBookmarkErr
 }
 
 func (services *fakeRuntimeServices) SetImagePolicies(_ context.Context, images []vm.Image) error {
@@ -1449,5 +1458,19 @@ func TestCreateSnapshotHandlesRawZFSStreamAndValidationErrors(t *testing.T) {
 	missingResp := do(t, server, http.MethodPost, "/v1/vms/vm1/snapshots", `{"format":"zfs-stream","base_bookmark":"atlas-backup-gone"}`, http.StatusConflict)
 	if !strings.Contains(missingResp.Body.String(), `"code":"base_bookmark_missing"`) {
 		t.Fatalf("missing bookmark body = %s", missingResp.Body.String())
+	}
+}
+
+func TestPruneBackupBookmarksValidatesKeepAndCallsStore(t *testing.T) {
+	services := newFakeRuntimeServices()
+	manager := &fakeVirtualMachineManager{virtualMachines: map[string]*fakeVM{}, services: services}
+	server := newServerWithServices(t, manager, services, &fakeWireGuardManager{})
+
+	do(t, server, http.MethodDelete, "/v1/vms/vm1/backup-bookmarks", "", http.StatusBadRequest)
+	do(t, server, http.MethodDelete, "/v1/vms/vm1/backup-bookmarks?keep=not-owned", "", http.StatusBadRequest)
+
+	do(t, server, http.MethodDelete, "/v1/vms/vm1/backup-bookmarks?keep=atlas-backup-snap-2", "", http.StatusNoContent)
+	if services.prunedVM != "vm1" || services.prunedKeep != "atlas-backup-snap-2" {
+		t.Fatalf("pruned = (%q, %q)", services.prunedVM, services.prunedKeep)
 	}
 }
