@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/frappe/atlas/metal/internal/vm"
@@ -12,6 +13,12 @@ import (
 const backupBookmarkPrefix = "atlas-backup-"
 
 var backupBookmarkPattern = regexp.MustCompile(`^atlas-backup-[A-Za-z0-9_-]{1,64}$`)
+
+type backupBookmarkEntry struct {
+	name      string
+	fullName  string
+	createTXG uint64
+}
 
 // ValidBackupBookmark reports whether name is an Atlas-owned backup bookmark.
 func ValidBackupBookmark(name string) bool {
@@ -85,4 +92,49 @@ func isMissingZFSError(err error) bool {
 	}
 	message := strings.ToLower(err.Error())
 	return strings.Contains(message, "does not exist") || strings.Contains(message, "could not find")
+}
+
+// parseOwnedBackupBookmarks extracts Atlas-owned bookmarks and their creation TXGs.
+func parseOwnedBackupBookmarks(dataset, output string) ([]backupBookmarkEntry, error) {
+	prefix := dataset + "#"
+	var entries []backupBookmarkEntry
+
+	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			return nil, fmt.Errorf("parse backup bookmark list: unexpected line %q", line)
+		}
+		if !strings.HasPrefix(fields[0], prefix) {
+			continue
+		}
+		name := strings.TrimPrefix(fields[0], prefix)
+		if !ValidBackupBookmark(name) {
+			continue
+		}
+		createTXG, err := strconv.ParseUint(fields[1], 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("parse backup bookmark %s createtxg: %w", name, err)
+		}
+		entries = append(entries, backupBookmarkEntry{
+			name:      name,
+			fullName:  fields[0],
+			createTXG: createTXG,
+		})
+	}
+
+	return entries, nil
+}
+
+// findBookmarkCreateTXG returns the creation TXG of target when present.
+func findBookmarkCreateTXG(entries []backupBookmarkEntry, target string) (uint64, bool) {
+	for _, entry := range entries {
+		if entry.name == target {
+			return entry.createTXG, true
+		}
+	}
+	return 0, false
 }
