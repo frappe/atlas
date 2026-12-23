@@ -36,6 +36,7 @@ type SnapshotStore interface {
 	StartUpload(ctx context.Context, snapshotID string, request storage.SnapshotUploadRequest) error
 	UploadStatus(ctx context.Context, snapshotID string) (storage.SnapshotUploadStatus, error)
 	DeleteSnapshot(ctx context.Context, snapshotID string) error
+	PruneBackupBookmarks(ctx context.Context, virtualMachineID, keepBookmark string) error
 }
 
 // HostService synchronizes controller-owned host state and reports capacity.
