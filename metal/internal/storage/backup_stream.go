@@ -25,6 +25,67 @@ func ValidBackupBookmark(name string) bool {
 	return backupBookmarkPattern.MatchString(name)
 }
 
+// PruneBackupBookmarks removes Atlas-owned backup bookmarks on a VM dataset
+// that are strictly older than keepBookmark and not held by an active send.
+func (store *SnapshotStore) PruneBackupBookmarks(ctx context.Context, virtualMachineID, keepBookmark string) error {
+	if !vm.ValidIdentifier(virtualMachineID) {
+		return fmt.Errorf("%w: invalid virtual machine identifier %q", ErrInvalidSnapshot, virtualMachineID)
+	}
+	if !ValidBackupBookmark(keepBookmark) {
+		return fmt.Errorf("%w: invalid keep bookmark %q", ErrInvalidSnapshot, keepBookmark)
+	}
+
+	lock := store.bookmarkLock(virtualMachineID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	dataset := store.pool.virtualMachineDataset(virtualMachineID)
+	output, err := store.runner.Output(
+		ctx,
+		"zfs",
+		"list",
+		"-Hp",
+		"-r",
+		"-d",
+		"1",
+		"-t",
+		"bookmark",
+		"-o",
+		"name,createtxg",
+		dataset,
+	)
+	if err != nil {
+		if isMissingZFSError(err) {
+			return nil
+		}
+		return fmt.Errorf("list backup bookmarks for %s: %w", virtualMachineID, err)
+	}
+
+	entries, err := parseOwnedBackupBookmarks(dataset, output)
+	if err != nil {
+		return err
+	}
+
+	keepTXG, keepFound := findBookmarkCreateTXG(entries, keepBookmark)
+	if !keepFound {
+		return nil
+	}
+
+	for _, entry := range entries {
+		if entry.name == keepBookmark || entry.createTXG >= keepTXG {
+			continue
+		}
+		if store.isBackupBookmarkHeld(entry.fullName) {
+			continue
+		}
+		if err := store.destroyBookmarkIfPresent(ctx, entry.fullName); err != nil {
+			return fmt.Errorf("remove backup bookmark %s: %w", entry.fullName, err)
+		}
+	}
+
+	return nil
+}
+
 // backupBookmarkName builds and validates the bookmark name for one snapshot.
 func backupBookmarkName(snapshotID string) (string, error) {
 	name := backupBookmarkPrefix + snapshotID
