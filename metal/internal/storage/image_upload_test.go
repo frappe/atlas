@@ -12,6 +12,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -334,4 +336,93 @@ func waitForUploadTerminalStatus(t *testing.T, store *SnapshotStore, snapshotID 
 	}
 	t.Fatalf("timed out waiting for upload %s to finish", snapshotID)
 	return SnapshotUploadStatus{}
+}
+
+func TestStartUploadZFSStreamFailsWhenSenderExitsNonZeroAfterData(t *testing.T) {
+	directory := t.TempDir()
+	payloadPath := filepath.Join(directory, "partial.bin")
+	payload := bytes.Repeat([]byte("truncated-zfs-stream-"), 2048)
+	if err := os.WriteFile(payloadPath, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	installFakeZFSCommand(t, `#!/bin/sh
+if [ "$1" = "send" ]; then
+	cat `+strconv.Quote(payloadPath)+`
+	echo "cannot send 'test/vms/vm-1@snap-trunc': I/O error" >&2
+	exit 1
+fi
+`)
+
+	store, _ := zfsStreamUploadFixture(t, "snap-trunc", "", int64(len(payload)), 512)
+	recorder := newPartRecorder()
+	request := SnapshotUploadRequest{
+		Rootfs: SnapshotArtifactUpload{
+			PartSizeBytes: minimumPartSizeBytes,
+			UploadID:      "upload-trunc",
+			Parts:         partsFor(recorder.server(t), 1),
+		},
+	}
+
+	if err := store.StartUpload(t.Context(), "snap-trunc", request); err != nil {
+		t.Fatalf("StartUpload failed: %v", err)
+	}
+	status := waitForUploadTerminalStatus(t, store, "snap-trunc")
+	if err := store.Shutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if status.State != UploadStateFailed {
+		t.Fatalf("state = %q, want %q", status.State, UploadStateFailed)
+	}
+	if !strings.Contains(status.Error, "I/O error") {
+		t.Fatalf("error = %q, want zfs send stderr", status.Error)
+	}
+}
+
+func TestUploadZFSStreamFailsWhenSourceDisappearsOrStreamEmpty(t *testing.T) {
+	t.Run("disappearing source", func(t *testing.T) {
+		directory := t.TempDir()
+		pidFile := filepath.Join(directory, "send.pid")
+		installFakeZFSCommand(t, `#!/bin/sh
+if [ "$1" = "send" ]; then
+	echo $$ > `+strconv.Quote(pidFile)+`
+	echo "cannot open 'test/vms/vm-1@snap-gone': dataset does not exist" >&2
+	exit 1
+fi
+`)
+
+		store, metadata := zfsStreamUploadFixture(t, "snap-gone", "", 4096, 512)
+		recorder := newPartRecorder()
+		request := SnapshotArtifactUpload{
+			PartSizeBytes: 64 << 10,
+			UploadID:      "upload-gone",
+			Parts:         partsFor(recorder.server(t), 1),
+		}
+
+		var uploaded atomic.Int64
+		_, err := store.uploadZFSStreamArtifact(t.Context(), "snap-gone", metadata, request, &uploaded)
+		if err == nil || !strings.Contains(err.Error(), "does not exist") {
+			t.Fatalf("error = %v, want missing dataset stderr", err)
+		}
+		assertProcessReaped(t, readProcessID(t, pidFile))
+	})
+
+	t.Run("empty zero-exit stream", func(t *testing.T) {
+		installFakeZFSCommand(t, `#!/bin/sh
+exit 0
+`)
+
+		store, metadata := zfsStreamUploadFixture(t, "snap-empty", "", 4096, 512)
+		recorder := newPartRecorder()
+		request := SnapshotArtifactUpload{
+			PartSizeBytes: 64 << 10,
+			UploadID:      "upload-empty",
+			Parts:         partsFor(recorder.server(t), 1),
+		}
+
+		var uploaded atomic.Int64
+		_, err := store.uploadZFSStreamArtifact(t.Context(), "snap-empty", metadata, request, &uploaded)
+		if err == nil || !strings.Contains(err.Error(), "empty ZFS send stream") {
+			t.Fatalf("error = %v, want empty ZFS send stream", err)
+		}
+	})
 }
