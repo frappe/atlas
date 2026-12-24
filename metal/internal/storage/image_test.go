@@ -6,16 +6,17 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/frappe/atlas/metal/internal/vm"
-
 	"github.com/frappe/atlas/metal/internal/telemetry"
+	"github.com/frappe/atlas/metal/internal/vm"
 )
 
 func TestEnsureImageRejectsDifferentContentForReference(t *testing.T) {
@@ -124,4 +125,35 @@ func TestStoreKernelKeepsOnlyAMatchingKernel(t *testing.T) {
 	if err != nil || !bytes.Equal(stored, kernel) {
 		t.Fatalf("stored kernel = %q, %v", stored, err)
 	}
+}
+
+type statefulZFSOptions struct {
+	existingDatasets []string
+	failRecvCall     int
+	failSnapshot     bool
+}
+
+type statefulZFSFixture struct {
+	logFile  string
+	stateDir string
+	recvDir  string
+}
+
+func (fixture statefulZFSFixture) datasetExists(dataset string) bool {
+	_, err := os.Stat(filepath.Join(fixture.stateDir, strings.ReplaceAll(dataset, "/", "_")))
+	return err == nil
+}
+
+func (fixture statefulZFSFixture) receivedPayload(t *testing.T, callNumber int) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(fixture.recvDir, fmt.Sprintf("recv-%d", callNumber)))
+	if err != nil {
+		t.Fatalf("read received payload %d: %v", callNumber, err)
+	}
+	return data
+}
+
+func sha256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
