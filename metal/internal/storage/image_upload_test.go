@@ -523,3 +523,70 @@ fi
 		t.Fatalf("ETag = %q, want etag-1 from fresh upload", second.Parts[0].ETag)
 	}
 }
+
+func TestStartUploadZFSStreamRetriesAfterSignedURLExpiry(t *testing.T) {
+	directory := t.TempDir()
+	payloadPath := filepath.Join(directory, "stream.bin")
+	payload := bytes.Repeat([]byte("signed-url-expiry-"), 4096)
+	if err := os.WriteFile(payloadPath, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	expectedDigest := sha256.Sum256(payload)
+	installFakeZFSCommand(t, `#!/bin/sh
+if [ "$1" = "send" ]; then
+	exec cat `+strconv.Quote(payloadPath)+`
+fi
+`)
+
+	const kernelSizeBytes = 1024
+	store, _ := zfsStreamUploadFixture(t, "snap-expiry", "", int64(len(payload)), kernelSizeBytes)
+	recorder := newPartRecorder()
+	recorder.failPart, recorder.failTimes, recorder.failCode = 1, 1, http.StatusForbidden
+	server := recorder.server(t)
+
+	expiredRequest := SnapshotUploadRequest{
+		Rootfs: SnapshotArtifactUpload{
+			PartSizeBytes: minimumPartSizeBytes,
+			UploadID:      "upload-expired",
+			Parts:         partsFor(server, 1),
+		},
+	}
+	if err := store.StartUpload(t.Context(), "snap-expiry", expiredRequest); err != nil {
+		t.Fatal(err)
+	}
+	failedStatus := waitForUploadTerminalStatus(t, store, "snap-expiry")
+	if failedStatus.State != UploadStateFailed {
+		t.Fatalf("first upload state = %q, want %q", failedStatus.State, UploadStateFailed)
+	}
+
+	freshRequest := SnapshotUploadRequest{
+		Rootfs: SnapshotArtifactUpload{
+			PartSizeBytes: minimumPartSizeBytes,
+			UploadID:      "upload-fresh",
+			Parts:         partsFor(server, 1),
+		},
+	}
+	if err := store.StartUpload(t.Context(), "snap-expiry", freshRequest); err != nil {
+		t.Fatal(err)
+	}
+	completedStatus := waitForUploadTerminalStatus(t, store, "snap-expiry")
+	if err := store.Shutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if completedStatus.State != UploadStateCompleted {
+		t.Fatalf("retry state = %q, want %q (error: %s)", completedStatus.State, UploadStateCompleted, completedStatus.Error)
+	}
+	if completedStatus.Result.Rootfs.SHA256 != hex.EncodeToString(expectedDigest[:]) {
+		t.Fatalf("SHA256 = %s, want %s", completedStatus.Result.Rootfs.SHA256, hex.EncodeToString(expectedDigest[:]))
+	}
+	if wantTotal := int64(len(payload) + kernelSizeBytes); completedStatus.TotalBytes != wantTotal || completedStatus.UploadedBytes != wantTotal {
+		t.Fatalf("progress = %d/%d, want %d/%d", completedStatus.UploadedBytes, completedStatus.TotalBytes, wantTotal, wantTotal)
+	}
+
+	recorder.mu.Lock()
+	attempts := recorder.attempts[1]
+	recorder.mu.Unlock()
+	if attempts != 2 {
+		t.Fatalf("attempts = %d, want 2", attempts)
+	}
+}
