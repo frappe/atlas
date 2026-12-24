@@ -544,6 +544,22 @@ def test_a_gateway_error_does_not_count_as_a_5xx_of_the_site():
 	assert not any(bucket.get("5xx") for bucket in counts)
 
 
+def test_a_request_that_the_client_closes_does_not_count_as_a_4xx():
+	"""nginx logs 499 when the client closes a request. A browser closes many of them when the user reloads a page."""
+	set_site("silent", VM_BAD)
+	time.sleep(10 - time.time() % 10 + 1)  # A new tick holds only the requests of this test
+	tick = int(time.time() // 10)
+	assert fetch_rc("silent", extra=["--max-time", "1"]) == 28
+	assert fetch("nope")[0] == 404
+	assert int(time.time() // 10) == tick
+	time.sleep((tick + 3) * 10 + 1 - time.time())  # OpenResty writes the bucket of a tick 2 ticks later
+
+	log = exec_proxy_text("grep", f'"host":"silent.{ZONE}"', "/var/log/nginx/access.log").stdout
+	assert '"status":"499"' in log.splitlines()[-1]
+	(counts,) = [bucket["counts"] for bucket in abuse_buckets() if bucket["tick"] == tick]
+	assert sum(counts.get("4xx", {}).values()) == 1
+
+
 def test_a_throttled_client_is_delayed_and_then_refused_past_the_burst():
 	"""The leaky bucket admits 20 requests a second with a burst of 40, so 80 parallel requests see a 429."""
 	set_site("acme", VM_A)
