@@ -444,6 +444,50 @@ fi
 	assertProcessReaped(t, readProcessID(t, pidFile))
 }
 
+func TestZFSRecvDestinationPreOpenRetryDoesNotDestroyParentDataset(t *testing.T) {
+	directory := t.TempDir()
+	logFile := filepath.Join(directory, "commands.log")
+	installFakeZFSCommand(t, `#!/bin/sh
+echo "$*" >> `+strconv.Quote(logFile)+`
+if [ "$1" = "recv" ]; then
+	exec cat > /dev/null
+fi
+`)
+
+	content := bytes.Repeat([]byte("differential-child"), 256)
+	digest := sha256.Sum256(content)
+	compressed := encodeStreamingZstd(t, content)
+
+	var attempt atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if attempt.Add(1) == 1 {
+			response.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		response.Header().Set("Content-Length", strconv.Itoa(len(compressed)))
+		_, _ = response.Write(compressed)
+	}))
+	defer server.Close()
+
+	destination := &zfsRecvDestination{dataset: "metal/images/diff-retry", destroyOnDiscard: true}
+	err := downloadOnce(t.Context(), server.Client(), []string{server.URL}, hex.EncodeToString(digest[:]), destination, true)
+	if !errors.Is(err, errRetryableDownload) {
+		t.Fatalf("first attempt error = %v, want errRetryableDownload", err)
+	}
+	destination.discard()
+	if _, statErr := os.Stat(logFile); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("pre-open discard unexpectedly ran zfs: %v", statErr)
+	}
+
+	if err := downloadOnce(t.Context(), server.Client(), []string{server.URL}, hex.EncodeToString(digest[:]), destination, true); err != nil {
+		t.Fatalf("second attempt failed: %v", err)
+	}
+	commands := commandLog(t, logFile)
+	if !slices.Equal(commands, []string{"recv metal/images/diff-retry"}) {
+		t.Fatalf("commands = %v, want [recv metal/images/diff-retry]", commands)
+	}
+}
+
 func TestLimitedBufferCapsOutput(t *testing.T) {
 	limited := &limitedBuffer{limit: maxCommandStderrBytes}
 	payload := bytes.Repeat([]byte("x"), maxCommandStderrBytes*2)
