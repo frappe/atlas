@@ -250,3 +250,53 @@ func sha256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
+
+func TestEnsureImageRawCacheHitWithLegacyAndExplicitFormat(t *testing.T) {
+	fixture := installStatefulFakeZFS(t, statefulZFSOptions{
+		existingDatasets: []string{"metal/images/ubuntu"},
+	})
+	imageStore := NewStores(t.Context(), "metal", t.TempDir(), nil, telemetry.NewRegistry(nil)).Images
+	kernel := []byte("vmlinux-raw")
+	kernelSHA := sha256Hex(kernel)
+	rootfsSHA := strings.Repeat("a", 64)
+	if err := imageStore.StoreKernel(kernelSHA, bytes.NewReader(kernel)); err != nil {
+		t.Fatal(err)
+	}
+	// Write a legacy manifest without the "format" field.
+	legacyManifest := imageManifest{RootfsSHA256: rootfsSHA, KernelSHA256: kernelSHA, Architecture: runtime.GOARCH}
+	if err := imageStore.saveImageManifest("ubuntu", legacyManifest); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, format := range []string{"", vm.ImageFormatRaw} {
+		err := imageStore.ensureImage(t.Context(), "ubuntu", vm.Image{
+			Format:       format,
+			RootfsURL:    "https://unused.example/rootfs",
+			RootfsSHA256: rootfsSHA,
+			KernelURL:    "https://unused.example/kernel",
+			KernelSHA256: kernelSHA,
+			Architecture: runtime.GOARCH,
+		})
+		if err != nil {
+			t.Fatalf("format %q failed cache hit: %v", format, err)
+		}
+	}
+
+	// Verify a stored manifest with explicit "format": "raw" normalizes to "" on load.
+	rawManifestJSON := fmt.Sprintf(`{"format":"raw","rootfs_sha256":%q,"kernel_sha256":%q,"architecture":%q}`, rootfsSHA, kernelSHA, runtime.GOARCH)
+	if err := os.WriteFile(imageStore.manifestFile("ubuntu"), []byte(rawManifestJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, found, err := imageStore.loadImageManifest("ubuntu")
+	if err != nil || !found {
+		t.Fatalf("loadImageManifest = (%+v, %v, %v)", loaded, found, err)
+	}
+	if loaded.Format != "" {
+		t.Fatalf("loaded.Format = %q, want empty string", loaded.Format)
+	}
+	for _, cmd := range commandLog(t, fixture.logFile) {
+		if strings.HasPrefix(cmd, "recv ") || strings.HasPrefix(cmd, "create ") || strings.HasPrefix(cmd, "snapshot ") {
+			t.Fatalf("unexpected mutating zfs command on cache hit: %q", cmd)
+		}
+	}
+}
