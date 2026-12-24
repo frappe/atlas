@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -256,4 +257,71 @@ func TestDownloadStreamRejectsEmptyUnknownLengthStream(t *testing.T) {
 	if !errors.Is(err, ErrImageIntegrity) {
 		t.Fatalf("error = %v, want ErrImageIntegrity", err)
 	}
+}
+
+func TestZFSRecvDestinationStreamsZstdWithoutContentSize(t *testing.T) {
+	directory := t.TempDir()
+	logFile := filepath.Join(directory, "commands.log")
+	captureFile := filepath.Join(directory, "received.bin")
+	installFakeZFSCommand(t, `#!/bin/sh
+echo "$*" >> `+strconv.Quote(logFile)+`
+if [ "$1" = "recv" ]; then
+	exec cat > `+strconv.Quote(captureFile)+`
+fi
+`)
+
+	content := bytes.Repeat([]byte("zfs-send-stream-data"), 512)
+	digest := sha256.Sum256(content)
+	server := serveArtifact(t, encodeStreamingZstd(t, content))
+
+	destination := &zfsRecvDestination{dataset: "metal/images/stream-ok", destroyOnDiscard: true}
+	if err := downloadStream(t.Context(), server.Client(), server.URL+"?signature=secret", hex.EncodeToString(digest[:]), destination); err != nil {
+		t.Fatalf("downloadStream failed: %v", err)
+	}
+
+	commands := commandLog(t, logFile)
+	if !slices.Equal(commands, []string{"recv metal/images/stream-ok"}) {
+		t.Fatalf("commands = %v, want [recv metal/images/stream-ok]", commands)
+	}
+	received, err := os.ReadFile(captureFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(received, content) {
+		t.Fatalf("received %d bytes, want %d matching bytes", len(received), len(content))
+	}
+}
+
+func TestZFSRecvDestinationDigestMismatchDestroysDatasetAndRedactsURL(t *testing.T) {
+	directory := t.TempDir()
+	logFile := filepath.Join(directory, "commands.log")
+	pidFile := filepath.Join(directory, "recv.pid")
+	installFakeZFSCommand(t, `#!/bin/sh
+echo "$*" >> `+strconv.Quote(logFile)+`
+if [ "$1" = "recv" ]; then
+	echo $$ > `+strconv.Quote(pidFile)+`
+	exec cat > /dev/null
+fi
+`)
+
+	// Exceed the kernel pipe buffer so fake zfs recv must start draining stdin
+	// (after writing logFile and pidFile) before copyInFullBuffers returns.
+	content := bytes.Repeat([]byte("zfs-stream-payload"), 16384)
+	server := serveArtifact(t, encodeStreamingZstd(t, content))
+
+	destination := &zfsRecvDestination{dataset: "metal/images/bad-digest", destroyOnDiscard: true}
+	err := downloadStream(t.Context(), server.Client(), server.URL+"?signature=topsecret", strings.Repeat("0", 64), destination)
+	if !errors.Is(err, ErrImageIntegrity) {
+		t.Fatalf("error = %v, want ErrImageIntegrity", err)
+	}
+	if strings.Contains(err.Error(), "topsecret") {
+		t.Fatalf("error leaked signed URL query: %v", err)
+	}
+
+	commands := commandLog(t, logFile)
+	want := []string{"recv metal/images/bad-digest", "destroy -r metal/images/bad-digest"}
+	if !slices.Equal(commands, want) {
+		t.Fatalf("commands = %v, want %v", commands, want)
+	}
+	assertProcessReaped(t, readProcessID(t, pidFile))
 }
