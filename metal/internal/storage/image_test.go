@@ -153,6 +153,99 @@ func (fixture statefulZFSFixture) receivedPayload(t *testing.T, callNumber int) 
 	return data
 }
 
+func installStatefulFakeZFS(t *testing.T, options statefulZFSOptions) statefulZFSFixture {
+	t.Helper()
+	directory := t.TempDir()
+	logFile := filepath.Join(directory, "commands.log")
+	stateDir := filepath.Join(directory, "datasets")
+	recvDir := filepath.Join(directory, "recv")
+	countFile := filepath.Join(directory, "recv.count")
+	for _, path := range []string{stateDir, recvDir} {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dataset := range options.existingDatasets {
+		marker := filepath.Join(stateDir, strings.ReplaceAll(dataset, "/", "_"))
+		if err := os.WriteFile(marker, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	failSnapshotValue := 0
+	if options.failSnapshot {
+		failSnapshotValue = 1
+	}
+
+	script := fmt.Sprintf(`#!/bin/sh
+echo "$*" >> %q
+STATE_DIR=%q
+RECV_DIR=%q
+COUNT_FILE=%q
+FAIL_RECV_CALL=%d
+FAIL_SNAPSHOT=%d
+
+key() {
+	printf '%%s' "$1" | tr '/' '_'
+}
+
+case "$1" in
+list)
+	if [ -f "$STATE_DIR/$(key "$2")" ]; then
+		exit 0
+	fi
+	echo "cannot open '$2': dataset does not exist" >&2
+	exit 1
+	;;
+recv)
+	dataset="$2"
+	count=0
+	if [ -f "$COUNT_FILE" ]; then
+		count=$(cat "$COUNT_FILE")
+	fi
+	count=$((count + 1))
+	echo "$count" > "$COUNT_FILE"
+	touch "$STATE_DIR/$(key "$dataset")"
+	if [ "$FAIL_RECV_CALL" -eq "$count" ]; then
+		echo "cannot receive incremental stream: most recent snapshot does not match" >&2
+		exit 1
+	fi
+	exec cat > "$RECV_DIR/recv-$count"
+	;;
+snapshot)
+	if [ "$FAIL_SNAPSHOT" -eq 1 ]; then
+		echo "cannot create snapshot '$2': simulated failure" >&2
+		exit 1
+	fi
+	dataset="${2%%@*}"
+	if [ ! -f "$STATE_DIR/$(key "$dataset")" ]; then
+		echo "cannot open '$dataset': dataset does not exist" >&2
+		exit 1
+	fi
+	exit 0
+	;;
+destroy)
+	dataset="$2"
+	if [ "$2" = "-r" ]; then
+		dataset="$3"
+	fi
+	if [ -f "$STATE_DIR/$(key "$dataset")" ]; then
+		rm -f "$STATE_DIR/$(key "$dataset")"
+		exit 0
+	fi
+	echo "cannot open '$dataset': dataset does not exist" >&2
+	exit 1
+	;;
+esac
+`, logFile, stateDir, recvDir, countFile, options.failRecvCall, failSnapshotValue)
+
+	if err := os.WriteFile(filepath.Join(directory, "zfs"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return statefulZFSFixture{logFile: logFile, stateDir: stateDir, recvDir: recvDir}
+}
+
 func sha256Hex(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
