@@ -340,6 +340,88 @@ func waitForUploadTerminalStatus(t *testing.T, store *SnapshotStore, snapshotID 
 	return SnapshotUploadStatus{}
 }
 
+func TestUploadZFSStreamArtifactFullAndDifferential(t *testing.T) {
+	payload := make([]byte, 256<<10)
+	rand.NewChaCha8([32]byte{42}).Read(payload)
+	expectedDigest := sha256.Sum256(payload)
+	expectedSHA256 := hex.EncodeToString(expectedDigest[:])
+
+	cases := []struct {
+		name         string
+		snapshotID   string
+		baseBookmark string
+		wantArgs     string
+	}{
+		{
+			name:       "full stream",
+			snapshotID: "snap-full",
+			wantArgs:   "send test/vms/vm-1@snap-full",
+		},
+		{
+			name:         "differential stream",
+			snapshotID:   "snap-diff",
+			baseBookmark: "atlas-backup-base",
+			wantArgs:     "send -i test/vms/vm-1#atlas-backup-base test/vms/vm-1@snap-diff",
+		},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			directory := t.TempDir()
+			logFile := filepath.Join(directory, "commands.log")
+			payloadPath := filepath.Join(directory, "stream.bin")
+			if err := os.WriteFile(payloadPath, payload, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			installFakeZFSCommand(t, `#!/bin/sh
+echo "$*" >> `+strconv.Quote(logFile)+`
+if [ "$1" = "send" ]; then
+	exec cat `+strconv.Quote(payloadPath)+`
+fi
+`)
+
+			// Use an estimate that differs from actualStreamBytes to verify streaming
+			// zstd does not fail when the estimate disagrees with the actual stream.
+			const estimatedStreamBytes = 1 << 20
+			const kernelSizeBytes = 2048
+			store, metadata := zfsStreamUploadFixture(t, testCase.snapshotID, testCase.baseBookmark, estimatedStreamBytes, kernelSizeBytes)
+
+			status, err := store.UploadStatus(t.Context(), testCase.snapshotID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := int64(estimatedStreamBytes + kernelSizeBytes); status.TotalBytes != want {
+				t.Fatalf("TotalBytes = %d, want %d", status.TotalBytes, want)
+			}
+
+			recorder := newPartRecorder()
+			request := SnapshotArtifactUpload{
+				PartSizeBytes: 64 << 10,
+				UploadID:      "upload-1",
+				Parts:         partsFor(recorder.server(t), 8),
+			}
+
+			var uploaded atomic.Int64
+			artifact, err := store.uploadZFSStreamArtifact(t.Context(), testCase.snapshotID, metadata, request, &uploaded)
+			if err != nil {
+				t.Fatalf("uploadZFSStreamArtifact failed: %v", err)
+			}
+			if got := commandLog(t, logFile); !slices.Equal(got, []string{testCase.wantArgs}) {
+				t.Fatalf("zfs args = %v, want [%s]", got, testCase.wantArgs)
+			}
+			if artifact.SHA256 != expectedSHA256 {
+				t.Fatalf("SHA256 = %s, want %s", artifact.SHA256, expectedSHA256)
+			}
+			if artifact.SizeBytes != int64(len(payload)) {
+				t.Fatalf("SizeBytes = %d, want %d", artifact.SizeBytes, len(payload))
+			}
+			if uploaded.Load() != int64(len(payload)) {
+				t.Fatalf("uploaded counter = %d, want %d", uploaded.Load(), len(payload))
+			}
+
+		})
+	}
+}
 func TestStartUploadZFSStreamFailsWhenSenderExitsNonZeroAfterData(t *testing.T) {
 	directory := t.TempDir()
 	payloadPath := filepath.Join(directory, "partial.bin")
