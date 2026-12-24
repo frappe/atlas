@@ -12,6 +12,7 @@ from frappe import _
 from atlas.atlas.core.dns_providers import DnsRecord, HealthCheck
 from atlas.atlas.core.ssh import SSHRunner, wait_for_server
 from atlas.atlas.doctype.ssh_task.ssh_task import SSHTask
+from atlas.service.core.connection_tracking import disable_connection_tracking
 from atlas.service.core.proxy.configuration import ProxyConfiguration
 from atlas.service.core.service_package import HTTP_PROXY_PACKAGE
 from atlas.service.core.telemetry import enqueue_service_telemetry
@@ -110,6 +111,7 @@ class ProxyServerProvisioner:
 			("virtual-machine", self.validate_virtual_machine),
 			("dns", self.update_dns_record),
 			("secure-shell", self.wait_for_ssh),
+			("connection-tracking", self.disable_connection_tracking),
 			("package", self.install_package),
 			("configuration", self.push_configuration),
 			("cluster-membership", self.push_cluster_membership),
@@ -262,6 +264,11 @@ class ProxyServerProvisioner:
 
 		self.proxy_server.pushed_config_hash = configuration.digest
 		self.proxy_server.tls_expires_on = frappe.get_single("Atlas Settings").wildcard_tls_expires_on
+		self.save_progress(save)
+
+	def disable_connection_tracking(self, save: bool = True) -> None:
+		"""Keep the conntrack module out of the guest kernel before the proxy serves."""
+		disable_connection_tracking(self.proxy_server.virtual_machine)
 		self.save_progress(save)
 
 	def install_package(self, save: bool = True) -> None:
