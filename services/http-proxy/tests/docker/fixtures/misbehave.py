@@ -12,11 +12,13 @@ never crash, wedge, or pass the garbage through as a 200.
 	*truncated*    Content-Length: 100 but 3 bytes, then close. The client read
 	               fails.
 	*badheader*    a status line, then a header name with a space. nginx gives a 502.
+	*silent*       no response for 5 seconds, so the client can close the request first.
 	anything else  the same as garbage.
 """
 
 import socket
 import threading
+import time
 
 
 def handle(conn: socket.socket) -> None:
@@ -31,6 +33,8 @@ def handle(conn: socket.socket) -> None:
 			conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nABC")
 		elif "badheader" in host:
 			conn.sendall(b"HTTP/1.1 200 OK\r\nbad header: 1\r\n\r\n")
+		elif "silent" in host:
+			time.sleep(5)
 		else:
 			conn.sendall(b"GARBAGE NOT HTTP\r\n\r\nstill garbage")
 	except OSError:
