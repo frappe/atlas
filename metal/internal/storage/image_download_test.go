@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/klauspost/compress/zstd"
@@ -161,5 +162,98 @@ func TestImageVolumeHoldsTheImageExactly(t *testing.T) {
 		if got := imageVolumeSizeMiB(sizeBytes); got != wantMiB {
 			t.Errorf("imageVolumeSizeMiB(%d) = %d, want %d", sizeBytes, got, wantMiB)
 		}
+	}
+}
+
+// encodeStreamingZstd produces a zstd frame without FrameContentSize (HasFCS == false).
+func encodeStreamingZstd(t *testing.T, content []byte) []byte {
+	t.Helper()
+	var compressed bytes.Buffer
+	encoder, err := zstd.NewWriter(&compressed, zstd.WithEncoderConcurrency(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	half := len(content) / 2
+	if half == 0 {
+		half = len(content)
+	}
+	if _, err := encoder.Write(content[:half]); err != nil {
+		t.Fatal(err)
+	}
+	// Flushing before Close forces the frame header out before total size is known.
+	if err := encoder.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := encoder.Write(content[half:]); err != nil {
+		t.Fatal(err)
+	}
+	if err := encoder.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var header zstd.Header
+	if err := header.Decode(compressed.Bytes()); err != nil {
+		t.Fatalf("decode zstd header: %v", err)
+	}
+	if header.HasFCS {
+		t.Fatal("streaming zstd fixture unexpectedly includes FrameContentSize")
+	}
+	return compressed.Bytes()
+}
+
+func installFakeZFSCommand(t *testing.T, script string) {
+	t.Helper()
+	directory := t.TempDir()
+	if err := os.WriteFile(filepath.Join(directory, "zfs"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func readProcessID(t *testing.T, path string) int {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read pid file: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		t.Fatalf("parse pid %q: %v", string(data), err)
+	}
+	return pid
+}
+
+func assertProcessReaped(t *testing.T, pid int) {
+	t.Helper()
+	// kill(pid, 0) still returns nil for an unreaped zombie; ESRCH confirms reaping.
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("process %d still present (possible zombie): err = %v", pid, err)
+	}
+}
+
+func TestDownloadFixedSizeStillRejectsZstdWithoutContentSize(t *testing.T) {
+	content := bytes.Repeat([]byte("raw-disk-block"), 256)
+	digest := sha256.Sum256(content)
+	server := serveArtifact(t, encodeStreamingZstd(t, content))
+
+	err := downloadOnce(t.Context(), server.Client(), []string{server.URL}, hex.EncodeToString(digest[:]), &countingDestination{}, false)
+	if !errors.Is(err, ErrImageIntegrity) {
+		t.Fatalf("error = %v, want ErrImageIntegrity", err)
+	}
+}
+
+func TestDownloadStreamRejectsEmptyUnknownLengthStream(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		// Flushing headers with no body sends chunked encoding (Content-Length == -1).
+		response.WriteHeader(http.StatusOK)
+		if flusher, ok := response.(http.Flusher); ok {
+			flusher.Flush()
+		}
+	}))
+	defer server.Close()
+
+	emptyDigest := sha256.Sum256(nil)
+	err := downloadOnce(t.Context(), server.Client(), []string{server.URL}, hex.EncodeToString(emptyDigest[:]), &countingDestination{}, true)
+	if !errors.Is(err, ErrImageIntegrity) {
+		t.Fatalf("error = %v, want ErrImageIntegrity", err)
 	}
 }
