@@ -1420,12 +1420,16 @@ func TestCreateSnapshotHandlesRawZFSStreamAndValidationErrors(t *testing.T) {
 	manager := &fakeVirtualMachineManager{virtualMachines: map[string]*fakeVM{}, services: services}
 	server := newServerWithServices(t, manager, services, &fakeWireGuardManager{})
 
+	// Empty body keeps raw compatibility and omits ZFS stream fields.
 	emptyResp := do(t, server, http.MethodPost, "/v1/vms/vm1/snapshots", "", http.StatusCreated)
 	if strings.Contains(emptyResp.Body.String(), "stream_size_bytes") || strings.Contains(emptyResp.Body.String(), "bookmark") {
 		t.Fatalf("raw response unexpectedly included ZFS fields: %s", emptyResp.Body.String())
 	}
+
+	// Explicit raw also works.
 	do(t, server, http.MethodPost, "/v1/vms/vm1/snapshots", `{"format":"raw"}`, http.StatusCreated)
 
+	// Full zfs-stream reports stream_size_bytes, bookmark, snapshot_guid, and preserves volsize/kernel.
 	fullResp := do(t, server, http.MethodPost, "/v1/vms/vm1/snapshots", `{"format":"zfs-stream"}`, http.StatusCreated)
 	var created snapshotCreatedResponse
 	if err := json.Unmarshal(fullResp.Body.Bytes(), &created); err != nil {
@@ -1435,6 +1439,7 @@ func TestCreateSnapshotHandlesRawZFSStreamAndValidationErrors(t *testing.T) {
 		t.Fatalf("full stream response = %+v", created)
 	}
 
+	// Differential zfs-stream omits bookmark and passes base_bookmark.
 	diffResp := do(t, server, http.MethodPost, "/v1/vms/vm1/snapshots", `{"format":"zfs-stream","base_bookmark":"atlas-backup-base-1"}`, http.StatusCreated)
 	created = snapshotCreatedResponse{}
 	if err := json.Unmarshal(diffResp.Body.Bytes(), &created); err != nil {
@@ -1444,6 +1449,7 @@ func TestCreateSnapshotHandlesRawZFSStreamAndValidationErrors(t *testing.T) {
 		t.Fatalf("diff response = %+v, options = %+v", created, manager.lastSnapshotOptions)
 	}
 
+	// Invalid format, base on raw, and bad bookmark name are rejected before ZFS.
 	for _, body := range []string{
 		`{"format":"qcow2"}`,
 		`{"format":"raw","base_bookmark":"atlas-backup-base-1"}`,
@@ -1454,6 +1460,7 @@ func TestCreateSnapshotHandlesRawZFSStreamAndValidationErrors(t *testing.T) {
 		do(t, server, http.MethodPost, "/v1/vms/vm1/snapshots", body, http.StatusBadRequest)
 	}
 
+	// Missing base bookmark maps to 409 base_bookmark_missing.
 	manager.createSnapshotError = storage.ErrBaseBookmarkMissing
 	missingResp := do(t, server, http.MethodPost, "/v1/vms/vm1/snapshots", `{"format":"zfs-stream","base_bookmark":"atlas-backup-gone"}`, http.StatusConflict)
 	if !strings.Contains(missingResp.Body.String(), `"code":"base_bookmark_missing"`) {
@@ -1473,4 +1480,14 @@ func TestPruneBackupBookmarksValidatesKeepAndCallsStore(t *testing.T) {
 	if services.prunedVM != "vm1" || services.prunedKeep != "atlas-backup-snap-2" {
 		t.Fatalf("pruned = (%q, %q)", services.prunedVM, services.prunedKeep)
 	}
+}
+
+func TestRescueAndSyncRejectZFSStreamImages(t *testing.T) {
+	server := newTestServer(t)
+	digest := strings.Repeat("a", 64)
+	rescueBody := fmt.Sprintf(`{"image":{"ref":"img-1","architecture":"amd64","format":"zfs-stream","rootfs":{"url":"https://storage.example/r","sha256":"%s"},"kernel":{"url":"https://storage.example/k","sha256":"%s"}}}`, digest, digest)
+	do(t, server, http.MethodPut, "/v1/vms/vm1/rescue-mode", rescueBody, http.StatusBadRequest)
+
+	syncBody := fmt.Sprintf(`{"wireguard_peers":[],"images":[{"ref":"img-1","architecture":"amd64","format":"zfs-stream","rootfs":{"url":"https://storage.example/r","sha256":"%s"},"kernel":{"url":"https://storage.example/k","sha256":"%s"}}],"privileged_vm_addresses":[],"wireguard_gateway_routes":[]}`, digest, digest)
+	do(t, server, http.MethodPost, "/v1/sync", syncBody, http.StatusBadRequest)
 }
