@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -19,6 +20,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/frappe/atlas/metal/internal/telemetry"
+	"github.com/frappe/atlas/metal/internal/vm"
 )
 
 // partRecorder stands in for the object store. It records the parts it stored
@@ -41,8 +43,11 @@ func (recorder *partRecorder) server(t *testing.T) *httptest.Server {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		partNumber := 0
 		fmt.Sscanf(request.URL.Query().Get("part"), "%d", &partNumber)
-		body := make([]byte, request.ContentLength)
-		if _, err := request.Body.Read(body); err != nil && err.Error() != "EOF" {
+		body, err := io.ReadAll(request.Body)
+		if err != nil {
+			if request.Context().Err() != nil || errors.Is(err, io.ErrUnexpectedEOF) {
+				return
+			}
 			t.Errorf("read part %d: %v", partNumber, err)
 		}
 
@@ -282,4 +287,51 @@ func TestUploadArtifactStartsAgainAfterTheUploadIDChanges(t *testing.T) {
 	if recorder.attempts[1] != 2 {
 		t.Fatalf("attempts = %d, want 2: a replaced upload must send the part again", recorder.attempts[1])
 	}
+}
+
+func zfsStreamUploadFixture(
+	t *testing.T,
+	snapshotID, baseBookmark string,
+	streamEstimate, kernelSize int64,
+) (*SnapshotStore, stagedSnapshotMetadata) {
+	t.Helper()
+	store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+	now := time.Now().UTC()
+	metadata := stagedSnapshotMetadata{
+		ID:                     snapshotID,
+		SourceVirtualMachineID: "vm-1",
+		Format:                 vm.ImageFormatZFSStream,
+		BaseBookmark:           baseBookmark,
+		SnapshotGUID:           "1234567890",
+		SourceSnapshot:         "test/vms/vm-1@" + snapshotID,
+		RootfsSizeBytes:        1 << 30,
+		StreamSizeBytes:        streamEstimate,
+		KernelSizeBytes:        kernelSize,
+		CreatedAt:              now,
+		LastActivityAt:         now,
+	}
+	if baseBookmark == "" {
+		metadata.Bookmark = "atlas-backup-" + snapshotID
+	}
+	if err := store.saveStagedSnapshot(metadata); err != nil {
+		t.Fatal(err)
+	}
+	return store, metadata
+}
+
+func waitForUploadTerminalStatus(t *testing.T, store *SnapshotStore, snapshotID string) SnapshotUploadStatus {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		status, err := store.UploadStatus(t.Context(), snapshotID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status.State == UploadStateCompleted || status.State == UploadStateFailed {
+			return status
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for upload %s to finish", snapshotID)
+	return SnapshotUploadStatus{}
 }
