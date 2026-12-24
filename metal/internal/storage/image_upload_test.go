@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -635,4 +636,99 @@ fi
 		t.Fatal("canceled upload unexpectedly succeeded")
 	}
 	assertProcessReaped(t, readProcessID(t, pidFile))
+}
+
+func TestStartUploadDifferentialHoldsAndReleasesBaseBookmark(t *testing.T) {
+	cases := []struct {
+		name       string
+		statusCode int
+		wantState  string
+	}{
+		{name: "releases after completion", statusCode: http.StatusOK, wantState: UploadStateCompleted},
+		{name: "releases after failure", statusCode: http.StatusForbidden, wantState: UploadStateFailed},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			directory := t.TempDir()
+			payloadPath := filepath.Join(directory, "diff.bin")
+			payload := bytes.Repeat([]byte("diff-block-"), 128)
+			if err := os.WriteFile(payloadPath, payload, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			installFakeZFSCommand(t, `#!/bin/sh
+if [ "$1" = "send" ]; then
+	exec cat `+strconv.Quote(payloadPath)+`
+fi
+`)
+
+			store, _ := zfsStreamUploadFixture(t, "snap-hold", "atlas-backup-base", int64(len(payload)), 512)
+			listKey := "list -Hp -r -d 1 -t bookmark -o name,createtxg test/vms/vm-1"
+			runner := &recordingZFSRunner{
+				outputs: map[string]string{
+					listKey: strings.Join([]string{
+						"test/vms/vm-1#atlas-backup-older\t100",
+						"test/vms/vm-1#atlas-backup-base\t150",
+						"test/vms/vm-1#atlas-backup-keep\t200",
+					}, "\n") + "\n",
+				},
+			}
+			store.runner = runner
+
+			inFlight := make(chan struct{})
+			release := make(chan struct{})
+			var signalOnce sync.Once
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				_, _ = io.Copy(io.Discard, request.Body)
+				signalOnce.Do(func() { close(inFlight) })
+				<-release
+				if testCase.statusCode != http.StatusOK {
+					writer.WriteHeader(testCase.statusCode)
+					return
+				}
+				writer.Header().Set("ETag", "etag-1")
+				writer.WriteHeader(http.StatusOK)
+			}))
+			t.Cleanup(server.Close)
+
+			request := SnapshotUploadRequest{
+				Rootfs: SnapshotArtifactUpload{
+					PartSizeBytes: minimumPartSizeBytes,
+					UploadID:      "upload-hold",
+					Parts:         partsFor(server, 1),
+				},
+			}
+			if err := store.StartUpload(t.Context(), "snap-hold", request); err != nil {
+				t.Fatal(err)
+			}
+
+			<-inFlight
+			if err := store.PruneBackupBookmarks(t.Context(), "vm-1", "atlas-backup-keep"); err != nil {
+				close(release)
+				t.Fatal(err)
+			}
+			if got := runner.destroyedTargets(); !slices.Equal(got, []string{"test/vms/vm-1#atlas-backup-older"}) {
+				close(release)
+				t.Fatalf("while upload active, destroyed = %v, want only atlas-backup-older", got)
+			}
+
+			close(release)
+			status := waitForUploadTerminalStatus(t, store, "snap-hold")
+			if err := store.Shutdown(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if status.State != testCase.wantState {
+				t.Fatalf("state = %q, want %q", status.State, testCase.wantState)
+			}
+
+			runner.calls = nil
+			if err := store.PruneBackupBookmarks(t.Context(), "vm-1", "atlas-backup-keep"); err != nil {
+				t.Fatal(err)
+			}
+			wantAfter := []string{"test/vms/vm-1#atlas-backup-older", "test/vms/vm-1#atlas-backup-base"}
+			if got := runner.destroyedTargets(); !slices.Equal(got, wantAfter) {
+				t.Fatalf("after upload finished, destroyed = %v, want %v", got, wantAfter)
+			}
+		})
+	}
 }
