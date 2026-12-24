@@ -2,6 +2,7 @@ package storage
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -589,4 +590,49 @@ fi
 	if attempts != 2 {
 		t.Fatalf("attempts = %d, want 2", attempts)
 	}
+}
+
+func TestUploadZFSStreamContextCancellationKillsAndReapsChild(t *testing.T) {
+	directory := t.TempDir()
+	pidFile := filepath.Join(directory, "send.pid")
+	startedFile := filepath.Join(directory, "started")
+	installFakeZFSCommand(t, `#!/bin/sh
+if [ "$1" = "send" ]; then
+	echo $$ > `+strconv.Quote(pidFile)+`
+	touch `+strconv.Quote(startedFile)+`
+	exec sleep 30
+fi
+`)
+
+	store, metadata := zfsStreamUploadFixture(t, "snap-cancel", "", 4096, 512)
+	recorder := newPartRecorder()
+	request := SnapshotArtifactUpload{
+		PartSizeBytes: 64 << 10,
+		UploadID:      "upload-cancel",
+		Parts:         partsFor(recorder.server(t), 1),
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	errCh := make(chan error, 1)
+	go func() {
+		var uploaded atomic.Int64
+		_, err := store.uploadZFSStreamArtifact(ctx, "snap-cancel", metadata, request, &uploaded)
+		errCh <- err
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(startedFile); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+
+	if err := <-errCh; err == nil {
+		t.Fatal("canceled upload unexpectedly succeeded")
+	}
+	assertProcessReaped(t, readProcessID(t, pidFile))
 }
