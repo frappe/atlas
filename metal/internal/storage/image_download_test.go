@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 
@@ -324,4 +325,63 @@ fi
 		t.Fatalf("commands = %v, want %v", commands, want)
 	}
 	assertProcessReaped(t, readProcessID(t, pidFile))
+}
+
+func TestZFSRecvDestinationNonZeroExitFailsWithoutRetryAndReapsChild(t *testing.T) {
+	directory := t.TempDir()
+	logFile := filepath.Join(directory, "commands.log")
+	pidFile := filepath.Join(directory, "recv.pid")
+	installFakeZFSCommand(t, `#!/bin/sh
+echo "$*" >> `+strconv.Quote(logFile)+`
+if [ "$1" = "recv" ]; then
+	echo $$ > `+strconv.Quote(pidFile)+`
+	echo "cannot receive incremental stream: wrong parent" >&2
+	exit 1
+fi
+`)
+
+	content := bytes.Repeat([]byte("zfs-stream-payload"), 256)
+	digest := sha256.Sum256(content)
+	compressed := encodeStreamingZstd(t, content)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		requests.Add(1)
+		response.Header().Set("Content-Length", strconv.Itoa(len(compressed)))
+		_, _ = response.Write(compressed)
+	}))
+	defer server.Close()
+
+	destination := &zfsRecvDestination{dataset: "metal/images/recv-fail", destroyOnDiscard: true}
+	err := downloadStream(t.Context(), server.Client(), server.URL+"?signature=topsecret", hex.EncodeToString(digest[:]), destination)
+	if err == nil {
+		t.Fatal("downloadStream unexpectedly succeeded")
+	}
+	if !strings.Contains(err.Error(), "wrong parent") {
+		t.Fatalf("error = %v, want stderr message", err)
+	}
+	if strings.Contains(err.Error(), "topsecret") {
+		t.Fatalf("error leaked signed URL query: %v", err)
+	}
+	if requests.Load() != 1 {
+		t.Fatalf("requests = %d, want 1 (non-zero zfs recv must not retry)", requests.Load())
+	}
+
+	commands := commandLog(t, logFile)
+	want := []string{"recv metal/images/recv-fail", "destroy -r metal/images/recv-fail"}
+	if !slices.Equal(commands, want) {
+		t.Fatalf("commands = %v, want %v", commands, want)
+	}
+	assertProcessReaped(t, readProcessID(t, pidFile))
+}
+
+func TestLimitedBufferCapsOutput(t *testing.T) {
+	limited := &limitedBuffer{limit: maxCommandStderrBytes}
+	payload := bytes.Repeat([]byte("x"), maxCommandStderrBytes*2)
+	written, err := limited.Write(payload)
+	if err != nil || written != len(payload) {
+		t.Fatalf("Write() = (%d, %v), want (%d, nil)", written, err, len(payload))
+	}
+	if len(limited.String()) != maxCommandStderrBytes {
+		t.Fatalf("captured %d bytes, want %d", len(limited.String()), maxCommandStderrBytes)
+	}
 }
