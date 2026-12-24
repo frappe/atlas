@@ -426,3 +426,100 @@ exit 0
 		}
 	})
 }
+
+func TestUploadZFSStreamOverrunKillsAndReapsSender(t *testing.T) {
+	directory := t.TempDir()
+	pidFile := filepath.Join(directory, "send.pid")
+	payloadPath := filepath.Join(directory, "overrun.bin")
+	payload := make([]byte, 64<<10)
+	rand.NewChaCha8([32]byte{7}).Read(payload)
+	if err := os.WriteFile(payloadPath, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	installFakeZFSCommand(t, `#!/bin/sh
+if [ "$1" = "send" ]; then
+	echo $$ > `+strconv.Quote(pidFile)+`
+	cat `+strconv.Quote(payloadPath)+`
+	exec sleep 30
+fi
+`)
+
+	store, metadata := zfsStreamUploadFixture(t, "snap-overrun", "", 2048, 512)
+	recorder := newPartRecorder()
+	request := SnapshotArtifactUpload{
+		PartSizeBytes: 1 << 10,
+		UploadID:      "upload-overrun",
+		Parts:         partsFor(recorder.server(t), 2),
+	}
+
+	var uploaded atomic.Int64
+	_, err := store.uploadZFSStreamArtifact(t.Context(), "snap-overrun", metadata, request, &uploaded)
+	if !errors.Is(err, ErrInvalidUpload) {
+		t.Fatalf("error = %v, want ErrInvalidUpload", err)
+	}
+	assertProcessReaped(t, readProcessID(t, pidFile))
+	buffers, _ := filepath.Glob(filepath.Join(store.snapshotDirectory("snap-overrun"), "part-*"))
+	if len(buffers) != 0 {
+		t.Fatalf("part buffers left behind: %v", buffers)
+	}
+}
+
+func TestUploadZFSStreamNeverReusesPartsByLength(t *testing.T) {
+	directory := t.TempDir()
+	payloadPath := filepath.Join(directory, "stream.bin")
+	payload := bytes.Repeat([]byte("deterministic-zfs-stream-"), 1024)
+	if err := os.WriteFile(payloadPath, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	installFakeZFSCommand(t, `#!/bin/sh
+if [ "$1" = "send" ]; then
+	exec cat `+strconv.Quote(payloadPath)+`
+fi
+`)
+
+	store, metadata := zfsStreamUploadFixture(t, "snap-no-reuse", "", int64(len(payload)), 512)
+	recorder := newPartRecorder()
+	request := SnapshotArtifactUpload{
+		PartSizeBytes: 64 << 20,
+		UploadID:      "upload-same",
+		Parts:         partsFor(recorder.server(t), 1),
+	}
+
+	var uploaded atomic.Int64
+	first, err := store.uploadZFSStreamArtifact(t.Context(), "snap-no-reuse", metadata, request, &uploaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	loaded, found, err := store.loadStagedSnapshot("snap-no-reuse")
+	if err != nil || !found {
+		t.Fatalf("loadStagedSnapshot = (%+v, %v, %v)", loaded, found, err)
+	}
+	if loaded.RootfsProgress != nil {
+		t.Fatalf("RootfsProgress = %+v, want nil for ZFS stream", loaded.RootfsProgress)
+	}
+
+	// Even if progress with the same UploadID and compressed part length were
+	// present, stream uploads must never skip re-uploading parts.
+	loaded.RootfsProgress = &artifactProgress{
+		UploadID: "upload-same",
+		Parts:    []storedPart{{PartNumber: 1, ETag: "stale-etag", SizeBytes: first.StoredSizeBytes}},
+	}
+	if err := store.saveStagedSnapshot(loaded); err != nil {
+		t.Fatal(err)
+	}
+
+	second, err := store.uploadZFSStreamArtifact(t.Context(), "snap-no-reuse", loaded, request, &uploaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder.mu.Lock()
+	attempts := recorder.attempts[1]
+	recorder.mu.Unlock()
+	if attempts != 2 {
+		t.Fatalf("attempts = %d, want 2: stream parts must never be reused", attempts)
+	}
+	if second.Parts[0].ETag != "etag-1" {
+		t.Fatalf("ETag = %q, want etag-1 from fresh upload", second.Parts[0].ETag)
+	}
+}
