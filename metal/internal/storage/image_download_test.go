@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -368,6 +369,75 @@ fi
 
 	commands := commandLog(t, logFile)
 	want := []string{"recv metal/images/recv-fail", "destroy -r metal/images/recv-fail"}
+	if !slices.Equal(commands, want) {
+		t.Fatalf("commands = %v, want %v", commands, want)
+	}
+	assertProcessReaped(t, readProcessID(t, pidFile))
+}
+
+func TestZFSRecvDestinationContextCancellationKillsAndReapsChild(t *testing.T) {
+	directory := t.TempDir()
+	logFile := filepath.Join(directory, "commands.log")
+	pidFile := filepath.Join(directory, "recv.pid")
+	startedFile := filepath.Join(directory, "started")
+	installFakeZFSCommand(t, `#!/bin/sh
+echo "$*" >> `+strconv.Quote(logFile)+`
+if [ "$1" = "recv" ]; then
+	echo $$ > `+strconv.Quote(pidFile)+`
+	touch `+strconv.Quote(startedFile)+`
+	exec sleep 30
+fi
+`)
+
+	content := bytes.Repeat([]byte("zfs-stream-cancel"), 256)
+	digest := sha256.Sum256(content)
+	compressed := encodeStreamingZstd(t, content)
+
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		response.WriteHeader(http.StatusOK)
+		_, _ = response.Write(compressed[:zstd.HeaderMaxSize])
+		if flusher, ok := response.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		<-request.Context().Done()
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	done := make(chan struct{})
+	watcherDone := make(chan struct{})
+	go func() {
+		defer close(watcherDone)
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(startedFile); err == nil {
+				cancel()
+				return
+			}
+			select {
+			case <-done:
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		cancel()
+	}()
+
+	destination := &zfsRecvDestination{dataset: "metal/images/canceled", destroyOnDiscard: true}
+	err := downloadStream(ctx, server.Client(), server.URL+"?signature=topsecret", hex.EncodeToString(digest[:]), destination)
+	close(done)
+	<-watcherDone
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
+	}
+	if strings.Contains(err.Error(), "topsecret") {
+		t.Fatalf("error leaked signed URL query: %v", err)
+	}
+
+	commands := commandLog(t, logFile)
+	want := []string{"recv metal/images/canceled", "destroy -r metal/images/canceled"}
 	if !slices.Equal(commands, want) {
 		t.Fatalf("commands = %v, want %v", commands, want)
 	}
