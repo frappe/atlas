@@ -419,9 +419,45 @@ fi
 				t.Fatalf("uploaded counter = %d, want %d", uploaded.Load(), len(payload))
 			}
 
+			var compressed []byte
+			recorder.mu.Lock()
+			for index, part := range artifact.Parts {
+				if part.PartNumber != index+1 {
+					recorder.mu.Unlock()
+					t.Fatalf("part number = %d at index %d", part.PartNumber, index)
+				}
+				compressed = append(compressed, recorder.bodies[part.PartNumber]...)
+			}
+			recorder.mu.Unlock()
+
+			if artifact.StoredSizeBytes != int64(len(compressed)) {
+				t.Fatalf("StoredSizeBytes = %d, want %d", artifact.StoredSizeBytes, len(compressed))
+			}
+
+			var header zstd.Header
+			if err := header.Decode(compressed); err != nil {
+				t.Fatalf("decode zstd header: %v", err)
+			}
+			if header.HasFCS {
+				t.Fatal("streaming zstd frame unexpectedly includes FrameContentSize")
+			}
+
+			decoder, err := zstd.NewReader(bytes.NewReader(compressed))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer decoder.Close()
+			decoded, err := io.ReadAll(decoder)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(decoded, payload) {
+				t.Fatalf("decoded %d bytes, want %d matching bytes", len(decoded), len(payload))
+			}
 		})
 	}
 }
+
 func TestStartUploadZFSStreamFailsWhenSenderExitsNonZeroAfterData(t *testing.T) {
 	directory := t.TempDir()
 	payloadPath := filepath.Join(directory, "partial.bin")
