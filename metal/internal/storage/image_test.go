@@ -7,11 +7,15 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -298,5 +302,70 @@ func TestEnsureImageRawCacheHitWithLegacyAndExplicitFormat(t *testing.T) {
 		if strings.HasPrefix(cmd, "recv ") || strings.HasPrefix(cmd, "create ") || strings.HasPrefix(cmd, "snapshot ") {
 			t.Fatalf("unexpected mutating zfs command on cache hit: %q", cmd)
 		}
+	}
+}
+
+func TestEnsureImageFullZFSStreamImportAndCacheHit(t *testing.T) {
+	fixture := installStatefulFakeZFS(t, statefulZFSOptions{})
+	imageStore := NewStores(t.Context(), "metal", t.TempDir(), nil, telemetry.NewRegistry(nil)).Images
+
+	kernel := []byte("vmlinux-zfs-full")
+	stream := bytes.Repeat([]byte("full-zfs-stream-block"), 256)
+	compressedStream := encodeStreamingZstd(t, stream)
+
+	var streamRequests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/kernel":
+			response.Header().Set("Content-Length", strconv.Itoa(len(kernel)))
+			_, _ = response.Write(kernel)
+		case "/rootfs":
+			streamRequests.Add(1)
+			response.Header().Set("Content-Length", strconv.Itoa(len(compressedStream)))
+			_, _ = response.Write(compressedStream)
+		default:
+			response.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	imageStore.httpClient = server.Client()
+
+	image := vm.Image{
+		Name:         "ubuntu-zfs",
+		Format:       vm.ImageFormatZFSStream,
+		RootfsURL:    server.URL + "/rootfs?signature=secret",
+		RootfsSHA256: sha256Hex(stream),
+		KernelURL:    server.URL + "/kernel?signature=secret",
+		KernelSHA256: sha256Hex(kernel),
+		Architecture: runtime.GOARCH,
+	}
+
+	if err := imageStore.ensureImage(t.Context(), image.Name, image); err != nil {
+		t.Fatalf("first ensureImage failed: %v", err)
+	}
+	if !bytes.Equal(fixture.receivedPayload(t, 1), stream) {
+		t.Fatal("received stream bytes do not match decoded full ZFS stream")
+	}
+	manifest, found, err := imageStore.loadImageManifest(image.Name)
+	if err != nil || !found {
+		t.Fatalf("loadImageManifest = (%+v, %v, %v)", manifest, found, err)
+	}
+	if manifest.Format != vm.ImageFormatZFSStream || manifest.BaseRootfsSHA256 != "" || manifest.RootfsSHA256 != image.RootfsSHA256 {
+		t.Fatalf("manifest = %+v", manifest)
+	}
+
+	commands := commandLog(t, fixture.logFile)
+	recvIndex := slices.Index(commands, "recv metal/images/ubuntu-zfs")
+	snapshotIndex := slices.Index(commands, "snapshot metal/images/ubuntu-zfs@ready")
+	if recvIndex < 0 || snapshotIndex < 0 || recvIndex >= snapshotIndex {
+		t.Fatalf("commands = %v, want recv before snapshot without -F", commands)
+	}
+
+	// Second call must hit cache without re-downloading or re-importing.
+	if err := imageStore.ensureImage(t.Context(), image.Name, image); err != nil {
+		t.Fatalf("second ensureImage failed: %v", err)
+	}
+	if streamRequests.Load() != 1 {
+		t.Fatalf("stream requests = %d, want 1", streamRequests.Load())
 	}
 }
