@@ -456,3 +456,83 @@ func TestEnsureImageDifferentialZFSStreamImport(t *testing.T) {
 		t.Fatalf("requests = (parent %d, child %d), want (1, 1)", parentRequests.Load(), childRequests.Load())
 	}
 }
+
+func TestEnsureImageCacheIsolationConflicts(t *testing.T) {
+	rootfsA := strings.Repeat("a", 64)
+	rootfsB := strings.Repeat("b", 64)
+	baseA := strings.Repeat("c", 64)
+	baseB := strings.Repeat("d", 64)
+	kernelSHA := strings.Repeat("e", 64)
+
+	cases := []struct {
+		name   string
+		stored imageManifest
+		image  vm.Image
+	}{
+		{
+			name:   "raw stored vs zfs-stream requested",
+			stored: imageManifest{RootfsSHA256: rootfsA, KernelSHA256: kernelSHA, Architecture: runtime.GOARCH},
+			image: vm.Image{
+				Format:       vm.ImageFormatZFSStream,
+				RootfsURL:    "https://images.example/rootfs",
+				RootfsSHA256: rootfsA,
+				KernelURL:    "https://images.example/kernel",
+				KernelSHA256: kernelSHA,
+				Architecture: runtime.GOARCH,
+			},
+		},
+		{
+			name:   "zfs-stream stored vs raw requested",
+			stored: imageManifest{Format: vm.ImageFormatZFSStream, RootfsSHA256: rootfsA, KernelSHA256: kernelSHA, Architecture: runtime.GOARCH},
+			image: vm.Image{
+				Format:       vm.ImageFormatRaw,
+				RootfsURL:    "https://images.example/rootfs",
+				RootfsSHA256: rootfsA,
+				KernelURL:    "https://images.example/kernel",
+				KernelSHA256: kernelSHA,
+				Architecture: runtime.GOARCH,
+			},
+		},
+		{
+			name:   "different BaseRootfsSHA256",
+			stored: imageManifest{Format: vm.ImageFormatZFSStream, RootfsSHA256: rootfsA, BaseRootfsSHA256: baseA, KernelSHA256: kernelSHA, Architecture: runtime.GOARCH},
+			image: vm.Image{
+				Format:           vm.ImageFormatZFSStream,
+				BaseRootfsURL:    "https://images.example/parent",
+				BaseRootfsSHA256: baseB,
+				RootfsURL:        "https://images.example/child",
+				RootfsSHA256:     rootfsA,
+				KernelURL:        "https://images.example/kernel",
+				KernelSHA256:     kernelSHA,
+				Architecture:     runtime.GOARCH,
+			},
+		},
+		{
+			name:   "different RootfsSHA256",
+			stored: imageManifest{Format: vm.ImageFormatZFSStream, RootfsSHA256: rootfsA, BaseRootfsSHA256: baseA, KernelSHA256: kernelSHA, Architecture: runtime.GOARCH},
+			image: vm.Image{
+				Format:           vm.ImageFormatZFSStream,
+				BaseRootfsURL:    "https://images.example/parent",
+				BaseRootfsSHA256: baseA,
+				RootfsURL:        "https://images.example/child",
+				RootfsSHA256:     rootfsB,
+				KernelURL:        "https://images.example/kernel",
+				KernelSHA256:     kernelSHA,
+				Architecture:     runtime.GOARCH,
+			},
+		},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			imageStore := NewStores(t.Context(), "metal", t.TempDir(), nil, telemetry.NewRegistry(nil)).Images
+			if err := imageStore.saveImageManifest("app", testCase.stored); err != nil {
+				t.Fatal(err)
+			}
+			err := imageStore.ensureImage(t.Context(), "app", testCase.image)
+			if !errors.Is(err, ErrImageConflict) {
+				t.Fatalf("error = %v, want ErrImageConflict", err)
+			}
+		})
+	}
+}
