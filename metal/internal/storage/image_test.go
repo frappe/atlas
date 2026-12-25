@@ -579,3 +579,103 @@ func TestManifestForImageValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestEnsureImageZFSStreamFailureCleansOnlyTargetDataset(t *testing.T) {
+	kernel := []byte("vmlinux-fail-test")
+	parentStream := bytes.Repeat([]byte("parent-stream-bytes"), 256)
+	childStream := bytes.Repeat([]byte("child-stream-bytes"), 256)
+	compressedParent := encodeStreamingZstd(t, parentStream)
+	compressedChild := encodeStreamingZstd(t, childStream)
+
+	cases := []struct {
+		name         string
+		zfsOptions   statefulZFSOptions
+		parentDigest string
+		childDigest  string
+		childBody    []byte
+		wantErr      error
+	}{
+		{
+			name:         "bad parent digest",
+			parentDigest: strings.Repeat("0", 64),
+			childDigest:  sha256Hex(childStream),
+			childBody:    compressedChild,
+			wantErr:      ErrImageIntegrity,
+		},
+		{
+			name:         "bad child digest",
+			parentDigest: sha256Hex(parentStream),
+			childDigest:  strings.Repeat("0", 64),
+			childBody:    compressedChild,
+			wantErr:      ErrImageIntegrity,
+		},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			options := testCase.zfsOptions
+			options.existingDatasets = append(options.existingDatasets, "metal/images/other-image")
+			fixture := installStatefulFakeZFS(t, options)
+			imageStore := NewStores(t.Context(), "metal", t.TempDir(), nil, telemetry.NewRegistry(nil)).Images
+
+			server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+				switch request.URL.Path {
+				case "/kernel":
+					response.Header().Set("Content-Length", strconv.Itoa(len(kernel)))
+					_, _ = response.Write(kernel)
+				case "/parent":
+					response.Header().Set("Content-Length", strconv.Itoa(len(compressedParent)))
+					_, _ = response.Write(compressedParent)
+				case "/child":
+					response.Header().Set("Content-Length", strconv.Itoa(len(testCase.childBody)))
+					_, _ = response.Write(testCase.childBody)
+				default:
+					response.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			imageStore.httpClient = server.Client()
+
+			err := imageStore.ensureImage(t.Context(), "broken", vm.Image{
+				Name:             "broken",
+				Format:           vm.ImageFormatZFSStream,
+				BaseRootfsURL:    server.URL + "/parent?signature=secret",
+				BaseRootfsSHA256: testCase.parentDigest,
+				RootfsURL:        server.URL + "/child?signature=secret",
+				RootfsSHA256:     testCase.childDigest,
+				KernelURL:        server.URL + "/kernel?signature=secret",
+				KernelSHA256:     sha256Hex(kernel),
+				Architecture:     runtime.GOARCH,
+			})
+			if err == nil {
+				t.Fatal("ensureImage unexpectedly succeeded")
+			}
+			if testCase.wantErr != nil && !errors.Is(err, testCase.wantErr) {
+				t.Fatalf("error = %v, want %v", err, testCase.wantErr)
+			}
+			if strings.Contains(err.Error(), "secret") {
+				t.Fatalf("error leaked signed URL query: %v", err)
+			}
+
+			if fixture.datasetExists("metal/images/broken") {
+				t.Fatal("partial target dataset still exists after failure")
+			}
+			if !fixture.datasetExists("metal/images/other-image") {
+				t.Fatal("unrelated sibling image dataset was destroyed")
+			}
+			if _, found, loadErr := imageStore.loadImageManifest("broken"); loadErr != nil || found {
+				t.Fatalf("manifest exists after failure: found=%v err=%v", found, loadErr)
+			}
+			commands := commandLog(t, fixture.logFile)
+			if !slices.Contains(commands, "destroy -r metal/images/broken") {
+				t.Fatalf("target dataset was not destroyed: commands = %v", commands)
+			}
+			if slices.Contains(commands, "destroy -r metal/images/other-image") {
+				t.Fatalf("sibling dataset destroy was attempted: commands = %v", commands)
+			}
+			if !testCase.zfsOptions.failSnapshot && slices.Contains(commands, "snapshot metal/images/broken@ready") {
+				t.Fatalf("snapshot ran despite earlier failure: commands = %v", commands)
+			}
+		})
+	}
+}
