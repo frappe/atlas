@@ -261,7 +261,7 @@ func TestDownloadStreamRejectsEmptyUnknownLengthStream(t *testing.T) {
 	}
 }
 
-func TestZFSRecvDestinationStreamsZstdWithoutContentSize(t *testing.T) {
+func TestDownloadAndReceiveVerifiedStreamAcceptsZstdWithoutContentSize(t *testing.T) {
 	directory := t.TempDir()
 	logFile := filepath.Join(directory, "commands.log")
 	captureFile := filepath.Join(directory, "received.bin")
@@ -276,14 +276,20 @@ fi
 	digest := sha256.Sum256(content)
 	server := serveArtifact(t, encodeStreamingZstd(t, content))
 
-	destination := &zfsRecvDestination{dataset: "metal/images/stream-ok", destroyOnDiscard: true}
-	if err := downloadStream(t.Context(), server.Client(), server.URL+"?signature=secret", hex.EncodeToString(digest[:]), destination); err != nil {
-		t.Fatalf("downloadStream failed: %v", err)
+	tempDir := filepath.Join(directory, "work")
+	verified, err := downloadVerifiedStream(t.Context(), server.Client(), server.URL+"?signature=secret", hex.EncodeToString(digest[:]), tempDir, 0)
+	if err != nil {
+		t.Fatalf("downloadVerifiedStream failed: %v", err)
+	}
+	recvErr := receiveVerifiedZFSStream(t.Context(), "metal/images/stream-ok", verified.file)
+	verified.discard()
+	if recvErr != nil {
+		t.Fatalf("receiveVerifiedZFSStream failed: %v", recvErr)
 	}
 
 	commands := commandLog(t, logFile)
-	if !slices.Equal(commands, []string{"recv metal/images/stream-ok"}) {
-		t.Fatalf("commands = %v, want [recv metal/images/stream-ok]", commands)
+	if !slices.Equal(commands, []string{"recv -u metal/images/stream-ok"}) {
+		t.Fatalf("commands = %v, want [recv -u metal/images/stream-ok]", commands)
 	}
 	received, err := os.ReadFile(captureFile)
 	if err != nil {
@@ -292,43 +298,82 @@ fi
 	if !bytes.Equal(received, content) {
 		t.Fatalf("received %d bytes, want %d matching bytes", len(received), len(content))
 	}
+	matches, _ := filepath.Glob(filepath.Join(tempDir, "stream-*"))
+	if len(matches) != 0 {
+		t.Fatalf("leftover temp stream files: %v", matches)
+	}
 }
 
-func TestZFSRecvDestinationDigestMismatchDestroysDatasetAndRedactsURL(t *testing.T) {
+func TestDownloadVerifiedStreamDigestMismatchStartsZeroReceiversAndRedactsURL(t *testing.T) {
 	directory := t.TempDir()
 	logFile := filepath.Join(directory, "commands.log")
-	pidFile := filepath.Join(directory, "recv.pid")
 	installFakeZFSCommand(t, `#!/bin/sh
 echo "$*" >> `+strconv.Quote(logFile)+`
-if [ "$1" = "recv" ]; then
-	echo $$ > `+strconv.Quote(pidFile)+`
-	exec cat > /dev/null
-fi
 `)
 
-	// Exceed the kernel pipe buffer so fake zfs recv must start draining stdin
-	// (after writing logFile and pidFile) before copyInFullBuffers returns.
 	content := bytes.Repeat([]byte("zfs-stream-payload"), 16384)
 	server := serveArtifact(t, encodeStreamingZstd(t, content))
 
-	destination := &zfsRecvDestination{dataset: "metal/images/bad-digest", destroyOnDiscard: true}
-	err := downloadStream(t.Context(), server.Client(), server.URL+"?signature=topsecret", strings.Repeat("0", 64), destination)
+	tempDir := filepath.Join(directory, "work")
+	verified, err := downloadVerifiedStream(t.Context(), server.Client(), server.URL+"?signature=topsecret", strings.Repeat("0", 64), tempDir, 0)
+	if verified != nil {
+		verified.discard()
+		t.Fatal("returned non-nil verified stream on digest mismatch")
+	}
 	if !errors.Is(err, ErrImageIntegrity) {
 		t.Fatalf("error = %v, want ErrImageIntegrity", err)
 	}
 	if strings.Contains(err.Error(), "topsecret") {
 		t.Fatalf("error leaked signed URL query: %v", err)
 	}
-
-	commands := commandLog(t, logFile)
-	want := []string{"recv metal/images/bad-digest", "destroy -r metal/images/bad-digest"}
-	if !slices.Equal(commands, want) {
-		t.Fatalf("commands = %v, want %v", commands, want)
+	if _, statErr := os.Stat(logFile); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("zfs was invoked despite digest mismatch: %v", commandLog(t, logFile))
 	}
-	assertProcessReaped(t, readProcessID(t, pidFile))
+	matches, _ := filepath.Glob(filepath.Join(tempDir, "stream-*"))
+	if len(matches) != 0 {
+		t.Fatalf("leftover temp stream files: %v", matches)
+	}
 }
 
-func TestZFSRecvDestinationNonZeroExitFailsWithoutRetryAndReapsChild(t *testing.T) {
+func TestDownloadVerifiedStreamSizeLimitAndTruncationLeaveNoTempFile(t *testing.T) {
+	content := bytes.Repeat([]byte("limit-check-payload-"), 2048)
+	digest := sha256.Sum256(content)
+	compressed := encodeStreamingZstd(t, content)
+
+	t.Run("size limit exceeded", func(t *testing.T) {
+		tempDir := t.TempDir()
+		server := serveArtifact(t, compressed)
+		verified, err := downloadVerifiedStream(t.Context(), server.Client(), server.URL, hex.EncodeToString(digest[:]), tempDir, 1024)
+		if verified != nil {
+			verified.discard()
+		}
+		if !errors.Is(err, ErrImageIntegrity) {
+			t.Fatalf("error = %v, want ErrImageIntegrity", err)
+		}
+		matches, _ := filepath.Glob(filepath.Join(tempDir, "stream-*"))
+		if len(matches) != 0 {
+			t.Fatalf("leftover temp files: %v", matches)
+		}
+	})
+
+	t.Run("truncated stream", func(t *testing.T) {
+		tempDir := t.TempDir()
+		server := serveArtifact(t, compressed[:len(compressed)/2])
+		verified, err := downloadVerifiedStream(t.Context(), server.Client(), server.URL, hex.EncodeToString(digest[:]), tempDir, 0)
+		if verified != nil {
+			verified.discard()
+		}
+		if err == nil {
+			t.Fatal("truncated stream succeeded")
+		}
+		matches, _ := filepath.Glob(filepath.Join(tempDir, "stream-*"))
+		if len(matches) != 0 {
+			t.Fatalf("leftover temp files: %v", matches)
+		}
+	})
+}
+
+func TestReceiveVerifiedZFSStreamNonZeroExitReapsChild(t *testing.T) {
 	directory := t.TempDir()
 	logFile := filepath.Join(directory, "commands.log")
 	pidFile := filepath.Join(directory, "recv.pid")
@@ -341,41 +386,31 @@ if [ "$1" = "recv" ]; then
 fi
 `)
 
-	content := bytes.Repeat([]byte("zfs-stream-payload"), 256)
-	digest := sha256.Sum256(content)
-	compressed := encodeStreamingZstd(t, content)
-	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		requests.Add(1)
-		response.Header().Set("Content-Length", strconv.Itoa(len(compressed)))
-		_, _ = response.Write(compressed)
-	}))
-	defer server.Close()
+	streamFile, err := os.CreateTemp(directory, "verified-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(streamFile.Name())
+	defer streamFile.Close()
+	if _, err := streamFile.Write([]byte("verified-stream-bytes")); err != nil {
+		t.Fatal(err)
+	}
 
-	destination := &zfsRecvDestination{dataset: "metal/images/recv-fail", destroyOnDiscard: true}
-	err := downloadStream(t.Context(), server.Client(), server.URL+"?signature=topsecret", hex.EncodeToString(digest[:]), destination)
+	err = receiveVerifiedZFSStream(t.Context(), "metal/images/recv-fail", streamFile)
 	if err == nil {
-		t.Fatal("downloadStream unexpectedly succeeded")
+		t.Fatal("receiveVerifiedZFSStream unexpectedly succeeded")
 	}
 	if !strings.Contains(err.Error(), "wrong parent") {
 		t.Fatalf("error = %v, want stderr message", err)
 	}
-	if strings.Contains(err.Error(), "topsecret") {
-		t.Fatalf("error leaked signed URL query: %v", err)
-	}
-	if requests.Load() != 1 {
-		t.Fatalf("requests = %d, want 1 (non-zero zfs recv must not retry)", requests.Load())
-	}
-
 	commands := commandLog(t, logFile)
-	want := []string{"recv metal/images/recv-fail", "destroy -r metal/images/recv-fail"}
-	if !slices.Equal(commands, want) {
-		t.Fatalf("commands = %v, want %v", commands, want)
+	if !slices.Equal(commands, []string{"recv -u metal/images/recv-fail"}) {
+		t.Fatalf("commands = %v, want [recv -u metal/images/recv-fail]", commands)
 	}
 	assertProcessReaped(t, readProcessID(t, pidFile))
 }
 
-func TestZFSRecvDestinationContextCancellationKillsAndReapsChild(t *testing.T) {
+func TestReceiveVerifiedZFSStreamContextCancellationKillsAndReapsChild(t *testing.T) {
 	directory := t.TempDir()
 	logFile := filepath.Join(directory, "commands.log")
 	pidFile := filepath.Join(directory, "recv.pid")
@@ -389,23 +424,18 @@ if [ "$1" = "recv" ]; then
 fi
 `)
 
-	content := bytes.Repeat([]byte("zfs-stream-cancel"), 256)
-	digest := sha256.Sum256(content)
-	compressed := encodeStreamingZstd(t, content)
-
-	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		response.WriteHeader(http.StatusOK)
-		_, _ = response.Write(compressed[:zstd.HeaderMaxSize])
-		if flusher, ok := response.(http.Flusher); ok {
-			flusher.Flush()
-		}
-		<-request.Context().Done()
-	}))
-	defer server.Close()
+	streamFile, err := os.CreateTemp(directory, "verified-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(streamFile.Name())
+	defer streamFile.Close()
+	if _, err := streamFile.Write([]byte("verified-stream-cancel")); err != nil {
+		t.Fatal(err)
+	}
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-
 	done := make(chan struct{})
 	watcherDone := make(chan struct{})
 	go func() {
@@ -425,35 +455,16 @@ fi
 		cancel()
 	}()
 
-	destination := &zfsRecvDestination{dataset: "metal/images/canceled", destroyOnDiscard: true}
-	err := downloadStream(ctx, server.Client(), server.URL+"?signature=topsecret", hex.EncodeToString(digest[:]), destination)
+	err = receiveVerifiedZFSStream(ctx, "metal/images/canceled", streamFile)
 	close(done)
 	<-watcherDone
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
-	if strings.Contains(err.Error(), "topsecret") {
-		t.Fatalf("error leaked signed URL query: %v", err)
-	}
-
-	commands := commandLog(t, logFile)
-	want := []string{"recv metal/images/canceled", "destroy -r metal/images/canceled"}
-	if !slices.Equal(commands, want) {
-		t.Fatalf("commands = %v, want %v", commands, want)
-	}
 	assertProcessReaped(t, readProcessID(t, pidFile))
 }
 
-func TestZFSRecvDestinationPreOpenRetryDoesNotDestroyParentDataset(t *testing.T) {
-	directory := t.TempDir()
-	logFile := filepath.Join(directory, "commands.log")
-	installFakeZFSCommand(t, `#!/bin/sh
-echo "$*" >> `+strconv.Quote(logFile)+`
-if [ "$1" = "recv" ]; then
-	exec cat > /dev/null
-fi
-`)
-
+func TestDownloadVerifiedStreamPreReceiveRetrySucceeds(t *testing.T) {
 	content := bytes.Repeat([]byte("differential-child"), 256)
 	digest := sha256.Sum256(content)
 	compressed := encodeStreamingZstd(t, content)
@@ -469,22 +480,17 @@ fi
 	}))
 	defer server.Close()
 
-	destination := &zfsRecvDestination{dataset: "metal/images/diff-retry", destroyOnDiscard: true}
-	err := downloadOnce(t.Context(), server.Client(), []string{server.URL}, hex.EncodeToString(digest[:]), destination, true)
-	if !errors.Is(err, errRetryableDownload) {
-		t.Fatalf("first attempt error = %v, want errRetryableDownload", err)
+	verified, err := downloadVerifiedStream(t.Context(), server.Client(), server.URL, hex.EncodeToString(digest[:]), t.TempDir(), 0)
+	if err != nil {
+		t.Fatalf("downloadVerifiedStream failed after transient 503: %v", err)
 	}
-	destination.discard()
-	if _, statErr := os.Stat(logFile); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("pre-open discard unexpectedly ran zfs: %v", statErr)
+	defer verified.discard()
+	if attempt.Load() != 2 {
+		t.Fatalf("attempts = %d, want 2", attempt.Load())
 	}
-
-	if err := downloadOnce(t.Context(), server.Client(), []string{server.URL}, hex.EncodeToString(digest[:]), destination, true); err != nil {
-		t.Fatalf("second attempt failed: %v", err)
-	}
-	commands := commandLog(t, logFile)
-	if !slices.Equal(commands, []string{"recv metal/images/diff-retry"}) {
-		t.Fatalf("commands = %v, want [recv metal/images/diff-retry]", commands)
+	got, err := io.ReadAll(verified.file)
+	if err != nil || !bytes.Equal(got, content) {
+		t.Fatalf("verified content mismatch (len=%d, err=%v)", len(got), err)
 	}
 }
 
@@ -497,64 +503,5 @@ func TestLimitedBufferCapsOutput(t *testing.T) {
 	}
 	if len(limited.String()) != maxCommandStderrBytes {
 		t.Fatalf("captured %d bytes, want %d", len(limited.String()), maxCommandStderrBytes)
-	}
-}
-
-func TestZFSRecvDestinationDoesNotRetryAfterOpenOnRetryableError(t *testing.T) {
-	directory := t.TempDir()
-	logFile := filepath.Join(directory, "commands.log")
-	pidFile := filepath.Join(directory, "recv.pid")
-
-	installFakeZFSCommand(t, `#!/bin/sh
-echo "$*" >> `+strconv.Quote(logFile)+`
-if [ "$1" = "recv" ]; then
-	echo $$ > `+strconv.Quote(pidFile)+`
-	exec cat >/dev/null
-fi
-`)
-
-	raw := make([]byte, 128<<10)
-	for index := range raw {
-		raw[index] = byte(index*31 + index/7)
-	}
-	compressed := encodeStreamingZstd(t, raw)
-	var part1Requests, part2Requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		switch request.URL.Path {
-		case "/part1":
-			part1Requests.Add(1)
-			_, _ = response.Write(compressed[:len(compressed)/2])
-		case "/part2":
-			part2Requests.Add(1)
-			deadline := time.Now().Add(2 * time.Second)
-			for time.Now().Before(deadline) {
-				if data, err := os.ReadFile(pidFile); err == nil && strings.TrimSpace(string(data)) != "" {
-					break
-				}
-				time.Sleep(5 * time.Millisecond)
-			}
-			response.WriteHeader(http.StatusServiceUnavailable)
-		}
-	}))
-	defer server.Close()
-
-	destination := &zfsRecvDestination{dataset: "metal/images/diff-dirty", destroyOnDiscard: false}
-	err := downloadArtifact(
-		t.Context(),
-		server.Client(),
-		[]string{server.URL + "/part1", server.URL + "/part2"},
-		strings.Repeat("a", 64),
-		destination,
-		true,
-	)
-	if err == nil {
-		t.Fatal("download succeeded despite retryable mid-stream failure")
-	}
-	if part1Requests.Load() != 1 || part2Requests.Load() != 1 {
-		t.Fatalf("requests = (%d, %d), want (1, 1): must not retry after zfs recv opens", part1Requests.Load(), part2Requests.Load())
-	}
-	assertProcessReaped(t, readProcessID(t, pidFile))
-	if commands := commandLog(t, logFile); len(commands) != 1 || commands[0] != "recv metal/images/diff-dirty" {
-		t.Fatalf("commands = %v, want single recv without retry or parent destroy", commands)
 	}
 }

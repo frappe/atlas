@@ -41,6 +41,10 @@ const (
 	// maxCommandStderrBytes bounds captured stderr from child commands such as
 	// `zfs recv`, so runaway output cannot exhaust host memory.
 	maxCommandStderrBytes = 16 << 10
+
+	// defaultMaxVerifiedStreamBytes bounds the temporary decoded ZFS stream file
+	// written before SHA-256 verification. Tests may override via the destination.
+	defaultMaxVerifiedStreamBytes = int64(1) << 40
 )
 
 // downloadDestination receives the decoded bytes of one download attempt.
@@ -101,12 +105,8 @@ func downloadArtifact(ctx context.Context, client *http.Client, sources []string
 		if err == nil {
 			return nil
 		}
-		retryBlocked := false
-		if guard, ok := destination.(interface{ preventRetryAfterOpen() bool }); ok {
-			retryBlocked = guard.preventRetryAfterOpen()
-		}
 		destination.discard()
-		if retryBlocked || !errors.Is(err, errRetryableDownload) {
+		if !errors.Is(err, errRetryableDownload) {
 			return fmt.Errorf("download %s: %w", redactedSource, err)
 		}
 		lastError = err
@@ -308,128 +308,120 @@ func (limited *limitedBuffer) String() string {
 	return limited.buffer.String()
 }
 
-// zfsRecvDestination streams decoded bytes directly into `zfs recv`.
-type zfsRecvDestination struct {
-	dataset          string
-	destroyOnDiscard bool
+// verifiedStreamFileDestination decodes one ZFS stream artifact into a private,
+// size-bounded temporary file so its SHA-256 is verified before `zfs recv` runs.
+type verifiedStreamFileDestination struct {
+	directory string
+	maxBytes  int64
 
-	opened  bool
-	cancel  context.CancelFunc
-	command *exec.Cmd
-	stdin   *os.File
-	stderr  *limitedBuffer
+	file    *os.File
+	written int64
 }
 
-func (destination *zfsRecvDestination) open(ctx context.Context, _ int64) (io.Writer, error) {
-	pipeReader, pipeWriter, err := os.Pipe()
+func (destination *verifiedStreamFileDestination) open(_ context.Context, _ int64) (io.Writer, error) {
+	if err := os.MkdirAll(destination.directory, 0o750); err != nil {
+		return nil, err
+	}
+	file, err := os.CreateTemp(destination.directory, "stream-*")
 	if err != nil {
-		return nil, fmt.Errorf("create zfs recv pipe: %w", err)
+		return nil, err
 	}
-
-	commandContext, cancel := context.WithCancel(ctx)
-	stderr := &limitedBuffer{limit: maxCommandStderrBytes}
-	// Never pass -F to zfs recv; a forced receive can silently roll back an existing snapshot.
-	command := exec.CommandContext(commandContext, "zfs", "recv", destination.dataset)
-	command.Stdin = pipeReader
-	command.Stderr = stderr
-	if err := command.Start(); err != nil {
-		pipeReader.Close()
-		pipeWriter.Close()
-		cancel()
-		return nil, fmt.Errorf("start zfs recv %s: %w", destination.dataset, err)
-	}
-	pipeReader.Close()
-
-	destination.opened = true
-	destination.cancel = cancel
-	destination.command = command
-	destination.stdin = pipeWriter
-	destination.stderr = stderr
+	destination.file = file
+	destination.written = 0
 	return destination, nil
 }
 
-func (destination *zfsRecvDestination) Write(data []byte) (int, error) {
-	written, err := destination.stdin.Write(data)
-	if err != nil {
-		_ = destination.closeStdin()
-		if waitErr := destination.wait(); waitErr != nil {
-			return written, destination.receiveError(waitErr)
-		}
+func (destination *verifiedStreamFileDestination) Write(data []byte) (int, error) {
+	limit := destination.maxBytes
+	if limit <= 0 {
+		limit = defaultMaxVerifiedStreamBytes
 	}
+	if destination.written+int64(len(data)) > limit {
+		return 0, fmt.Errorf("%w: decoded stream exceeds temporary disk limit of %d bytes", ErrImageIntegrity, limit)
+	}
+	written, err := destination.file.Write(data)
+	destination.written += int64(written)
 	return written, err
 }
 
-func (destination *zfsRecvDestination) commit() error {
-	if destination.command == nil {
-		return fmt.Errorf("zfs recv %s was not started", destination.dataset)
+func (destination *verifiedStreamFileDestination) commit() error {
+	if destination.file == nil {
+		return fmt.Errorf("verified stream file was not opened")
 	}
-
-	closeErr := destination.closeStdin()
-	waitErr := destination.wait()
-	if waitErr != nil {
-		return destination.receiveError(waitErr)
+	if err := destination.file.Sync(); err != nil {
+		return err
 	}
-	if closeErr != nil {
-		return fmt.Errorf("close zfs recv %s stdin: %w", destination.dataset, closeErr)
+	if _, err := destination.file.Seek(0, io.SeekStart); err != nil {
+		return err
 	}
-
-	destination.opened = false
-	destination.stderr = nil
 	return nil
 }
 
-// preventRetryAfterOpen stops retries once zfs recv has started writing so a
-// later attempt cannot reuse a partially modified dataset.
-func (destination *zfsRecvDestination) preventRetryAfterOpen() bool {
-	return destination.opened
+func (destination *verifiedStreamFileDestination) discard() {
+	if destination.file == nil {
+		return
+	}
+	path := destination.file.Name()
+	_ = destination.file.Close()
+	_ = os.Remove(path)
+	destination.file = nil
+	destination.written = 0
 }
 
-func (destination *zfsRecvDestination) discard() {
-	// Cancel before closing stdin so an aborted receive cannot see a clean EOF
-	// and commit, and reap the process before destroying the dataset.
-	if destination.cancel != nil {
-		destination.cancel()
+// downloadVerifiedStream fetches, decompresses, and verifies one ZFS stream
+// into a private temporary file. The caller owns closing and removing the
+// returned destination via discard().
+func downloadVerifiedStream(
+	ctx context.Context,
+	client *http.Client,
+	source, expectedDigest, directory string,
+	maxBytes int64,
+	loggers ...*slog.Logger,
+) (*verifiedStreamFileDestination, error) {
+	destination := &verifiedStreamFileDestination{
+		directory: directory,
+		maxBytes:  maxBytes,
 	}
-	_ = destination.closeStdin()
-	_ = destination.wait()
-	destination.stderr = nil
-	if destination.opened && destination.destroyOnDiscard {
-		_ = destroyIfPresent(context.Background(), destination.dataset)
+	if err := downloadStream(ctx, client, source, expectedDigest, destination, loggers...); err != nil {
+		destination.discard()
+		return nil, err
 	}
-	destination.opened = false
+	return destination, nil
 }
 
-func (destination *zfsRecvDestination) closeStdin() error {
-	if destination.stdin == nil {
-		return nil
+// receiveVerifiedZFSStream feeds an already digest-verified open file descriptor
+// into `zfs recv -u` (never `-F`), suppressing automatic mounts and reaping the
+// child process on every exit.
+func receiveVerifiedZFSStream(ctx context.Context, dataset string, verifiedFile *os.File) error {
+	if verifiedFile == nil {
+		return fmt.Errorf("zfs recv %s: verified stream file is nil", dataset)
 	}
-	err := destination.stdin.Close()
-	destination.stdin = nil
-	return err
-}
+	if _, err := verifiedFile.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("rewind verified stream for %s: %w", dataset, err)
+	}
 
-func (destination *zfsRecvDestination) wait() error {
-	if destination.command == nil {
-		return nil
-	}
-	err := destination.command.Wait()
-	destination.command = nil
-	if destination.cancel != nil {
-		destination.cancel()
-		destination.cancel = nil
-	}
-	return err
-}
+	commandContext, cancel := context.WithCancel(ctx)
+	defer cancel()
 
-func (destination *zfsRecvDestination) receiveError(err error) error {
-	output := ""
-	if destination.stderr != nil {
-		output = strings.TrimSpace(destination.stderr.String())
+	stderr := &limitedBuffer{limit: maxCommandStderrBytes}
+	// Pass -u to suppress automatic mounts and never pass -F.
+	command := exec.CommandContext(commandContext, "zfs", "recv", "-u", dataset)
+	command.Stdin = verifiedFile
+	command.Stderr = stderr
+	if err := command.Start(); err != nil {
+		return fmt.Errorf("start zfs recv %s: %w", dataset, err)
 	}
-	if output == "" {
-		return fmt.Errorf("zfs recv %s: %w", destination.dataset, err)
+	if err := command.Wait(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		output := strings.TrimSpace(stderr.String())
+		if output == "" {
+			return fmt.Errorf("zfs recv %s: %w", dataset, err)
+		}
+		return fmt.Errorf("zfs recv %s: %w: %s", dataset, err, output)
 	}
-	return fmt.Errorf("zfs recv %s: %w: %s", destination.dataset, err, output)
+	return nil
 }
 
 // temporaryFileDestination downloads into a temporary file in directory.

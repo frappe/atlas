@@ -132,9 +132,13 @@ func TestStoreKernelKeepsOnlyAMatchingKernel(t *testing.T) {
 }
 
 type statefulZFSOptions struct {
-	existingDatasets []string
-	failRecvCall     int
-	failSnapshot     bool
+	existingDatasets  []string
+	failRecvCall      int
+	failSnapshot      bool
+	datasetType       string
+	failSnapshotCheck bool
+	dependentClones   []string
+	failDestroyFile   string
 }
 
 type statefulZFSFixture struct {
@@ -180,6 +184,20 @@ func installStatefulFakeZFS(t *testing.T, options statefulZFSOptions) statefulZF
 	if options.failSnapshot {
 		failSnapshotValue = 1
 	}
+	failSnapshotCheckValue := 0
+	if options.failSnapshotCheck {
+		failSnapshotCheckValue = 1
+	}
+	datasetType := options.datasetType
+	if datasetType == "" {
+		datasetType = "volume"
+	}
+	for _, cloned := range options.dependentClones {
+		marker := filepath.Join(stateDir, "clone_"+strings.ReplaceAll(cloned, "/", "_"))
+		if err := os.WriteFile(marker, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	script := fmt.Sprintf(`#!/bin/sh
 echo "$*" >> %q
@@ -188,6 +206,9 @@ RECV_DIR=%q
 COUNT_FILE=%q
 FAIL_RECV_CALL=%d
 FAIL_SNAPSHOT=%d
+FAIL_SNAPSHOT_CHECK=%d
+DATASET_TYPE=%q
+FAIL_DESTROY_FILE=%q
 
 key() {
 	printf '%%s' "$1" | tr '/' '_'
@@ -195,14 +216,41 @@ key() {
 
 case "$1" in
 list)
-	if [ -f "$STATE_DIR/$(key "$2")" ]; then
+	target=""
+	is_snapshot=0
+	for arg in "$@"; do
+		if [ "$arg" = "snapshot" ]; then
+			is_snapshot=1
+		fi
+		target="$arg"
+	done
+	if [ "$is_snapshot" -eq 1 ] && [ "$FAIL_SNAPSHOT_CHECK" -eq 1 ]; then
+		echo "cannot open '$target': permission denied" >&2
+		exit 1
+	fi
+	if [ -f "$STATE_DIR/$(key "$target")" ]; then
 		exit 0
 	fi
-	echo "cannot open '$2': dataset does not exist" >&2
+	echo "cannot open '$target': dataset does not exist" >&2
 	exit 1
+	;;
+get)
+	target=""
+	for arg in "$@"; do
+		target="$arg"
+	done
+	if [ ! -f "$STATE_DIR/$(key "$target")" ]; then
+		echo "cannot open '$target': dataset does not exist" >&2
+		exit 1
+	fi
+	echo "$DATASET_TYPE"
+	exit 0
 	;;
 recv)
 	dataset="$2"
+	if [ "$2" = "-u" ]; then
+		dataset="$3"
+	fi
 	count=0
 	if [ -f "$COUNT_FILE" ]; then
 		count=$(cat "$COUNT_FILE")
@@ -226,22 +274,36 @@ snapshot)
 		echo "cannot open '$dataset': dataset does not exist" >&2
 		exit 1
 	fi
+	touch "$STATE_DIR/$(key "$2")"
 	exit 0
 	;;
 destroy)
 	dataset="$2"
+	recursive=0
 	if [ "$2" = "-r" ]; then
+		recursive=1
 		dataset="$3"
+	fi
+	if [ -n "$FAIL_DESTROY_FILE" ] && [ -f "$FAIL_DESTROY_FILE" ]; then
+		echo "cannot destroy '$dataset': dataset is busy" >&2
+		exit 1
+	fi
+	if [ -f "$STATE_DIR/clone_$(key "$dataset")" ]; then
+		echo "cannot destroy '$dataset': filesystem has dependent clones" >&2
+		exit 1
 	fi
 	if [ -f "$STATE_DIR/$(key "$dataset")" ]; then
 		rm -f "$STATE_DIR/$(key "$dataset")"
+		if [ "$recursive" -eq 1 ]; then
+			rm -f "$STATE_DIR/$(key "$dataset")@"*
+		fi
 		exit 0
 	fi
 	echo "cannot open '$dataset': dataset does not exist" >&2
 	exit 1
 	;;
 esac
-`, logFile, stateDir, recvDir, countFile, options.failRecvCall, failSnapshotValue)
+`, logFile, stateDir, recvDir, countFile, options.failRecvCall, failSnapshotValue, failSnapshotCheckValue, datasetType, options.failDestroyFile)
 
 	if err := os.WriteFile(filepath.Join(directory, "zfs"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -257,7 +319,7 @@ func sha256Hex(data []byte) string {
 
 func TestEnsureImageRawCacheHitWithLegacyAndExplicitFormat(t *testing.T) {
 	fixture := installStatefulFakeZFS(t, statefulZFSOptions{
-		existingDatasets: []string{"metal/images/ubuntu"},
+		existingDatasets: []string{"metal/images/ubuntu", "metal/images/ubuntu@ready"},
 	})
 	imageStore := NewStores(t.Context(), "metal", t.TempDir(), nil, telemetry.NewRegistry(nil)).Images
 	kernel := []byte("vmlinux-raw")
@@ -355,7 +417,7 @@ func TestEnsureImageFullZFSStreamImportAndCacheHit(t *testing.T) {
 	}
 
 	commands := commandLog(t, fixture.logFile)
-	recvIndex := slices.Index(commands, "recv metal/images/ubuntu-zfs")
+	recvIndex := slices.Index(commands, "recv -u metal/images/ubuntu-zfs")
 	snapshotIndex := slices.Index(commands, "snapshot metal/images/ubuntu-zfs@ready")
 	if recvIndex < 0 || snapshotIndex < 0 || recvIndex >= snapshotIndex {
 		t.Fatalf("commands = %v, want recv before snapshot without -F", commands)
@@ -430,8 +492,8 @@ func TestEnsureImageDifferentialZFSStreamImport(t *testing.T) {
 		}
 	}
 	want := []string{
-		"recv metal/images/ubuntu-diff",
-		"recv metal/images/ubuntu-diff",
+		"recv -u metal/images/ubuntu-diff",
+		"recv -u metal/images/ubuntu-diff",
 		"snapshot metal/images/ubuntu-diff@ready",
 	}
 	if !slices.Equal(mutatingCommands, want) {
@@ -588,46 +650,61 @@ func TestEnsureImageZFSStreamFailureCleansOnlyTargetDataset(t *testing.T) {
 	compressedChild := encodeStreamingZstd(t, childStream)
 
 	cases := []struct {
-		name         string
-		zfsOptions   statefulZFSOptions
-		parentDigest string
-		childDigest  string
-		childBody    []byte
-		wantErr      error
+		name          string
+		zfsOptions    statefulZFSOptions
+		parentDigest  string
+		childDigest   string
+		childBody     []byte
+		wantErr       error
+		wantRecvCount int
 	}{
 		{
-			name:         "bad parent digest",
-			parentDigest: strings.Repeat("0", 64),
-			childDigest:  sha256Hex(childStream),
-			childBody:    compressedChild,
-			wantErr:      ErrImageIntegrity,
+			name:          "bad parent digest starts zero receivers",
+			parentDigest:  strings.Repeat("0", 64),
+			childDigest:   sha256Hex(childStream),
+			childBody:     compressedChild,
+			wantErr:       ErrImageIntegrity,
+			wantRecvCount: 0,
 		},
 		{
-			name:         "bad child digest",
-			parentDigest: sha256Hex(parentStream),
-			childDigest:  strings.Repeat("0", 64),
-			childBody:    compressedChild,
-			wantErr:      ErrImageIntegrity,
+			name:          "bad child digest starts only verified parent receiver",
+			parentDigest:  sha256Hex(parentStream),
+			childDigest:   strings.Repeat("0", 64),
+			childBody:     compressedChild,
+			wantErr:       ErrImageIntegrity,
+			wantRecvCount: 1,
 		},
 		{
-			name:         "wrong parent rejected by zfs recv",
-			zfsOptions:   statefulZFSOptions{failRecvCall: 2},
-			parentDigest: sha256Hex(parentStream),
-			childDigest:  sha256Hex(childStream),
-			childBody:    compressedChild,
+			name:          "wrong parent rejected by zfs recv",
+			zfsOptions:    statefulZFSOptions{failRecvCall: 2},
+			parentDigest:  sha256Hex(parentStream),
+			childDigest:   sha256Hex(childStream),
+			childBody:     compressedChild,
+			wantRecvCount: 2,
 		},
 		{
-			name:         "interrupted receive truncated stream",
-			parentDigest: sha256Hex(parentStream),
-			childDigest:  sha256Hex(childStream),
-			childBody:    compressedChild[:len(compressedChild)/2],
+			name:          "interrupted receive truncated stream",
+			parentDigest:  sha256Hex(parentStream),
+			childDigest:   sha256Hex(childStream),
+			childBody:     compressedChild[:len(compressedChild)/2],
+			wantRecvCount: 1,
 		},
 		{
-			name:         "snapshot failure destroys received dataset",
-			zfsOptions:   statefulZFSOptions{failSnapshot: true},
-			parentDigest: sha256Hex(parentStream),
-			childDigest:  sha256Hex(childStream),
-			childBody:    compressedChild,
+			name:          "unexpected non-volume dataset rejected before snapshot",
+			zfsOptions:    statefulZFSOptions{datasetType: "filesystem"},
+			parentDigest:  sha256Hex(parentStream),
+			childDigest:   sha256Hex(childStream),
+			childBody:     compressedChild,
+			wantErr:       ErrImageIntegrity,
+			wantRecvCount: 2,
+		},
+		{
+			name:          "snapshot failure destroys received dataset",
+			zfsOptions:    statefulZFSOptions{failSnapshot: true},
+			parentDigest:  sha256Hex(parentStream),
+			childDigest:   sha256Hex(childStream),
+			childBody:     compressedChild,
+			wantRecvCount: 2,
 		},
 	}
 
@@ -687,7 +764,16 @@ func TestEnsureImageZFSStreamFailureCleansOnlyTargetDataset(t *testing.T) {
 				t.Fatalf("manifest exists after failure: found=%v err=%v", found, loadErr)
 			}
 			commands := commandLog(t, fixture.logFile)
-			if !slices.Contains(commands, "destroy -r metal/images/broken") {
+			recvCount := 0
+			for _, cmd := range commands {
+				if strings.HasPrefix(cmd, "recv ") {
+					recvCount++
+				}
+			}
+			if recvCount != testCase.wantRecvCount {
+				t.Fatalf("recv count = %d, want %d (commands = %v)", recvCount, testCase.wantRecvCount, commands)
+			}
+			if testCase.wantRecvCount > 0 && !slices.Contains(commands, "destroy -r metal/images/broken") {
 				t.Fatalf("target dataset was not destroyed: commands = %v", commands)
 			}
 			if slices.Contains(commands, "destroy -r metal/images/other-image") {
@@ -696,6 +782,243 @@ func TestEnsureImageZFSStreamFailureCleansOnlyTargetDataset(t *testing.T) {
 			if !testCase.zfsOptions.failSnapshot && slices.Contains(commands, "snapshot metal/images/broken@ready") {
 				t.Fatalf("snapshot ran despite earlier failure: commands = %v", commands)
 			}
+			if _, statErr := os.Stat(imageStore.imageDirectory("broken")); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("failed import directory remains: %v", statErr)
+			}
 		})
+	}
+}
+
+func TestEnsureImageRequiresReadySnapshotForCacheHit(t *testing.T) {
+	kernel := []byte("vmlinux-ready-test")
+	parentStream := bytes.Repeat([]byte("parent-ready-"), 256)
+	childStream := bytes.Repeat([]byte("child-ready-"), 256)
+	compressedParent := encodeStreamingZstd(t, parentStream)
+	compressedChild := encodeStreamingZstd(t, childStream)
+
+	newTestServer := func(t *testing.T) (*httptest.Server, *atomic.Int32) {
+		t.Helper()
+		var childHits atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+			switch request.URL.Path {
+			case "/kernel":
+				_, _ = response.Write(kernel)
+			case "/parent":
+				_, _ = response.Write(compressedParent)
+			case "/child":
+				childHits.Add(1)
+				_, _ = response.Write(compressedChild)
+			default:
+				response.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(server.Close)
+		return server, &childHits
+	}
+
+	t.Run("matching manifest without ready snapshot triggers clean rebuild from full", func(t *testing.T) {
+		fixture := installStatefulFakeZFS(t, statefulZFSOptions{
+			existingDatasets: []string{"metal/images/stale"},
+		})
+		imageStore := NewStores(t.Context(), "metal", t.TempDir(), nil, telemetry.NewRegistry(nil)).Images
+		server, childHits := newTestServer(t)
+		imageStore.httpClient = server.Client()
+		if err := imageStore.StoreKernel(sha256Hex(kernel), bytes.NewReader(kernel)); err != nil {
+			t.Fatal(err)
+		}
+		if err := imageStore.saveImageManifest("stale", imageManifest{
+			Format:           vm.ImageFormatZFSStream,
+			BaseRootfsSHA256: sha256Hex(parentStream),
+			RootfsSHA256:     sha256Hex(childStream),
+			KernelSHA256:     sha256Hex(kernel),
+			Architecture:     runtime.GOARCH,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		img := vm.Image{
+			Name:             "stale",
+			Format:           vm.ImageFormatZFSStream,
+			BaseRootfsURL:    server.URL + "/parent",
+			BaseRootfsSHA256: sha256Hex(parentStream),
+			RootfsURL:        server.URL + "/child",
+			RootfsSHA256:     sha256Hex(childStream),
+			KernelURL:        server.URL + "/kernel",
+			KernelSHA256:     sha256Hex(kernel),
+			Architecture:     runtime.GOARCH,
+		}
+		if err := imageStore.ensureImage(t.Context(), "stale", img); err != nil {
+			t.Fatalf("rebuild failed: %v", err)
+		}
+		if childHits.Load() != 1 || !fixture.datasetExists("metal/images/stale@ready") {
+			t.Fatalf("childHits = %d, @ready exists = %v", childHits.Load(), fixture.datasetExists("metal/images/stale@ready"))
+		}
+		// Subsequent call is a fast cache hit with zero additional downloads.
+		if err := imageStore.ensureImage(t.Context(), "stale", img); err != nil {
+			t.Fatalf("second ensureImage failed: %v", err)
+		}
+		if childHits.Load() != 1 {
+			t.Fatalf("childHits after cache hit = %d, want 1", childHits.Load())
+		}
+	})
+
+	t.Run("snapshot query error does not trigger destructive recovery", func(t *testing.T) {
+		fixture := installStatefulFakeZFS(t, statefulZFSOptions{
+			existingDatasets:  []string{"metal/images/perm"},
+			failSnapshotCheck: true,
+		})
+		imageStore := NewStores(t.Context(), "metal", t.TempDir(), nil, telemetry.NewRegistry(nil)).Images
+		if err := imageStore.saveImageManifest("perm", imageManifest{
+			Format:       vm.ImageFormatZFSStream,
+			RootfsSHA256: sha256Hex(childStream),
+			KernelSHA256: sha256Hex(kernel),
+			Architecture: runtime.GOARCH,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		err := imageStore.ensureImage(t.Context(), "perm", vm.Image{
+			Name:         "perm",
+			Format:       vm.ImageFormatZFSStream,
+			RootfsURL:    "https://unused.example/rootfs",
+			RootfsSHA256: sha256Hex(childStream),
+			KernelURL:    "https://unused.example/kernel",
+			KernelSHA256: sha256Hex(kernel),
+			Architecture: runtime.GOARCH,
+		})
+		if err == nil || !strings.Contains(err.Error(), "permission denied") {
+			t.Fatalf("err = %v, want permission denied", err)
+		}
+		if !fixture.datasetExists("metal/images/perm") {
+			t.Fatal("dataset was destroyed on query error")
+		}
+	})
+
+	t.Run("active clone blocks destructive rebuild and unrelated dataset returns conflict", func(t *testing.T) {
+		fixture := installStatefulFakeZFS(t, statefulZFSOptions{
+			existingDatasets: []string{"metal/images/cloned", "metal/images/unrelated"},
+			dependentClones:  []string{"metal/images/cloned"},
+		})
+		imageStore := NewStores(t.Context(), "metal", t.TempDir(), nil, telemetry.NewRegistry(nil)).Images
+		if err := imageStore.saveImageManifest("cloned", imageManifest{
+			Format:       vm.ImageFormatZFSStream,
+			RootfsSHA256: sha256Hex(childStream),
+			KernelSHA256: sha256Hex(kernel),
+			Architecture: runtime.GOARCH,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		err := imageStore.ensureImage(t.Context(), "cloned", vm.Image{
+			Name:         "cloned",
+			Format:       vm.ImageFormatZFSStream,
+			RootfsURL:    "https://unused.example/rootfs",
+			RootfsSHA256: sha256Hex(childStream),
+			KernelURL:    "https://unused.example/kernel",
+			KernelSHA256: sha256Hex(kernel),
+			Architecture: runtime.GOARCH,
+		})
+		if !errors.Is(err, ErrInUse) {
+			t.Fatalf("cloned err = %v, want ErrInUse", err)
+		}
+		if !fixture.datasetExists("metal/images/cloned") {
+			t.Fatal("cloned dataset was destroyed")
+		}
+
+		// Unrelated dataset with no manifest and no import intent is never destroyed.
+		err = imageStore.ensureImage(t.Context(), "unrelated", vm.Image{
+			Name:         "unrelated",
+			Format:       vm.ImageFormatZFSStream,
+			RootfsURL:    "https://unused.example/rootfs",
+			RootfsSHA256: sha256Hex(childStream),
+			KernelURL:    "https://unused.example/kernel",
+			KernelSHA256: sha256Hex(kernel),
+			Architecture: runtime.GOARCH,
+		})
+		if !errors.Is(err, ErrImageConflict) {
+			t.Fatalf("unrelated err = %v, want ErrImageConflict", err)
+		}
+		if !fixture.datasetExists("metal/images/unrelated") {
+			t.Fatal("unrelated dataset was destroyed")
+		}
+	})
+}
+
+func TestPruneImagesRecoversOrphanedImportsAfterRestart(t *testing.T) {
+	now := time.Now().UTC()
+	failDestroyFlag := filepath.Join(t.TempDir(), "fail-destroy")
+	if err := os.WriteFile(failDestroyFlag, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	fixture := installStatefulFakeZFS(t, statefulZFSOptions{
+		existingDatasets: []string{
+			"metal/images/orphan-full",
+			"metal/images/orphan-ready",
+			"metal/images/orphan-ready@ready",
+			"metal/images/complete",
+			"metal/images/complete@ready",
+			"metal/images/unrelated",
+		},
+		failDestroyFile: failDestroyFlag,
+	})
+	imagesDir := filepath.Join(t.TempDir(), "images")
+	beforeRestart := NewStores(t.Context(), "metal", imagesDir, nil, telemetry.NewRegistry(nil)).Images
+
+	// Simulate crashes after full receive (with leftover temp stream file) and after @ready before manifest.
+	for _, ref := range []string{"orphan-full", "orphan-ready"} {
+		if err := beforeRestart.saveImportIntent(ref); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(beforeRestart.imageDirectory("orphan-full"), "stream-leftover"), []byte("tmp"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := beforeRestart.saveImageManifest("complete", imageManifest{
+		Format:       vm.ImageFormatZFSStream,
+		RootfsSHA256: strings.Repeat("a", 64),
+		KernelSHA256: strings.Repeat("b", 64),
+		Architecture: runtime.GOARCH,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := beforeRestart.RecordImageUse("complete", now.Add(6*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reopen a fresh store after restart; first prune hits transient destroy failure and keeps intent.
+	afterRestart := NewStores(t.Context(), "metal", imagesDir, nil, telemetry.NewRegistry(nil)).Images
+	future := now.Add(7 * 24 * time.Hour)
+	if err := afterRestart.PruneImages(t.Context(), nil, future, 48*time.Hour); err == nil {
+		t.Fatal("expected transient destroy error")
+	}
+	if _, err := os.Stat(afterRestart.importIntentFile("orphan-full")); err != nil {
+		t.Fatalf("import-intent.json removed despite failed destroy: %v", err)
+	}
+
+	// Clear transient failure and prune again: orphaned imports are removed, complete and unrelated stay.
+	if err := os.Remove(failDestroyFlag); err != nil {
+		t.Fatal(err)
+	}
+	if err := afterRestart.PruneImages(t.Context(), nil, future, 48*time.Hour); err != nil {
+		t.Fatalf("retry prune failed: %v", err)
+	}
+	for _, ref := range []string{"orphan-full", "orphan-ready"} {
+		if fixture.datasetExists("metal/images/" + ref) {
+			t.Fatalf("orphaned dataset %s still exists after prune", ref)
+		}
+		if _, err := os.Stat(afterRestart.imageDirectory(ref)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("orphaned directory %s still exists: %v", ref, err)
+		}
+	}
+	if !fixture.datasetExists("metal/images/complete") || !fixture.datasetExists("metal/images/unrelated") {
+		t.Fatal("complete or unrelated dataset was wrongly removed")
+	}
+
+	// Second prune makes no further mutating changes.
+	commandsBefore := len(commandLog(t, fixture.logFile))
+	if err := afterRestart.PruneImages(t.Context(), nil, future, 48*time.Hour); err != nil {
+		t.Fatalf("second prune failed: %v", err)
+	}
+	if len(commandLog(t, fixture.logFile)) != commandsBefore {
+		t.Fatalf("second prune issued extra commands: %v", commandLog(t, fixture.logFile)[commandsBefore:])
 	}
 }

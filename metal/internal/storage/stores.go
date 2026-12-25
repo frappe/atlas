@@ -68,6 +68,7 @@ type ImageStore struct {
 	policiesFile     string
 	httpClient       *http.Client
 	imageLocks       sync.Map
+	maxStreamBytes   int64
 	logger           *slog.Logger
 	telemetry        *telemetry.Registry
 }
@@ -81,17 +82,18 @@ type SnapshotStore struct {
 	snapshotLocks sync.Map
 	bookmarkLocks sync.Map
 
-	uploadsMutex     sync.Mutex
-	uploads          map[string]*snapshotUpload
-	activeBookmarks  map[string]int
-	lifecycleMutex   sync.Mutex
-	rootContext      context.Context
-	rootCancel       context.CancelFunc
-	uploadsWaitGroup sync.WaitGroup
-	closed           bool
-	logger           *slog.Logger
-	telemetry        *telemetry.Registry
-	runner           stagingCommandRunner
+	uploadsMutex      sync.Mutex
+	uploads           map[string]*snapshotUpload
+	deletingSnapshots map[string]int
+	activeBookmarks   map[string]int
+	lifecycleMutex    sync.Mutex
+	rootContext       context.Context
+	rootCancel        context.CancelFunc
+	uploadsWaitGroup  sync.WaitGroup
+	closed            bool
+	logger            *slog.Logger
+	telemetry         *telemetry.Registry
+	runner            stagingCommandRunner
 }
 
 // stagingCommandRunner runs the ZFS commands used for staging cleanup.
@@ -132,17 +134,18 @@ func NewStores(parentContext context.Context, poolName, imagesDirectory string, 
 		VirtualMachines: &VirtualMachineStore{pool: pool, images: images},
 		Images:          images,
 		Snapshots: &SnapshotStore{
-			pool:            pool,
-			images:          images,
-			directory:       filepath.Join(baseDirectory, "snapshots"),
-			httpClient:      newImageHTTPClient(logger),
-			uploads:         make(map[string]*snapshotUpload),
-			activeBookmarks: make(map[string]int),
-			rootContext:     rootContext,
-			rootCancel:      rootCancel,
-			logger:          logger,
-			telemetry:       registry,
-			runner:          platform.HostRunner{},
+			pool:              pool,
+			images:            images,
+			directory:         filepath.Join(baseDirectory, "snapshots"),
+			httpClient:        newImageHTTPClient(logger),
+			uploads:           make(map[string]*snapshotUpload),
+			deletingSnapshots: make(map[string]int),
+			activeBookmarks:   make(map[string]int),
+			rootContext:       rootContext,
+			rootCancel:        rootCancel,
+			logger:            logger,
+			telemetry:         registry,
+			runner:            platform.HostRunner{},
 		},
 	}
 }
@@ -231,6 +234,32 @@ func (store *SnapshotStore) isBackupBookmarkHeld(fullBookmark string) bool {
 	store.uploadsMutex.Lock()
 	defer store.uploadsMutex.Unlock()
 	return store.activeBookmarks[fullBookmark] > 0
+}
+
+// beginSnapshotDeletion blocks new upload admission for snapshotID while
+// deletion cancels an active upload and removes staging resources.
+func (store *SnapshotStore) beginSnapshotDeletion(snapshotID string) {
+	store.uploadsMutex.Lock()
+	store.deletingSnapshots[snapshotID]++
+	store.uploadsMutex.Unlock()
+}
+
+// endSnapshotDeletion releases one deletion marker for snapshotID.
+func (store *SnapshotStore) endSnapshotDeletion(snapshotID string) {
+	store.uploadsMutex.Lock()
+	if count := store.deletingSnapshots[snapshotID]; count <= 1 {
+		delete(store.deletingSnapshots, snapshotID)
+	} else {
+		store.deletingSnapshots[snapshotID] = count - 1
+	}
+	store.uploadsMutex.Unlock()
+}
+
+// currentUpload returns the active upload for snapshotID, or nil if none runs.
+func (store *SnapshotStore) currentUpload(snapshotID string) *snapshotUpload {
+	store.uploadsMutex.Lock()
+	defer store.uploadsMutex.Unlock()
+	return store.uploads[snapshotID]
 }
 
 // snapshotDirectory holds the staged kernel and metadata of one snapshot.
