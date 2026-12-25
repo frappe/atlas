@@ -536,3 +536,46 @@ func TestEnsureImageCacheIsolationConflicts(t *testing.T) {
 		})
 	}
 }
+
+func TestManifestForImageValidation(t *testing.T) {
+	validDigest := strings.Repeat("a", 64)
+	baseImage := vm.Image{
+		RootfsURL:    "https://images.example/rootfs",
+		RootfsSHA256: validDigest,
+		KernelURL:    "https://images.example/kernel",
+		KernelSHA256: validDigest,
+		Architecture: runtime.GOARCH,
+	}
+
+	invalidCases := []struct {
+		name   string
+		mutate func(*vm.Image)
+	}{
+		{"unknown format", func(image *vm.Image) { image.Format = "qcow2" }},
+		{"raw with base URL", func(image *vm.Image) { image.BaseRootfsURL = "https://images.example/base" }},
+		{"raw with base digest", func(image *vm.Image) { image.Format = vm.ImageFormatRaw; image.BaseRootfsSHA256 = validDigest }},
+		{"zfs-stream with base URL only", func(image *vm.Image) {
+			image.Format = vm.ImageFormatZFSStream
+			image.BaseRootfsURL = "https://images.example/base"
+		}},
+		{"zfs-stream with base digest only", func(image *vm.Image) {
+			image.Format = vm.ImageFormatZFSStream
+			image.BaseRootfsSHA256 = validDigest
+		}},
+		{"zfs-stream with invalid base digest", func(image *vm.Image) {
+			image.Format = vm.ImageFormatZFSStream
+			image.BaseRootfsURL = "https://images.example/base"
+			image.BaseRootfsSHA256 = "not-a-sha256"
+		}},
+	}
+
+	for _, testCase := range invalidCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			image := baseImage
+			testCase.mutate(&image)
+			if _, err := manifestForImage(image); !errors.Is(err, ErrImageIntegrity) {
+				t.Fatalf("manifestForImage error = %v, want ErrImageIntegrity", err)
+			}
+		})
+	}
+}
