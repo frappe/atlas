@@ -49,7 +49,11 @@ Before the first boot of a VM, the reconciler does steps 1 and 2 before it takes
 
 **A Machine image snapshot is not a VM rollback point.** Metal has no restore or promote operation. Atlas creates a new VM from the published image.
 
-Metal creates the snapshot ID shared with Atlas. A read-only staging clone keeps upload contents stable. Progress is saved, missing parts retry after restart, and upload activity extends staging life.
+Metal creates the snapshot ID shared with Atlas. Raw machine snapshots use a read-only staging clone whose progress is saved for restart resume.
+
+ZFS stream machine snapshots (`format: "zfs-stream"`) skip the staging clone and stream `zfs send` directly into zstd multipart upload. A full snapshot anchors a `#atlas-backup-<snapshot-id>` bookmark on the VM volume so later differentials send `zfs send -i <dataset>#<base> <dataset>@<snapshot>` from the same full base. Successful staging cleanup removes the temporary snapshot and keeps the full bookmark, while failed cleanup removes only the failed attempt's unverified bookmark. After Atlas marks a new full backup available, it calls `DELETE /v1/vms/{id}/backup-bookmarks?keep=<name>` to prune strictly older owned bookmarks that no active upload holds.
+
+When creating a new VM from a `zfs-stream` image, Metal imports the stream into a fresh self-contained `<pool>/images/<image-ref>` dataset via `zfs recv` without `-F` (receiving `base_rootfs` before `rootfs` for differentials), verifies both decoded SHA-256 digests and receive exit statuses, snapshots `@ready`, writes the manifest, and clones the new VM disk. System, rescue, sleep, and warm memory images stay `raw`.
 
 ## Limit disk IO
 
