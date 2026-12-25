@@ -101,8 +101,12 @@ func downloadArtifact(ctx context.Context, client *http.Client, sources []string
 		if err == nil {
 			return nil
 		}
+		retryBlocked := false
+		if guard, ok := destination.(interface{ preventRetryAfterOpen() bool }); ok {
+			retryBlocked = guard.preventRetryAfterOpen()
+		}
 		destination.discard()
-		if !errors.Is(err, errRetryableDownload) {
+		if retryBlocked || !errors.Is(err, errRetryableDownload) {
 			return fmt.Errorf("download %s: %w", redactedSource, err)
 		}
 		lastError = err
@@ -372,6 +376,12 @@ func (destination *zfsRecvDestination) commit() error {
 	destination.opened = false
 	destination.stderr = nil
 	return nil
+}
+
+// preventRetryAfterOpen stops retries once zfs recv has started writing so a
+// later attempt cannot reuse a partially modified dataset.
+func (destination *zfsRecvDestination) preventRetryAfterOpen() bool {
+	return destination.opened
 }
 
 func (destination *zfsRecvDestination) discard() {
