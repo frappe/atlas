@@ -1015,6 +1015,65 @@ func TestCreateSnapshotDownloadsTheKernelBeforeThePause(t *testing.T) {
 	}
 }
 
+type stageErrorSnapshots struct {
+	fakeSnapshots
+	stageFunc func(context.Context, SnapshotRequest) (StagedSnapshot, error)
+}
+
+func (snapshots *stageErrorSnapshots) Stage(ctx context.Context, request SnapshotRequest) (StagedSnapshot, error) {
+	return snapshots.stageFunc(ctx, request)
+}
+
+func TestCreateSnapshotResumeFailurePreservesBothCausesAndState(t *testing.T) {
+	missingBase := errors.New("base bookmark missing")
+	resumeCause := errors.New("vmm resume failed")
+
+	manager, runtime, _, _ := newTestManager(t)
+	manager.snapshots = &stageErrorSnapshots{
+		stageFunc: func(_ context.Context, request SnapshotRequest) (StagedSnapshot, error) {
+			if request.BaseBookmark != "" {
+				return StagedSnapshot{}, missingBase
+			}
+			return StagedSnapshot{ID: "snap-full"}, nil
+		},
+	}
+	if _, err := manager.Create(context.Background(), "machine-1", testSpecification()); err != nil {
+		t.Fatal(err)
+	}
+	runtime.state = StateRunning
+	runtime.resumeError = resumeCause
+
+	_, err := manager.CreateSnapshot(context.Background(), "machine-1", SnapshotOptions{
+		Format:       ImageFormatZFSStream,
+		BaseBookmark: "atlas-backup-gone",
+	})
+	if !errors.Is(err, ErrSnapshotResumeFailed) || !errors.Is(err, resumeCause) || !errors.Is(err, missingBase) {
+		t.Fatalf("snapshot error = %v, want ErrSnapshotResumeFailed, resumeCause, and missingBase", err)
+	}
+	if runtime.state != StatePaused {
+		t.Fatalf("runtime state = %s, want paused", runtime.state)
+	}
+	if runtime.freezes != 1 || len(runtime.thawsAfterResume) != 1 || runtime.thawsAfterResume[0] != runtime.resumes {
+		t.Fatalf("freezes = %d, thaws after resume = %v, resumes = %d", runtime.freezes, runtime.thawsAfterResume, runtime.resumes)
+	}
+	observed, readErr := manager.store.readObserved("machine-1")
+	if readErr != nil || observed.Error == nil {
+		t.Fatalf("observed error = %+v, readErr = %v", observed.Error, readErr)
+	}
+
+	// Already paused or stopped VMs receive no unsolicited resume.
+	for _, state := range []State{StatePaused, StateStopped} {
+		runtime.state = state
+		runtime.resumes = 0
+		if _, err := manager.CreateSnapshot(context.Background(), "machine-1", SnapshotOptions{}); err != nil {
+			t.Fatalf("state %s snapshot error = %v", state, err)
+		}
+		if runtime.resumes != 0 {
+			t.Fatalf("state %s triggered %d resumes, want 0", state, runtime.resumes)
+		}
+	}
+}
+
 func TestCreateSnapshotRejectsUnknownRuntimeState(t *testing.T) {
 	manager, runtime, _, _ := newTestManager(t)
 	if _, err := manager.Create(context.Background(), "machine-1", testSpecification()); err != nil {

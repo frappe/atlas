@@ -974,6 +974,13 @@ func TestPublicAPIErrorMapsUploadAndShutdownErrors(t *testing.T) {
 		{name: "stream ports", err: migration.ErrNoFreeStreamPort, status: http.StatusTooManyRequests, code: "stream_ports_in_use"},
 		{name: "shutdown", err: storage.ErrShuttingDown, status: http.StatusServiceUnavailable, code: "unavailable"},
 		{name: "full host storage", err: fmt.Errorf("write record: %w", &os.PathError{Op: "write", Path: "config.json", Err: syscall.ENOSPC}), status: http.StatusInsufficientStorage, code: "host_storage_full"},
+		{name: "missing base bookmark", err: storage.ErrBaseBookmarkMissing, status: http.StatusConflict, code: "base_bookmark_missing"},
+		{
+			name:   "resume failure takes precedence over missing base bookmark",
+			err:    errors.Join(storage.ErrBaseBookmarkMissing, fmt.Errorf("%w: %w", vm.ErrSnapshotResumeFailed, errors.New("vmm resume failed"))),
+			status: http.StatusInternalServerError,
+			code:   "internal_error",
+		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			apiError := publicAPIError(testCase.err)

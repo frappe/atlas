@@ -29,6 +29,9 @@ var ErrNotBurstable = errors.New("vm: not burstable")
 // ErrSavedStateIncompatible marks saved state that a changed Firecracker build or CPU template cannot resume.
 var ErrSavedStateIncompatible = errors.New("vm: saved state is incompatible with this Firecracker")
 
+// ErrSnapshotResumeFailed indicates that a running VM failed to resume after snapshot staging.
+var ErrSnapshotResumeFailed = errors.New("vm: resume after snapshot failed")
+
 // TransitionError reports a missing state transition.
 type TransitionError struct {
 	DesiredState  State

@@ -3,6 +3,7 @@ package vm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -360,7 +361,9 @@ func (manager *Manager) CreateSnapshot(ctx context.Context, identifier string, o
 				return err
 			}
 			defer func() {
-				operationError = errors.Join(operationError, manager.runtime.Resume(context.WithoutCancel(ctx), machine))
+				if resumeErr := manager.runtime.Resume(context.WithoutCancel(ctx), machine); resumeErr != nil {
+					operationError = errors.Join(operationError, fmt.Errorf("%w: %w", ErrSnapshotResumeFailed, resumeErr))
+				}
 			}()
 		}
 		snapshot, operationError = manager.snapshots.Stage(ctx, SnapshotRequest{
