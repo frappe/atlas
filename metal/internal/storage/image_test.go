@@ -369,3 +369,90 @@ func TestEnsureImageFullZFSStreamImportAndCacheHit(t *testing.T) {
 		t.Fatalf("stream requests = %d, want 1", streamRequests.Load())
 	}
 }
+
+func TestEnsureImageDifferentialZFSStreamImport(t *testing.T) {
+	fixture := installStatefulFakeZFS(t, statefulZFSOptions{})
+	imageStore := NewStores(t.Context(), "metal", t.TempDir(), nil, telemetry.NewRegistry(nil)).Images
+
+	kernel := []byte("vmlinux-zfs-diff")
+	parentStream := bytes.Repeat([]byte("parent-zfs-stream"), 256)
+	childStream := bytes.Repeat([]byte("child-diff-stream"), 256)
+	compressedParent := encodeStreamingZstd(t, parentStream)
+	compressedChild := encodeStreamingZstd(t, childStream)
+
+	var parentRequests, childRequests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/kernel":
+			response.Header().Set("Content-Length", strconv.Itoa(len(kernel)))
+			_, _ = response.Write(kernel)
+		case "/parent":
+			parentRequests.Add(1)
+			response.Header().Set("Content-Length", strconv.Itoa(len(compressedParent)))
+			_, _ = response.Write(compressedParent)
+		case "/child":
+			childRequests.Add(1)
+			response.Header().Set("Content-Length", strconv.Itoa(len(compressedChild)))
+			_, _ = response.Write(compressedChild)
+		default:
+			response.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	imageStore.httpClient = server.Client()
+
+	image := vm.Image{
+		Name:             "ubuntu-diff",
+		Format:           vm.ImageFormatZFSStream,
+		BaseRootfsURL:    server.URL + "/parent?signature=secret",
+		BaseRootfsSHA256: strings.ToUpper(sha256Hex(parentStream)),
+		RootfsURL:        server.URL + "/child?signature=secret",
+		RootfsSHA256:     sha256Hex(childStream),
+		KernelURL:        server.URL + "/kernel?signature=secret",
+		KernelSHA256:     sha256Hex(kernel),
+		Architecture:     runtime.GOARCH,
+	}
+
+	if err := imageStore.ensureImage(t.Context(), image.Name, image); err != nil {
+		t.Fatalf("ensureImage failed: %v", err)
+	}
+	if !bytes.Equal(fixture.receivedPayload(t, 1), parentStream) {
+		t.Fatal("first zfs recv did not receive parent stream")
+	}
+	if !bytes.Equal(fixture.receivedPayload(t, 2), childStream) {
+		t.Fatal("second zfs recv did not receive child stream")
+	}
+
+	var mutatingCommands []string
+	for _, cmd := range commandLog(t, fixture.logFile) {
+		if strings.HasPrefix(cmd, "recv ") || strings.HasPrefix(cmd, "snapshot ") || strings.HasPrefix(cmd, "destroy ") {
+			mutatingCommands = append(mutatingCommands, cmd)
+		}
+	}
+	want := []string{
+		"recv metal/images/ubuntu-diff",
+		"recv metal/images/ubuntu-diff",
+		"snapshot metal/images/ubuntu-diff@ready",
+	}
+	if !slices.Equal(mutatingCommands, want) {
+		t.Fatalf("mutating commands = %v, want %v", mutatingCommands, want)
+	}
+
+	manifest, found, err := imageStore.loadImageManifest(image.Name)
+	if err != nil || !found {
+		t.Fatalf("loadImageManifest = (%+v, %v, %v)", manifest, found, err)
+	}
+	if manifest.Format != vm.ImageFormatZFSStream ||
+		manifest.BaseRootfsSHA256 != sha256Hex(parentStream) ||
+		manifest.RootfsSHA256 != sha256Hex(childStream) {
+		t.Fatalf("manifest = %+v", manifest)
+	}
+
+	// Second call is a cache hit.
+	if err := imageStore.ensureImage(t.Context(), image.Name, image); err != nil {
+		t.Fatalf("cached ensureImage failed: %v", err)
+	}
+	if parentRequests.Load() != 1 || childRequests.Load() != 1 {
+		t.Fatalf("requests = (parent %d, child %d), want (1, 1)", parentRequests.Load(), childRequests.Load())
+	}
+}
