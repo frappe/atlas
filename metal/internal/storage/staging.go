@@ -16,7 +16,19 @@ import (
 	"github.com/google/uuid"
 )
 
+const stagingIntentFileName = "intent.json"
+
 var errInvalidStagedSnapshot = errors.New("invalid staged snapshot metadata")
+
+// stagingIntent records ZFS stream resources before creation so crash recovery
+// can remove an orphaned snapshot and unverified bookmark without a staging clone.
+type stagingIntent struct {
+	ID                     string    `json:"id"`
+	SourceVirtualMachineID string    `json:"source_virtual_machine_id"`
+	SourceSnapshot         string    `json:"source_snapshot"`
+	Bookmark               string    `json:"bookmark,omitempty"`
+	CreatedAt              time.Time `json:"created_at"`
+}
 
 // ArtifactSize contains the exact artifact size. The controller needs the byte
 // count to plan a multipart upload.
@@ -252,6 +264,16 @@ func (store *SnapshotStore) createZFSStreamStagedSnapshot(
 	if err := os.MkdirAll(directory, 0o750); err != nil {
 		return StagedSnapshot{}, err
 	}
+	intent := stagingIntent{
+		ID:                     snapshotID,
+		SourceVirtualMachineID: virtualMachineID,
+		SourceSnapshot:         sourceSnapshot,
+		Bookmark:               bookmark,
+		CreatedAt:              time.Now().UTC(),
+	}
+	if err := store.saveStagedIntent(intent); err != nil {
+		return StagedSnapshot{}, fmt.Errorf("save staging intent: %w", err)
+	}
 
 	createdSnapshot, createdBookmark := false, false
 	defer func() {
@@ -307,6 +329,7 @@ func (store *SnapshotStore) createZFSStreamStagedSnapshot(
 	if err := store.saveStagedSnapshot(metadata); err != nil {
 		return StagedSnapshot{}, fmt.Errorf("save staging metadata: %w", err)
 	}
+	_ = os.Remove(store.intentFile(snapshotID))
 	return metadata.snapshot(), nil
 }
 
@@ -405,13 +428,17 @@ func (store *SnapshotStore) DeleteSnapshot(ctx context.Context, snapshotID strin
 	metadata, found, err := store.loadStagedSnapshot(snapshotID)
 	if errors.Is(err, errInvalidStagedSnapshot) {
 		store.logger.Warn("remove staged snapshot with invalid metadata", "snapshot_id", snapshotID, "error", err)
+		if cleaned, intentErr := store.cleanupStagedIntent(ctx, snapshotID); intentErr != nil || cleaned {
+			return intentErr
+		}
 		return store.deleteStagedSnapshotWithoutMetadata(ctx, snapshotID)
 	}
 	if err != nil {
 		return err
 	}
 	if !found {
-		return nil
+		_, err := store.cleanupStagedIntent(ctx, snapshotID)
+		return err
 	}
 
 	return store.deleteStagedSnapshot(ctx, snapshotID, metadata)
@@ -617,6 +644,52 @@ func (store *SnapshotStore) saveStagedSnapshot(metadata stagedSnapshotMetadata) 
 	return writeJSONFile(path, metadata, 0o640)
 }
 
+func (store *SnapshotStore) intentFile(snapshotID string) string {
+	return filepath.Join(store.snapshotDirectory(snapshotID), stagingIntentFileName)
+}
+
+func (store *SnapshotStore) saveStagedIntent(intent stagingIntent) error {
+	return writeJSONFile(store.intentFile(intent.ID), intent, 0o640)
+}
+
+// cleanupStagedIntent removes orphaned ZFS stream resources recorded before a crash.
+func (store *SnapshotStore) cleanupStagedIntent(ctx context.Context, snapshotID string) (bool, error) {
+	data, err := os.ReadFile(store.intentFile(snapshotID))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+
+	var intent stagingIntent
+	if err := json.Unmarshal(data, &intent); err != nil {
+		return false, fmt.Errorf("decode staging intent: %w", err)
+	}
+	if intent.ID != snapshotID ||
+		!vm.ValidIdentifier(intent.SourceVirtualMachineID) ||
+		intent.SourceSnapshot != store.pool.snapshot(intent.SourceVirtualMachineID, snapshotID) ||
+		(intent.Bookmark != "" && !ValidBackupBookmark(intent.Bookmark)) {
+		return false, errInvalidStagedSnapshot
+	}
+	if err := store.destroyIfPresent(ctx, intent.SourceSnapshot); err != nil {
+		return false, fmt.Errorf("release crashed snapshot: %w", err)
+	}
+	if intent.Bookmark != "" {
+		bookmarkLock := store.bookmarkLock(intent.SourceVirtualMachineID)
+		bookmarkLock.Lock()
+		err := store.destroyBookmarkIfPresent(ctx, store.pool.bookmark(intent.SourceVirtualMachineID, intent.Bookmark))
+		bookmarkLock.Unlock()
+		if err != nil {
+			return false, fmt.Errorf("remove crashed backup bookmark: %w", err)
+		}
+	}
+	if err := os.RemoveAll(store.snapshotDirectory(snapshotID)); err != nil {
+		return false, fmt.Errorf("remove crashed staging files: %w", err)
+	}
+	return true, nil
+}
+
 // PruneStagedSnapshots removes staging with no recent activity.
 func (store *SnapshotStore) PruneStagedSnapshots(
 	ctx context.Context,
@@ -660,12 +733,19 @@ func (store *SnapshotStore) pruneStagedSnapshot(
 	metadata, found, err := store.loadStagedSnapshot(snapshotID)
 	if errors.Is(err, errInvalidStagedSnapshot) {
 		store.logger.Warn("remove staged snapshot with invalid metadata", "snapshot_id", snapshotID, "error", err)
+		if cleaned, intentErr := store.cleanupStagedIntent(ctx, snapshotID); intentErr != nil || cleaned {
+			return intentErr
+		}
 		return store.deleteStagedSnapshotWithoutMetadata(ctx, snapshotID)
 	}
 	if err != nil {
 		return err
 	}
-	if !found || now.Sub(metadata.LastActivityAt) < maximumIdle {
+	if !found {
+		_, err := store.cleanupStagedIntent(ctx, snapshotID)
+		return err
+	}
+	if now.Sub(metadata.LastActivityAt) < maximumIdle {
 		return nil
 	}
 
