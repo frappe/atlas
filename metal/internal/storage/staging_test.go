@@ -567,3 +567,92 @@ func TestLoadStagedSnapshotBackwardCompatibilityAndValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestPruneStagedSnapshotsRecoversCrashedStreamStaging(t *testing.T) {
+	now := time.Now().UTC()
+
+	t.Run("crash after differential snapshot creation destroys snapshot and keeps base bookmark", func(t *testing.T) {
+		imagesDir := filepath.Join(t.TempDir(), "images")
+		beforeCrash := NewStores(t.Context(), "test", imagesDir, nil, telemetry.NewRegistry(nil)).Snapshots
+		if err := beforeCrash.saveStagedIntent(stagingIntent{
+			ID:                     "snap-crash-diff",
+			SourceVirtualMachineID: "vm-1",
+			SourceSnapshot:         "test/vms/vm-1@snap-crash-diff",
+			CreatedAt:              now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		afterRestart := NewStores(t.Context(), "test", imagesDir, nil, telemetry.NewRegistry(nil)).Snapshots
+		runner := &recordingZFSRunner{}
+		afterRestart.runner = runner
+		if err := afterRestart.PruneStagedSnapshots(t.Context(), now, 48*time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		if got := runner.destroyedTargets(); !slices.Equal(got, []string{"test/vms/vm-1@snap-crash-diff"}) {
+			t.Fatalf("destroyed = %v, want only crashed snapshot", got)
+		}
+		if _, err := os.Stat(afterRestart.snapshotDirectory("snap-crash-diff")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("crashed staging directory remains: %v", err)
+		}
+	})
+
+	t.Run("crash after full bookmark creation destroys snapshot and unverified bookmark", func(t *testing.T) {
+		imagesDir := filepath.Join(t.TempDir(), "images")
+		beforeCrash := NewStores(t.Context(), "test", imagesDir, nil, telemetry.NewRegistry(nil)).Snapshots
+		if err := beforeCrash.saveStagedIntent(stagingIntent{
+			ID:                     "snap-crash-full",
+			SourceVirtualMachineID: "vm-1",
+			SourceSnapshot:         "test/vms/vm-1@snap-crash-full",
+			Bookmark:               "atlas-backup-snap-crash-full",
+			CreatedAt:              now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		afterRestart := NewStores(t.Context(), "test", imagesDir, nil, telemetry.NewRegistry(nil)).Snapshots
+		runner := &recordingZFSRunner{}
+		afterRestart.runner = runner
+		if err := afterRestart.PruneStagedSnapshots(t.Context(), now, 48*time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"test/vms/vm-1@snap-crash-full", "test/vms/vm-1#atlas-backup-snap-crash-full"}
+		if got := runner.destroyedTargets(); !slices.Equal(got, want) {
+			t.Fatalf("destroyed = %v, want %v", got, want)
+		}
+		if _, err := os.Stat(afterRestart.snapshotDirectory("snap-crash-full")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("crashed staging directory remains: %v", err)
+		}
+	})
+
+	t.Run("completed full with leftover intent preserves verified bookmark", func(t *testing.T) {
+		imagesDir := filepath.Join(t.TempDir(), "images")
+		store := NewStores(t.Context(), "test", imagesDir, nil, telemetry.NewRegistry(nil)).Snapshots
+		runner := &recordingZFSRunner{}
+		store.runner = runner
+		if err := store.saveStagedIntent(stagingIntent{
+			ID:                     "snap-verified",
+			SourceVirtualMachineID: "vm-1",
+			SourceSnapshot:         "test/vms/vm-1@snap-verified",
+			Bookmark:               "atlas-backup-snap-verified",
+			CreatedAt:              now.Add(-49 * time.Hour),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.saveStagedSnapshot(stagedSnapshotMetadata{
+			ID: "snap-verified", SourceVirtualMachineID: "vm-1", Format: vm.ImageFormatZFSStream,
+			Bookmark: "atlas-backup-snap-verified", SnapshotGUID: "12345",
+			SourceSnapshot: "test/vms/vm-1@snap-verified", RootfsSizeBytes: 1024, StreamSizeBytes: 512,
+			KernelSizeBytes: 256, CreatedAt: now.Add(-49 * time.Hour), LastActivityAt: now.Add(-49 * time.Hour),
+			UploadState: UploadStateCompleted,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.PruneStagedSnapshots(t.Context(), now, 48*time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		if got := runner.destroyedTargets(); !slices.Equal(got, []string{"test/vms/vm-1@snap-verified"}) {
+			t.Fatalf("destroyed = %v, want only snapshot (verified bookmark preserved)", got)
+		}
+	})
+}
