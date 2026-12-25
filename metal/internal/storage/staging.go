@@ -228,26 +228,150 @@ func (store *SnapshotStore) createRawStagedSnapshot(ctx context.Context, virtual
 	return metadata.snapshot(), nil
 }
 
+type streamStagingPlan struct {
+	dataset           string
+	sourceSnapshot    string
+	directory         string
+	bookmark          string
+	fullBookmark      string
+	estimateArguments []string
+}
+
+type streamRollbackState struct {
+	plan              streamStagingPlan
+	intent            stagingIntent
+	attemptedSnapshot bool
+	snapshotCollision bool
+	attemptedBookmark bool
+	bookmarkCollision bool
+}
+
+type streamMeasurements struct {
+	rootfsSize   int64
+	streamSize   int64
+	kernelSize   int64
+	snapshotGUID string
+}
+
+func (store *SnapshotStore) prepareZFSStreamPlan(virtualMachineID, snapshotID, baseBookmark string) (streamStagingPlan, error) {
+	plan := streamStagingPlan{
+		dataset:        store.pool.virtualMachineDataset(virtualMachineID),
+		sourceSnapshot: store.pool.snapshot(virtualMachineID, snapshotID),
+		directory:      store.snapshotDirectory(snapshotID),
+	}
+	if baseBookmark == "" {
+		bookmark, err := backupBookmarkName(snapshotID)
+		if err != nil {
+			return streamStagingPlan{}, err
+		}
+		plan.bookmark = bookmark
+		plan.fullBookmark = store.pool.bookmark(virtualMachineID, bookmark)
+	}
+	estimateArguments, err := backupSendArguments(store.pool, virtualMachineID, snapshotID, baseBookmark, true)
+	if err != nil {
+		return streamStagingPlan{}, err
+	}
+	plan.estimateArguments = estimateArguments
+	return plan, nil
+}
+
+// createZFSStreamResources runs the ZFS snapshot and optional full bookmark
+// commands, recording attempts and pre-existing collisions for safe rollback.
+func (store *SnapshotStore) createZFSStreamResources(ctx context.Context, state *streamRollbackState) error {
+	state.attemptedSnapshot = true
+	if err := store.runner.Run(ctx, "zfs", "snapshot", state.plan.sourceSnapshot); err != nil {
+		state.snapshotCollision = isExistingZFSError(err)
+		return fmt.Errorf("create source disk snapshot: %w", notFoundAware(err))
+	}
+	if state.plan.bookmark == "" {
+		return nil
+	}
+	state.attemptedBookmark = true
+	if err := store.runner.Run(ctx, "zfs", "bookmark", state.plan.sourceSnapshot, state.plan.fullBookmark); err != nil {
+		state.bookmarkCollision = isExistingZFSError(err)
+		return fmt.Errorf("create backup bookmark: %w", err)
+	}
+	return nil
+}
+
+// rollback destroys non-colliding ZFS resources from a failed stream stage.
+// Caller must hold bookmarkLock for the source VM.
+func (state *streamRollbackState) rollback(store *SnapshotStore) []error {
+	var rollbackErrors []error
+	remainingBookmark := ""
+	if state.attemptedBookmark && !state.bookmarkCollision {
+		if err := store.destroyBookmarkIfPresent(context.Background(), state.plan.fullBookmark); err != nil {
+			rollbackErrors = append(rollbackErrors, fmt.Errorf("rollback backup bookmark: %w", err))
+			remainingBookmark = state.plan.bookmark
+		}
+	}
+	snapshotCleaned := true
+	if state.attemptedSnapshot && !state.snapshotCollision {
+		if err := store.destroySnapshotIfPresent(context.Background(), state.plan.sourceSnapshot); err != nil {
+			rollbackErrors = append(rollbackErrors, fmt.Errorf("rollback source snapshot: %w", err))
+			snapshotCleaned = false
+		}
+	}
+	return state.finalizeRollbackDirectory(store, snapshotCleaned, remainingBookmark, rollbackErrors)
+}
+
+func (state *streamRollbackState) finalizeRollbackDirectory(
+	store *SnapshotStore,
+	snapshotCleaned bool,
+	remainingBookmark string,
+	rollbackErrors []error,
+) []error {
+	if len(rollbackErrors) == 0 {
+		if err := os.RemoveAll(state.plan.directory); err != nil {
+			return []error{fmt.Errorf("remove failed staging directory: %w", err)}
+		}
+		return nil
+	}
+	if !snapshotCleaned {
+		state.intent.Bookmark = remainingBookmark
+		if err := store.saveStagedIntent(state.intent); err != nil {
+			rollbackErrors = append(rollbackErrors, fmt.Errorf("update staging intent: %w", err))
+		}
+	}
+	return rollbackErrors
+}
+
+func (store *SnapshotStore) measureZFSStreamArtifacts(
+	ctx context.Context,
+	plan streamStagingPlan,
+	kernelSHA256 string,
+) (streamMeasurements, error) {
+	rootfsSize, err := store.volumeSizeBytes(ctx, plan.dataset)
+	if err != nil {
+		return streamMeasurements{}, fmt.Errorf("read source disk size: %w", err)
+	}
+	snapshotGUID, err := store.snapshotGUID(ctx, plan.sourceSnapshot)
+	if err != nil {
+		return streamMeasurements{}, fmt.Errorf("read source snapshot guid: %w", err)
+	}
+	streamSize, err := store.estimateStreamBytes(ctx, plan.estimateArguments)
+	if err != nil {
+		return streamMeasurements{}, err
+	}
+	kernelSize, err := store.stageKernel(ctx, kernelSHA256, filepath.Join(plan.directory, "vmlinux"))
+	if err != nil {
+		return streamMeasurements{}, err
+	}
+	return streamMeasurements{
+		rootfsSize:   rootfsSize,
+		streamSize:   streamSize,
+		kernelSize:   kernelSize,
+		snapshotGUID: snapshotGUID,
+	}, nil
+}
+
 // createZFSStreamStagedSnapshot creates a snapshot, optional full-backup
 // bookmark, stream estimate, and kernel link without a staging clone.
 func (store *SnapshotStore) createZFSStreamStagedSnapshot(
 	ctx context.Context,
 	virtualMachineID, snapshotID, kernelSHA256, baseBookmark string,
 ) (_ StagedSnapshot, resultError error) {
-	dataset := store.pool.virtualMachineDataset(virtualMachineID)
-	sourceSnapshot := store.pool.snapshot(virtualMachineID, snapshotID)
-	directory := store.snapshotDirectory(snapshotID)
-
-	var bookmark, fullBookmark string
-	if baseBookmark == "" {
-		var err error
-		bookmark, err = backupBookmarkName(snapshotID)
-		if err != nil {
-			return StagedSnapshot{}, err
-		}
-		fullBookmark = store.pool.bookmark(virtualMachineID, bookmark)
-	}
-	estimateArguments, err := backupSendArguments(store.pool, virtualMachineID, snapshotID, baseBookmark, true)
+	plan, err := store.prepareZFSStreamPlan(virtualMachineID, snapshotID, baseBookmark)
 	if err != nil {
 		return StagedSnapshot{}, err
 	}
@@ -256,63 +380,31 @@ func (store *SnapshotStore) createZFSStreamStagedSnapshot(
 	bookmarkLock.Lock()
 	defer bookmarkLock.Unlock()
 
-	if baseBookmark != "" {
-		if err := store.verifyBaseBookmark(ctx, virtualMachineID, baseBookmark); err != nil {
-			return StagedSnapshot{}, err
-		}
-	}
-	if err := os.MkdirAll(directory, 0o750); err != nil {
+	if err := store.verifyBaseBookmark(ctx, virtualMachineID, baseBookmark); err != nil {
 		return StagedSnapshot{}, err
 	}
 	intent := stagingIntent{
 		ID:                     snapshotID,
 		SourceVirtualMachineID: virtualMachineID,
-		SourceSnapshot:         sourceSnapshot,
-		Bookmark:               bookmark,
+		SourceSnapshot:         plan.sourceSnapshot,
+		Bookmark:               plan.bookmark,
 		CreatedAt:              time.Now().UTC(),
 	}
-	if err := store.saveStagedIntent(intent); err != nil {
-		return StagedSnapshot{}, fmt.Errorf("save staging intent: %w", err)
-	}
-
-	createdSnapshot, createdBookmark := false, false
-	defer func() {
-		if resultError == nil {
-			return
-		}
-		if createdBookmark {
-			_ = store.destroyBookmarkIfPresent(context.Background(), fullBookmark)
-		}
-		if createdSnapshot {
-			_ = store.runner.Run(context.Background(), "zfs", "destroy", sourceSnapshot)
-		}
-		_ = os.RemoveAll(directory)
-	}()
-
-	if err := store.runner.Run(ctx, "zfs", "snapshot", sourceSnapshot); err != nil {
-		return StagedSnapshot{}, fmt.Errorf("create source disk snapshot: %w", notFoundAware(err))
-	}
-	createdSnapshot = true
-	if bookmark != "" {
-		if err := store.runner.Run(ctx, "zfs", "bookmark", sourceSnapshot, fullBookmark); err != nil {
-			return StagedSnapshot{}, fmt.Errorf("create backup bookmark: %w", err)
-		}
-		createdBookmark = true
-	}
-
-	rootfsSize, err := store.volumeSizeBytes(ctx, dataset)
-	if err != nil {
-		return StagedSnapshot{}, fmt.Errorf("read source disk size: %w", err)
-	}
-	snapshotGUID, err := store.snapshotGUID(ctx, sourceSnapshot)
-	if err != nil {
-		return StagedSnapshot{}, fmt.Errorf("read source snapshot guid: %w", err)
-	}
-	streamSize, err := store.estimateStreamBytes(ctx, estimateArguments)
-	if err != nil {
+	if err := store.persistStagingIntent(plan.directory, intent); err != nil {
 		return StagedSnapshot{}, err
 	}
-	kernelSize, err := store.stageKernel(ctx, kernelSHA256, filepath.Join(directory, "vmlinux"))
+
+	state := &streamRollbackState{plan: plan, intent: intent}
+	defer func() {
+		if resultError != nil {
+			resultError = errors.Join(append([]error{resultError}, state.rollback(store)...)...)
+		}
+	}()
+
+	if err := store.createZFSStreamResources(ctx, state); err != nil {
+		return StagedSnapshot{}, err
+	}
+	measured, err := store.measureZFSStreamArtifacts(ctx, plan, kernelSHA256)
 	if err != nil {
 		return StagedSnapshot{}, err
 	}
@@ -321,9 +413,9 @@ func (store *SnapshotStore) createZFSStreamStagedSnapshot(
 	metadata := stagedSnapshotMetadata{
 		ID: snapshotID, SourceVirtualMachineID: virtualMachineID,
 		Format: vm.ImageFormatZFSStream, BaseBookmark: baseBookmark,
-		Bookmark: bookmark, SnapshotGUID: snapshotGUID,
-		SourceSnapshot: sourceSnapshot, RootfsSizeBytes: rootfsSize,
-		StreamSizeBytes: streamSize, KernelSizeBytes: kernelSize,
+		Bookmark: plan.bookmark, SnapshotGUID: measured.snapshotGUID,
+		SourceSnapshot: plan.sourceSnapshot, RootfsSizeBytes: measured.rootfsSize,
+		StreamSizeBytes: measured.streamSize, KernelSizeBytes: measured.kernelSize,
 		CreatedAt: now, LastActivityAt: now,
 	}
 	if err := store.saveStagedSnapshot(metadata); err != nil {
@@ -333,8 +425,21 @@ func (store *SnapshotStore) createZFSStreamStagedSnapshot(
 	return metadata.snapshot(), nil
 }
 
+func (store *SnapshotStore) persistStagingIntent(directory string, intent stagingIntent) error {
+	if err := os.MkdirAll(directory, 0o750); err != nil {
+		return err
+	}
+	if err := store.saveStagedIntent(intent); err != nil {
+		return fmt.Errorf("save staging intent: %w", err)
+	}
+	return nil
+}
+
 // verifyBaseBookmark checks that the VM dataset and base bookmark exist.
 func (store *SnapshotStore) verifyBaseBookmark(ctx context.Context, virtualMachineID, baseBookmark string) error {
+	if baseBookmark == "" {
+		return nil
+	}
 	dataset := store.pool.virtualMachineDataset(virtualMachineID)
 	if _, err := store.runner.Output(ctx, "zfs", "list", "-Hp", "-o", "name", dataset); err != nil {
 		if isMissingZFSError(err) {
@@ -350,7 +455,7 @@ func (store *SnapshotStore) verifyBaseBookmark(ctx context.Context, virtualMachi
 		}
 		return fmt.Errorf("verify base bookmark %s: %w", baseBookmark, err)
 	}
-	return nil
+	return store.ensureBookmarkEligible(baseBookmark)
 }
 
 // volumeSizeBytes reads the provisioned size of one ZFS volume.
@@ -419,10 +524,20 @@ func (store *SnapshotStore) stageKernel(ctx context.Context, kernelSHA256, desti
 // DeleteSnapshot cancels any running upload, waits for it to stop, and then
 // removes the staging clone, the source snapshot, and the staged files.
 func (store *SnapshotStore) DeleteSnapshot(ctx context.Context, snapshotID string) error {
-	store.cancelAndWaitUpload(snapshotID)
+	store.beginSnapshotDeletion(snapshotID)
+	defer store.endSnapshotDeletion(snapshotID)
 
 	lock := store.snapshotLock(snapshotID)
-	lock.Lock()
+	for {
+		lock.Lock()
+		upload := store.currentUpload(snapshotID)
+		if upload == nil {
+			break
+		}
+		upload.cancel()
+		lock.Unlock()
+		<-upload.done
+	}
 	defer lock.Unlock()
 
 	metadata, found, err := store.loadStagedSnapshot(snapshotID)
@@ -457,7 +572,7 @@ func (store *SnapshotStore) deleteStagedSnapshot(
 	if err := store.destroyIfPresent(ctx, store.pool.stagingDataset(snapshotID)); err != nil {
 		return fmt.Errorf("remove staging disk: %w", err)
 	}
-	if err := store.destroyIfPresent(ctx, metadata.SourceSnapshot); err != nil {
+	if err := store.destroySnapshotIfPresent(ctx, metadata.SourceSnapshot); err != nil {
 		return fmt.Errorf("release source disk snapshot: %w", err)
 	}
 	if err := os.RemoveAll(store.snapshotDirectory(snapshotID)); err != nil {
@@ -475,7 +590,7 @@ func (store *SnapshotStore) deleteZFSStreamStagedSnapshot(
 	snapshotID string,
 	metadata stagedSnapshotMetadata,
 ) error {
-	if err := store.destroyIfPresent(ctx, metadata.SourceSnapshot); err != nil {
+	if err := store.destroySnapshotIfPresent(ctx, metadata.SourceSnapshot); err != nil {
 		return fmt.Errorf("release source disk snapshot: %w", err)
 	}
 	if metadata.Bookmark != "" && metadata.UploadState != UploadStateCompleted {
@@ -502,6 +617,9 @@ func (store *SnapshotStore) deleteStagedSnapshotWithoutMetadata(ctx context.Cont
 		return err
 	}
 	if origin == "" {
+		if store.hasMalformedStreamMetadata(snapshotID) {
+			return errInvalidStagedSnapshot
+		}
 		if err := store.destroyIfPresent(ctx, store.pool.stagingDataset(snapshotID)); err != nil {
 			return fmt.Errorf("remove staging disk: %w", err)
 		}
@@ -564,6 +682,16 @@ func (store *SnapshotStore) stagingOrigin(ctx context.Context, snapshotID string
 	return origin, nil
 }
 
+// destroySnapshotIfPresent removes one snapshot without recursion and accepts
+// one that is already gone.
+func (store *SnapshotStore) destroySnapshotIfPresent(ctx context.Context, snapshot string) error {
+	err := store.runner.Run(ctx, "zfs", "destroy", snapshot)
+	if err != nil && !isMissingZFSError(err) {
+		return err
+	}
+	return nil
+}
+
 // destroyIfPresent removes a dataset and accepts one that is already gone.
 func (store *SnapshotStore) destroyIfPresent(ctx context.Context, dataset string) error {
 	err := store.runner.Run(ctx, "zfs", "destroy", "-r", dataset)
@@ -596,35 +724,93 @@ func (store *SnapshotStore) loadStagedSnapshot(snapshotID string) (stagedSnapsho
 	if err := json.Unmarshal(data, &metadata); err != nil {
 		return stagedSnapshotMetadata{}, false, fmt.Errorf("%w: %v", errInvalidStagedSnapshot, err)
 	}
-	if err := validateStagedSnapshotMetadata(snapshotID, metadata); err != nil {
+	if err := validateStagedSnapshotMetadata(store.pool, snapshotID, metadata); err != nil {
 		return stagedSnapshotMetadata{}, false, err
 	}
 	return metadata, true, nil
 }
 
-// validateStagedSnapshotMetadata checks common and format-specific record fields.
-func validateStagedSnapshotMetadata(snapshotID string, metadata stagedSnapshotMetadata) error {
-	if metadata.ID != snapshotID ||
-		metadata.SourceVirtualMachineID == "" ||
-		metadata.SourceSnapshot == "" ||
-		metadata.RootfsSizeBytes <= 0 ||
-		metadata.KernelSizeBytes <= 0 ||
-		metadata.CreatedAt.IsZero() ||
-		metadata.LastActivityAt.IsZero() {
-		return errInvalidStagedSnapshot
+// hasMalformedStreamMetadata reports whether an unreadable or invalid
+// metadata.json appears to belong to a ZFS stream staging record.
+func (store *SnapshotStore) hasMalformedStreamMetadata(snapshotID string) bool {
+	data, err := os.ReadFile(filepath.Join(store.snapshotDirectory(snapshotID), "metadata.json"))
+	if err != nil {
+		return false
 	}
+	var metadata stagedSnapshotMetadata
+	if err := json.Unmarshal(data, &metadata); err != nil {
+		return false
+	}
+	return metadata.Format == vm.ImageFormatZFSStream ||
+		metadata.Bookmark != "" ||
+		metadata.BaseBookmark != "" ||
+		metadata.SnapshotGUID != "" ||
+		metadata.StreamSizeBytes != 0
+}
 
+// validateStagedSnapshotMetadata checks common and format-specific record fields.
+func validateStagedSnapshotMetadata(pool *ZFSPool, snapshotID string, metadata stagedSnapshotMetadata) error {
+	if err := validateCommonStagedMetadata(pool, snapshotID, metadata); err != nil {
+		return err
+	}
 	normalizedFormat, err := validateSnapshotFormat(metadata.Format, metadata.BaseBookmark)
 	if err != nil {
 		return errInvalidStagedSnapshot
 	}
 	if normalizedFormat == vm.ImageFormatRaw {
-		if metadata.Bookmark != "" || metadata.SnapshotGUID != "" || metadata.StreamSizeBytes != 0 {
+		return validateRawStagedMetadata(metadata)
+	}
+	return validateZFSStreamStagedMetadata(snapshotID, metadata)
+}
+
+func validateStagingTarget(pool *ZFSPool, snapshotID, virtualMachineID, sourceSnapshot string) error {
+	if !vm.ValidIdentifier(virtualMachineID) {
+		return errInvalidStagedSnapshot
+	}
+	if sourceSnapshot != pool.snapshot(virtualMachineID, snapshotID) {
+		return errInvalidStagedSnapshot
+	}
+	return nil
+}
+
+func validateOwnedBookmark(snapshotID, bookmark string, required bool) error {
+	if bookmark == "" {
+		if required {
 			return errInvalidStagedSnapshot
 		}
 		return nil
 	}
+	expectedBookmark, err := backupBookmarkName(snapshotID)
+	if err != nil || bookmark != expectedBookmark {
+		return errInvalidStagedSnapshot
+	}
+	return nil
+}
 
+func validateCommonStagedMetadata(pool *ZFSPool, snapshotID string, metadata stagedSnapshotMetadata) error {
+	if metadata.ID != snapshotID {
+		return errInvalidStagedSnapshot
+	}
+	if err := validateStagingTarget(pool, snapshotID, metadata.SourceVirtualMachineID, metadata.SourceSnapshot); err != nil {
+		return err
+	}
+	if metadata.RootfsSizeBytes <= 0 || metadata.KernelSizeBytes <= 0 {
+		return errInvalidStagedSnapshot
+	}
+	if metadata.CreatedAt.IsZero() || metadata.LastActivityAt.IsZero() {
+		return errInvalidStagedSnapshot
+	}
+	return nil
+}
+
+func validateRawStagedMetadata(metadata stagedSnapshotMetadata) error {
+	if metadata.Bookmark != "" || metadata.SnapshotGUID != "" || metadata.StreamSizeBytes != 0 {
+		return errInvalidStagedSnapshot
+	}
+	return nil
+}
+
+func validateZFSStreamStagedMetadata(snapshotID string, metadata stagedSnapshotMetadata) error {
 	if metadata.StreamSizeBytes <= 0 || metadata.SnapshotGUID == "" {
 		return errInvalidStagedSnapshot
 	}
@@ -632,10 +818,23 @@ func validateStagedSnapshotMetadata(snapshotID string, metadata stagedSnapshotMe
 	if err != nil || parsedGUID == 0 {
 		return errInvalidStagedSnapshot
 	}
-	if metadata.Bookmark != "" && !ValidBackupBookmark(metadata.Bookmark) {
+	if metadata.BaseBookmark != "" {
+		if metadata.Bookmark != "" {
+			return errInvalidStagedSnapshot
+		}
+		return nil
+	}
+	return validateOwnedBookmark(snapshotID, metadata.Bookmark, true)
+}
+
+func validateStagedIntent(pool *ZFSPool, snapshotID string, intent stagingIntent) error {
+	if intent.ID != snapshotID {
 		return errInvalidStagedSnapshot
 	}
-	return nil
+	if err := validateStagingTarget(pool, snapshotID, intent.SourceVirtualMachineID, intent.SourceSnapshot); err != nil {
+		return err
+	}
+	return validateOwnedBookmark(snapshotID, intent.Bookmark, false)
 }
 
 // saveStagedSnapshot replaces one staging record.
@@ -666,28 +865,29 @@ func (store *SnapshotStore) cleanupStagedIntent(ctx context.Context, snapshotID 
 	if err := json.Unmarshal(data, &intent); err != nil {
 		return false, fmt.Errorf("decode staging intent: %w", err)
 	}
-	if intent.ID != snapshotID ||
-		!vm.ValidIdentifier(intent.SourceVirtualMachineID) ||
-		intent.SourceSnapshot != store.pool.snapshot(intent.SourceVirtualMachineID, snapshotID) ||
-		(intent.Bookmark != "" && !ValidBackupBookmark(intent.Bookmark)) {
-		return false, errInvalidStagedSnapshot
+	if err := validateStagedIntent(store.pool, snapshotID, intent); err != nil {
+		return false, err
 	}
-	if err := store.destroyIfPresent(ctx, intent.SourceSnapshot); err != nil {
+	if err := store.destroySnapshotIfPresent(ctx, intent.SourceSnapshot); err != nil {
 		return false, fmt.Errorf("release crashed snapshot: %w", err)
 	}
-	if intent.Bookmark != "" {
-		bookmarkLock := store.bookmarkLock(intent.SourceVirtualMachineID)
-		bookmarkLock.Lock()
-		err := store.destroyBookmarkIfPresent(ctx, store.pool.bookmark(intent.SourceVirtualMachineID, intent.Bookmark))
-		bookmarkLock.Unlock()
-		if err != nil {
-			return false, fmt.Errorf("remove crashed backup bookmark: %w", err)
-		}
+	if err := store.destroyOwnedBookmark(ctx, intent.SourceVirtualMachineID, intent.Bookmark); err != nil {
+		return false, fmt.Errorf("remove crashed backup bookmark: %w", err)
 	}
 	if err := os.RemoveAll(store.snapshotDirectory(snapshotID)); err != nil {
 		return false, fmt.Errorf("remove crashed staging files: %w", err)
 	}
 	return true, nil
+}
+
+func (store *SnapshotStore) destroyOwnedBookmark(ctx context.Context, virtualMachineID, bookmark string) error {
+	if bookmark == "" {
+		return nil
+	}
+	bookmarkLock := store.bookmarkLock(virtualMachineID)
+	bookmarkLock.Lock()
+	defer bookmarkLock.Unlock()
+	return store.destroyBookmarkIfPresent(ctx, store.pool.bookmark(virtualMachineID, bookmark))
 }
 
 // PruneStagedSnapshots removes staging with no recent activity.

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/frappe/atlas/metal/internal/telemetry"
 	"github.com/frappe/atlas/metal/internal/vm"
@@ -318,6 +319,95 @@ func TestPruneBackupBookmarksEdgeCases(t *testing.T) {
 		}
 		if len(runner.calls) != 0 {
 			t.Fatalf("unexpected ZFS calls: %v", runner.calls)
+		}
+	})
+}
+
+func TestBookmarkEligibilityRejectsUnverifiedFulls(t *testing.T) {
+	now := time.Now().UTC()
+	listKey := "list -Hp -r -d 1 -t bookmark -o name,createtxg test/vms/vm-1"
+
+	for _, state := range []string{"", UploadStatePending, UploadStateUploading, UploadStateFailed} {
+		t.Run("local full state "+state+" cannot authorize differential or prune", func(t *testing.T) {
+			store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+			runner := &recordingZFSRunner{
+				outputs: map[string]string{
+					"list -Hp -o name test/vms/vm-1":                                 "test/vms/vm-1\n",
+					"list -Hp -t bookmark -o name test/vms/vm-1#atlas-backup-full-b": "test/vms/vm-1#atlas-backup-full-b\n",
+					listKey: "test/vms/vm-1#atlas-backup-full-a\t100\ntest/vms/vm-1#atlas-backup-full-b\t200\n",
+				},
+			}
+			store.runner = runner
+			if err := store.saveStagedSnapshot(stagedSnapshotMetadata{
+				ID: "full-b", SourceVirtualMachineID: "vm-1", Format: vm.ImageFormatZFSStream,
+				Bookmark: "atlas-backup-full-b", SnapshotGUID: "12345",
+				SourceSnapshot: "test/vms/vm-1@full-b", RootfsSizeBytes: 1024, StreamSizeBytes: 512,
+				KernelSizeBytes: 256, CreatedAt: now, LastActivityAt: now, UploadState: state,
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			_, err := store.stageSnapshot(t.Context(), "vm-1", "diff-1", "abc", vm.ImageFormatZFSStream, "atlas-backup-full-b")
+			if !errors.Is(err, ErrInUse) || errors.Is(err, ErrBaseBookmarkMissing) {
+				t.Fatalf("differential stage error = %v, want ErrInUse (not ErrBaseBookmarkMissing)", err)
+			}
+			if err := store.PruneBackupBookmarks(t.Context(), "vm-1", "atlas-backup-full-b"); !errors.Is(err, ErrInUse) {
+				t.Fatalf("prune error = %v, want ErrInUse", err)
+			}
+			if got := runner.destroyedTargets(); len(got) != 0 {
+				t.Fatalf("unverified full caused destroys: %v", got)
+			}
+		})
+	}
+
+	t.Run("crashed intent full cannot authorize differential or prune", func(t *testing.T) {
+		store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+		runner := &recordingZFSRunner{
+			outputs: map[string]string{
+				"list -Hp -o name test/vms/vm-1":                                 "test/vms/vm-1\n",
+				"list -Hp -t bookmark -o name test/vms/vm-1#atlas-backup-full-b": "test/vms/vm-1#atlas-backup-full-b\n",
+				listKey: "test/vms/vm-1#atlas-backup-full-a\t100\ntest/vms/vm-1#atlas-backup-full-b\t200\n",
+			},
+		}
+		store.runner = runner
+		if err := store.saveStagedIntent(stagingIntent{
+			ID: "full-b", SourceVirtualMachineID: "vm-1",
+			SourceSnapshot: "test/vms/vm-1@full-b", Bookmark: "atlas-backup-full-b", CreatedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.stageSnapshot(t.Context(), "vm-1", "diff-1", "abc", vm.ImageFormatZFSStream, "atlas-backup-full-b"); !errors.Is(err, ErrInUse) {
+			t.Fatalf("differential stage error = %v, want ErrInUse", err)
+		}
+		if err := store.PruneBackupBookmarks(t.Context(), "vm-1", "atlas-backup-full-b"); !errors.Is(err, ErrInUse) {
+			t.Fatalf("prune error = %v, want ErrInUse", err)
+		}
+		if got := runner.destroyedTargets(); len(got) != 0 {
+			t.Fatalf("crashed full caused destroys: %v", got)
+		}
+	})
+
+	t.Run("completed full authorizes prune and removes older base", func(t *testing.T) {
+		store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+		runner := &recordingZFSRunner{
+			outputs: map[string]string{
+				listKey: "test/vms/vm-1#atlas-backup-full-a\t100\ntest/vms/vm-1#atlas-backup-full-b\t200\n",
+			},
+		}
+		store.runner = runner
+		if err := store.saveStagedSnapshot(stagedSnapshotMetadata{
+			ID: "full-b", SourceVirtualMachineID: "vm-1", Format: vm.ImageFormatZFSStream,
+			Bookmark: "atlas-backup-full-b", SnapshotGUID: "12345",
+			SourceSnapshot: "test/vms/vm-1@full-b", RootfsSizeBytes: 1024, StreamSizeBytes: 512,
+			KernelSizeBytes: 256, CreatedAt: now, LastActivityAt: now, UploadState: UploadStateCompleted,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.PruneBackupBookmarks(t.Context(), "vm-1", "atlas-backup-full-b"); err != nil {
+			t.Fatalf("prune completed full: %v", err)
+		}
+		if got := runner.destroyedTargets(); !slices.Equal(got, []string{"test/vms/vm-1#atlas-backup-full-a"}) {
+			t.Fatalf("destroyed = %v, want older full-a", got)
 		}
 	})
 }

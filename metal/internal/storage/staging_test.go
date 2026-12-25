@@ -21,9 +21,10 @@ type stagingRunner struct {
 }
 
 func (runner *stagingRunner) Run(_ context.Context, _ string, arguments ...string) error {
-	if len(arguments) == 3 && arguments[0] == "destroy" {
-		runner.destroyed = append(runner.destroyed, arguments[2])
-		return runner.destroyErrors[arguments[2]]
+	if len(arguments) >= 2 && arguments[0] == "destroy" {
+		target := arguments[len(arguments)-1]
+		runner.destroyed = append(runner.destroyed, target)
+		return runner.destroyErrors[target]
 	}
 	return nil
 }
@@ -653,6 +654,242 @@ func TestPruneStagedSnapshotsRecoversCrashedStreamStaging(t *testing.T) {
 		}
 		if got := runner.destroyedTargets(); !slices.Equal(got, []string{"test/vms/vm-1@snap-verified"}) {
 			t.Fatalf("destroyed = %v, want only snapshot (verified bookmark preserved)", got)
+		}
+	})
+}
+
+func TestSnapshotCleanupRestrictsTargets(t *testing.T) {
+	now := time.Now().UTC()
+
+	t.Run("tampered dataset source snapshot and mismatched bookmark never trigger destroy or wipe", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			metadata stagedSnapshotMetadata
+		}{
+			{
+				name: "source snapshot names vm dataset",
+				metadata: stagedSnapshotMetadata{
+					ID: "snap-1", SourceVirtualMachineID: "vm-1", Format: vm.ImageFormatZFSStream,
+					Bookmark: "atlas-backup-snap-1", SnapshotGUID: "12345",
+					SourceSnapshot: "test/vms/vm-1", RootfsSizeBytes: 1024, StreamSizeBytes: 512,
+					KernelSizeBytes: 256, CreatedAt: now.Add(-49 * time.Hour), LastActivityAt: now.Add(-49 * time.Hour),
+				},
+			},
+			{
+				name: "full carries unrelated owned bookmark",
+				metadata: stagedSnapshotMetadata{
+					ID: "snap-2", SourceVirtualMachineID: "vm-1", Format: vm.ImageFormatZFSStream,
+					Bookmark: "atlas-backup-prior", SnapshotGUID: "12345",
+					SourceSnapshot: "test/vms/vm-1@snap-2", RootfsSizeBytes: 1024, StreamSizeBytes: 512,
+					KernelSizeBytes: 256, CreatedAt: now.Add(-49 * time.Hour), LastActivityAt: now.Add(-49 * time.Hour),
+				},
+			},
+			{
+				name: "differential carries bookmark",
+				metadata: stagedSnapshotMetadata{
+					ID: "snap-3", SourceVirtualMachineID: "vm-1", Format: vm.ImageFormatZFSStream,
+					BaseBookmark: "atlas-backup-base", Bookmark: "atlas-backup-snap-3", SnapshotGUID: "12345",
+					SourceSnapshot: "test/vms/vm-1@snap-3", RootfsSizeBytes: 1024, StreamSizeBytes: 512,
+					KernelSizeBytes: 256, CreatedAt: now.Add(-49 * time.Hour), LastActivityAt: now.Add(-49 * time.Hour),
+				},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+				runner := &recordingZFSRunner{
+					outputErr: map[string]error{
+						"get -Hp -o value origin test/staging/" + tc.metadata.ID: errors.New("dataset does not exist"),
+					},
+				}
+				store.runner = runner
+				if err := store.saveStagedSnapshot(tc.metadata); err != nil {
+					t.Fatal(err)
+				}
+
+				if err := store.DeleteSnapshot(t.Context(), tc.metadata.ID); !errors.Is(err, errInvalidStagedSnapshot) {
+					t.Fatalf("DeleteSnapshot error = %v, want errInvalidStagedSnapshot", err)
+				}
+				if err := store.PruneStagedSnapshots(t.Context(), now, 48*time.Hour); !errors.Is(err, errInvalidStagedSnapshot) {
+					t.Fatalf("PruneStagedSnapshots error = %v, want errInvalidStagedSnapshot", err)
+				}
+				if got := runner.destroyedTargets(); len(got) != 0 {
+					t.Fatalf("unexpected destroys: %v", got)
+				}
+				if _, err := os.Stat(filepath.Join(store.snapshotDirectory(tc.metadata.ID), "metadata.json")); err != nil {
+					t.Fatalf("malformed stream metadata was erased: %v", err)
+				}
+			})
+		}
+	})
+
+	t.Run("mismatched intent bookmark never triggers destroy", func(t *testing.T) {
+		store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+		runner := &recordingZFSRunner{}
+		store.runner = runner
+		if err := store.saveStagedIntent(stagingIntent{
+			ID:                     "snap-intent",
+			SourceVirtualMachineID: "vm-1",
+			SourceSnapshot:         "test/vms/vm-1@snap-intent",
+			Bookmark:               "atlas-backup-other",
+			CreatedAt:              now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.DeleteSnapshot(t.Context(), "snap-intent"); !errors.Is(err, errInvalidStagedSnapshot) {
+			t.Fatalf("DeleteSnapshot error = %v, want errInvalidStagedSnapshot", err)
+		}
+		if err := store.PruneStagedSnapshots(t.Context(), now, 48*time.Hour); !errors.Is(err, errInvalidStagedSnapshot) {
+			t.Fatalf("PruneStagedSnapshots error = %v, want errInvalidStagedSnapshot", err)
+		}
+		if got := runner.destroyedTargets(); len(got) != 0 {
+			t.Fatalf("unexpected destroys: %v", got)
+		}
+	})
+
+	t.Run("snapshot destroy never passes recursive flag", func(t *testing.T) {
+		store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+		runner := &recordingZFSRunner{}
+		store.runner = runner
+		if err := store.saveStagedSnapshot(stagedSnapshotMetadata{
+			ID: "snap-nonrec", SourceVirtualMachineID: "vm-1", Format: vm.ImageFormatZFSStream,
+			Bookmark: "atlas-backup-snap-nonrec", SnapshotGUID: "12345",
+			SourceSnapshot: "test/vms/vm-1@snap-nonrec", RootfsSizeBytes: 1024, StreamSizeBytes: 512,
+			KernelSizeBytes: 256, CreatedAt: now, LastActivityAt: now, UploadState: UploadStateCompleted,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.DeleteSnapshot(t.Context(), "snap-nonrec"); err != nil {
+			t.Fatal(err)
+		}
+		for _, call := range runner.calls {
+			if strings.HasPrefix(call.key(), "destroy -r ") {
+				t.Fatalf("recursive destroy used for snapshot: %q", call.key())
+			}
+		}
+	})
+}
+
+func TestStageZFSStreamRollbackPreservesRecoveryIntent(t *testing.T) {
+	now := time.Now().UTC()
+
+	t.Run("busy snapshot rollback preserves intent and recovers after restart", func(t *testing.T) {
+		imagesDir := filepath.Join(t.TempDir(), "images")
+		volsizeErr := errors.New("volsize read failed")
+		busyErr := errors.New("snapshot is busy")
+
+		before := NewStores(t.Context(), "test", imagesDir, nil, telemetry.NewRegistry(nil)).Snapshots
+		before.runner = &recordingZFSRunner{
+			outputErr: map[string]error{"get -Hp -o value volsize test/vms/vm-1": volsizeErr},
+			runErr:    map[string]error{"destroy test/vms/vm-1@snap-busy": busyErr},
+		}
+		_, err := before.stageSnapshot(t.Context(), "vm-1", "snap-busy", "abc", vm.ImageFormatZFSStream, "")
+		if !errors.Is(err, volsizeErr) || !errors.Is(err, busyErr) {
+			t.Fatalf("stage error = %v, want both volsizeErr and busyErr", err)
+		}
+		if _, statErr := os.Stat(before.intentFile("snap-busy")); statErr != nil {
+			t.Fatalf("intent.json was removed despite failed rollback: %v", statErr)
+		}
+
+		after := NewStores(t.Context(), "test", imagesDir, nil, telemetry.NewRegistry(nil)).Snapshots
+		afterRunner := &recordingZFSRunner{}
+		after.runner = afterRunner
+		if err := after.PruneStagedSnapshots(t.Context(), now, 48*time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		if got := afterRunner.destroyedTargets(); !slices.Equal(got, []string{"test/vms/vm-1@snap-busy"}) {
+			t.Fatalf("after restart destroyed = %v, want only snapshot (bookmark already rolled back)", got)
+		}
+	})
+
+	t.Run("busy bookmark rollback preserves intent and recovers after restart", func(t *testing.T) {
+		imagesDir := filepath.Join(t.TempDir(), "images")
+		volsizeErr := errors.New("volsize read failed")
+		busyErr := errors.New("bookmark is busy")
+
+		before := NewStores(t.Context(), "test", imagesDir, nil, telemetry.NewRegistry(nil)).Snapshots
+		before.runner = &recordingZFSRunner{
+			outputErr: map[string]error{"get -Hp -o value volsize test/vms/vm-1": volsizeErr},
+			runErr:    map[string]error{"destroy test/vms/vm-1#atlas-backup-snap-bmbusy": busyErr},
+		}
+		_, err := before.stageSnapshot(t.Context(), "vm-1", "snap-bmbusy", "abc", vm.ImageFormatZFSStream, "")
+		if !errors.Is(err, volsizeErr) || !errors.Is(err, busyErr) {
+			t.Fatalf("stage error = %v, want both volsizeErr and busyErr", err)
+		}
+		if _, statErr := os.Stat(before.intentFile("snap-bmbusy")); statErr != nil {
+			t.Fatalf("intent.json was removed despite failed bookmark rollback: %v", statErr)
+		}
+
+		after := NewStores(t.Context(), "test", imagesDir, nil, telemetry.NewRegistry(nil)).Snapshots
+		afterRunner := &recordingZFSRunner{}
+		after.runner = afterRunner
+		if err := after.PruneStagedSnapshots(t.Context(), now, 48*time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"test/vms/vm-1@snap-bmbusy", "test/vms/vm-1#atlas-backup-snap-bmbusy"}
+		if got := afterRunner.destroyedTargets(); !slices.Equal(got, want) {
+			t.Fatalf("after restart destroyed = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("create collision never destroys pre-existing resources", func(t *testing.T) {
+		imagesDir := filepath.Join(t.TempDir(), "images")
+		store := NewStores(t.Context(), "test", imagesDir, nil, telemetry.NewRegistry(nil)).Snapshots
+		runner := &recordingZFSRunner{
+			runErr: map[string]error{
+				"snapshot test/vms/vm-1@snap-exists": errors.New("cannot create snapshot 'test/vms/vm-1@snap-exists': dataset already exists"),
+			},
+		}
+		store.runner = runner
+		if _, err := store.stageSnapshot(t.Context(), "vm-1", "snap-exists", "abc", vm.ImageFormatZFSStream, ""); err == nil {
+			t.Fatal("expected collision error")
+		}
+		if got := runner.destroyedTargets(); len(got) != 0 {
+			t.Fatalf("collision triggered destroy: %v", got)
+		}
+		if _, statErr := os.Stat(store.intentFile("snap-exists")); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("intent.json left after snapshot collision: %v", statErr)
+		}
+	})
+
+	t.Run("bookmark collision with busy snapshot rollback preserves pre-existing bookmark", func(t *testing.T) {
+		imagesDir := filepath.Join(t.TempDir(), "images")
+		before := NewStores(t.Context(), "test", imagesDir, nil, telemetry.NewRegistry(nil)).Snapshots
+		before.runner = &recordingZFSRunner{
+			runErr: map[string]error{
+				"bookmark test/vms/vm-1@snap-bmcol test/vms/vm-1#atlas-backup-snap-bmcol": errors.New("cannot create bookmark: bookmark already exists"),
+				"destroy test/vms/vm-1@snap-bmcol":                                        errors.New("snapshot busy"),
+			},
+		}
+		if _, err := before.stageSnapshot(t.Context(), "vm-1", "snap-bmcol", "abc", vm.ImageFormatZFSStream, ""); err == nil {
+			t.Fatal("expected bookmark collision error")
+		}
+		after := NewStores(t.Context(), "test", imagesDir, nil, telemetry.NewRegistry(nil)).Snapshots
+		afterRunner := &recordingZFSRunner{}
+		after.runner = afterRunner
+		if err := after.PruneStagedSnapshots(t.Context(), now, 48*time.Hour); err != nil {
+			t.Fatal(err)
+		}
+		if got := afterRunner.destroyedTargets(); !slices.Equal(got, []string{"test/vms/vm-1@snap-bmcol"}) {
+			t.Fatalf("destroyed = %v, want only snapshot (pre-existing bookmark preserved)", got)
+		}
+	})
+
+	t.Run("uncertain cancellation after create still cleans up snapshot", func(t *testing.T) {
+		store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+		runner := &recordingZFSRunner{
+			runErr: map[string]error{
+				"snapshot test/vms/vm-1@snap-cancel": context.Canceled,
+			},
+		}
+		store.runner = runner
+		_, err := store.stageSnapshot(t.Context(), "vm-1", "snap-cancel", "abc", vm.ImageFormatZFSStream, "")
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		if got := runner.destroyedTargets(); !slices.Equal(got, []string{"test/vms/vm-1@snap-cancel"}) {
+			t.Fatalf("destroyed = %v, want uncertain snapshot cleaned up", got)
 		}
 	})
 }

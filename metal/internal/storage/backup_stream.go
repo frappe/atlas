@@ -2,7 +2,9 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -69,6 +71,9 @@ func (store *SnapshotStore) PruneBackupBookmarks(ctx context.Context, virtualMac
 	keepTXG, keepFound := findBookmarkCreateTXG(entries, keepBookmark)
 	if !keepFound {
 		return nil
+	}
+	if err := store.ensureBookmarkEligible(keepBookmark); err != nil {
+		return err
 	}
 
 	for _, entry := range entries {
@@ -153,6 +158,45 @@ func isMissingZFSError(err error) bool {
 	}
 	message := strings.ToLower(err.Error())
 	return strings.Contains(message, "does not exist") || strings.Contains(message, "could not find")
+}
+
+// isExistingZFSError reports whether ZFS failed because the target already exists.
+func isExistingZFSError(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "already exists")
+}
+
+// ensureBookmarkEligible rejects a backup bookmark whose local staging record
+// is still incomplete, pending, uploading, failed, or corrupt. Atlas remains
+// the authority for final object storage availability once staging is cleaned up.
+func (store *SnapshotStore) ensureBookmarkEligible(bookmark string) error {
+	snapshotID, ok := strings.CutPrefix(bookmark, backupBookmarkPrefix)
+	if !ok || !vm.ValidIdentifier(snapshotID) {
+		return fmt.Errorf("%w: invalid backup bookmark %q", ErrInvalidSnapshot, bookmark)
+	}
+	metadata, found, err := store.loadStagedSnapshot(snapshotID)
+	if errors.Is(err, errInvalidStagedSnapshot) {
+		return fmt.Errorf("backup bookmark %s has invalid staging metadata: %w", bookmark, ErrInUse)
+	}
+	if err != nil {
+		return err
+	}
+	if found {
+		if metadata.UploadState != UploadStateCompleted {
+			return fmt.Errorf("backup bookmark %s upload is not completed: %w", bookmark, ErrInUse)
+		}
+		return nil
+	}
+	_, statErr := os.Stat(store.intentFile(snapshotID))
+	if statErr == nil {
+		return fmt.Errorf("backup bookmark %s has incomplete staging intent: %w", bookmark, ErrInUse)
+	}
+	if !errors.Is(statErr, os.ErrNotExist) {
+		return statErr
+	}
+	return nil
 }
 
 // parseOwnedBackupBookmarks extracts Atlas-owned bookmarks and their creation TXGs.
