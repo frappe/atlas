@@ -609,6 +609,26 @@ func TestEnsureImageZFSStreamFailureCleansOnlyTargetDataset(t *testing.T) {
 			childBody:    compressedChild,
 			wantErr:      ErrImageIntegrity,
 		},
+		{
+			name:         "wrong parent rejected by zfs recv",
+			zfsOptions:   statefulZFSOptions{failRecvCall: 2},
+			parentDigest: sha256Hex(parentStream),
+			childDigest:  sha256Hex(childStream),
+			childBody:    compressedChild,
+		},
+		{
+			name:         "interrupted receive truncated stream",
+			parentDigest: sha256Hex(parentStream),
+			childDigest:  sha256Hex(childStream),
+			childBody:    compressedChild[:len(compressedChild)/2],
+		},
+		{
+			name:         "snapshot failure destroys received dataset",
+			zfsOptions:   statefulZFSOptions{failSnapshot: true},
+			parentDigest: sha256Hex(parentStream),
+			childDigest:  sha256Hex(childStream),
+			childBody:    compressedChild,
+		},
 	}
 
 	for _, testCase := range cases {
