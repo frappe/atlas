@@ -499,3 +499,62 @@ func TestLimitedBufferCapsOutput(t *testing.T) {
 		t.Fatalf("captured %d bytes, want %d", len(limited.String()), maxCommandStderrBytes)
 	}
 }
+
+func TestZFSRecvDestinationDoesNotRetryAfterOpenOnRetryableError(t *testing.T) {
+	directory := t.TempDir()
+	logFile := filepath.Join(directory, "commands.log")
+	pidFile := filepath.Join(directory, "recv.pid")
+
+	installFakeZFSCommand(t, `#!/bin/sh
+echo "$*" >> `+strconv.Quote(logFile)+`
+if [ "$1" = "recv" ]; then
+	echo $$ > `+strconv.Quote(pidFile)+`
+	exec cat >/dev/null
+fi
+`)
+
+	raw := make([]byte, 128<<10)
+	for index := range raw {
+		raw[index] = byte(index*31 + index/7)
+	}
+	compressed := encodeStreamingZstd(t, raw)
+	var part1Requests, part2Requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/part1":
+			part1Requests.Add(1)
+			_, _ = response.Write(compressed[:len(compressed)/2])
+		case "/part2":
+			part2Requests.Add(1)
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				if data, err := os.ReadFile(pidFile); err == nil && strings.TrimSpace(string(data)) != "" {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			response.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}))
+	defer server.Close()
+
+	destination := &zfsRecvDestination{dataset: "metal/images/diff-dirty", destroyOnDiscard: false}
+	err := downloadArtifact(
+		t.Context(),
+		server.Client(),
+		[]string{server.URL + "/part1", server.URL + "/part2"},
+		strings.Repeat("a", 64),
+		destination,
+		true,
+	)
+	if err == nil {
+		t.Fatal("download succeeded despite retryable mid-stream failure")
+	}
+	if part1Requests.Load() != 1 || part2Requests.Load() != 1 {
+		t.Fatalf("requests = (%d, %d), want (1, 1): must not retry after zfs recv opens", part1Requests.Load(), part2Requests.Load())
+	}
+	assertProcessReaped(t, readProcessID(t, pidFile))
+	if commands := commandLog(t, logFile); len(commands) != 1 || commands[0] != "recv metal/images/diff-dirty" {
+		t.Fatalf("commands = %v, want single recv without retry or parent destroy", commands)
+	}
+}
