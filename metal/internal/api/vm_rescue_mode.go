@@ -38,6 +38,9 @@ func (s *Server) enableVirtualMachineRescueMode(c *echo.Context) error {
 	if err := request.Image.validate(); err != nil {
 		return badRequest(err.Error())
 	}
+	if request.Image.Format == "zfs-stream" {
+		return badRequest("rescue image must use raw format")
+	}
 	if err := s.virtualMachineManager.EnableRescueMode(c.Request().Context(), identifier, request.Image.specification()); err != nil {
 		return err
 	}

@@ -35,12 +35,14 @@ type fakeVM struct {
 }
 
 type fakeVirtualMachineManager struct {
-	metricsStore    *metrics.Store
-	virtualMachines map[string]*fakeVM
-	listError       error
-	services        *fakeRuntimeServices
-	deferMetadata   bool
-	sshSession      vm.SSHSession
+	metricsStore        *metrics.Store
+	virtualMachines     map[string]*fakeVM
+	listError           error
+	services            *fakeRuntimeServices
+	deferMetadata       bool
+	sshSession          vm.SSHSession
+	lastSnapshotOptions vm.SnapshotOptions
+	createSnapshotError error
 }
 
 func (manager *fakeVirtualMachineManager) OffloadSleepState(context.Context, string, vm.SleepStateRequest) error {
@@ -255,13 +257,32 @@ func (manager *fakeVirtualMachineManager) Delete(_ context.Context, id string) e
 	return nil
 }
 
-func (manager *fakeVirtualMachineManager) CreateSnapshot(_ context.Context, id string) (vm.StagedSnapshot, error) {
+func (manager *fakeVirtualMachineManager) CreateSnapshot(_ context.Context, id string, options vm.SnapshotOptions) (vm.StagedSnapshot, error) {
+	manager.lastSnapshotOptions = options
+	if manager.createSnapshotError != nil {
+		return vm.StagedSnapshot{}, manager.createSnapshotError
+	}
 	snapshotID := "01900000-0000-7000-8000-000000000001"
 	manager.services.snapshots[snapshotID] = storage.StagedSnapshot{
 		ID: snapshotID, SourceVirtualMachineID: id,
 		Rootfs: storage.ArtifactSize{SizeBytes: 1024}, Kernel: storage.ArtifactSize{SizeBytes: 512},
 	}
-	return vm.StagedSnapshot{ID: snapshotID, SourceVirtualMachineID: id, RootfsSizeBytes: 1024, KernelSizeBytes: 512}, nil
+	staged := vm.StagedSnapshot{
+		ID:                     snapshotID,
+		SourceVirtualMachineID: id,
+		RootfsSizeBytes:        1024,
+		KernelSizeBytes:        512,
+		KernelSHA256:           strings.Repeat("b", 64),
+	}
+	if options.Format == vm.ImageFormatZFSStream {
+		staged.Format = vm.ImageFormatZFSStream
+		staged.StreamSizeBytes = 256
+		staged.SnapshotGUID = "1234567890123456789"
+		if options.BaseBookmark == "" {
+			staged.Bookmark = "atlas-backup-" + snapshotID
+		}
+	}
+	return staged, nil
 }
 
 func (manager *fakeVirtualMachineManager) ConnectSSH(context.Context, string, string) (vm.SSHSession, error) {
@@ -272,11 +293,14 @@ func (manager *fakeVirtualMachineManager) ConnectSSH(context.Context, string, st
 }
 
 type fakeRuntimeServices struct {
-	policies   []vm.Image
-	privileged []string
-	unicast    bool
-	peerSyncs  int
-	snapshots  map[string]storage.StagedSnapshot
+	policies         []vm.Image
+	privileged       []string
+	unicast          bool
+	peerSyncs        int
+	snapshots        map[string]storage.StagedSnapshot
+	prunedVM         string
+	prunedKeep       string
+	pruneBookmarkErr error
 
 	gatewayRoutes []vm.Route
 }
@@ -349,6 +373,12 @@ func (services *fakeRuntimeServices) UploadStatus(
 func (services *fakeRuntimeServices) DeleteSnapshot(_ context.Context, snapshotID string) error {
 	delete(services.snapshots, snapshotID)
 	return nil
+}
+
+func (services *fakeRuntimeServices) PruneBackupBookmarks(_ context.Context, virtualMachineID, keepBookmark string) error {
+	services.prunedVM = virtualMachineID
+	services.prunedKeep = keepBookmark
+	return services.pruneBookmarkErr
 }
 
 func (services *fakeRuntimeServices) SetImagePolicies(_ context.Context, images []vm.Image) error {
@@ -1383,4 +1413,81 @@ func TestOnlyAFailedHostSyncLogsAtInfo(t *testing.T) {
 	if !strings.Contains(output.String(), `"status":500`) {
 		t.Fatalf("a failed sync did not log at info: %q", output.String())
 	}
+}
+
+func TestCreateSnapshotHandlesRawZFSStreamAndValidationErrors(t *testing.T) {
+	services := newFakeRuntimeServices()
+	manager := &fakeVirtualMachineManager{virtualMachines: map[string]*fakeVM{}, services: services}
+	server := newServerWithServices(t, manager, services, &fakeWireGuardManager{})
+
+	// Empty body keeps raw compatibility and omits ZFS stream fields.
+	emptyResp := do(t, server, http.MethodPost, "/v1/vms/vm1/snapshots", "", http.StatusCreated)
+	if strings.Contains(emptyResp.Body.String(), "stream_size_bytes") || strings.Contains(emptyResp.Body.String(), "bookmark") {
+		t.Fatalf("raw response unexpectedly included ZFS fields: %s", emptyResp.Body.String())
+	}
+
+	// Explicit raw also works.
+	do(t, server, http.MethodPost, "/v1/vms/vm1/snapshots", `{"format":"raw"}`, http.StatusCreated)
+
+	// Full zfs-stream reports stream_size_bytes, bookmark, snapshot_guid, and preserves volsize/kernel.
+	fullResp := do(t, server, http.MethodPost, "/v1/vms/vm1/snapshots", `{"format":"zfs-stream"}`, http.StatusCreated)
+	var created snapshotCreatedResponse
+	if err := json.Unmarshal(fullResp.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Format != vm.ImageFormatZFSStream || created.StreamSizeBytes != 256 || created.Rootfs.SizeBytes != 1024 || created.Bookmark == "" || created.SnapshotGUID != "1234567890123456789" {
+		t.Fatalf("full stream response = %+v", created)
+	}
+
+	// Differential zfs-stream omits bookmark and passes base_bookmark.
+	diffResp := do(t, server, http.MethodPost, "/v1/vms/vm1/snapshots", `{"format":"zfs-stream","base_bookmark":"atlas-backup-base-1"}`, http.StatusCreated)
+	created = snapshotCreatedResponse{}
+	if err := json.Unmarshal(diffResp.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Bookmark != "" || manager.lastSnapshotOptions.BaseBookmark != "atlas-backup-base-1" {
+		t.Fatalf("diff response = %+v, options = %+v", created, manager.lastSnapshotOptions)
+	}
+
+	// Invalid format, base on raw, and bad bookmark name are rejected before ZFS.
+	for _, body := range []string{
+		`{"format":"qcow2"}`,
+		`{"format":"raw","base_bookmark":"atlas-backup-base-1"}`,
+		`{"base_bookmark":"atlas-backup-base-1"}`,
+		`{"format":"zfs-stream","base_bookmark":"bad-name"}`,
+		`{"format":"zfs-stream","base_bookmark":"atlas-backup-../etc"}`,
+	} {
+		do(t, server, http.MethodPost, "/v1/vms/vm1/snapshots", body, http.StatusBadRequest)
+	}
+
+	// Missing base bookmark maps to 409 base_bookmark_missing.
+	manager.createSnapshotError = storage.ErrBaseBookmarkMissing
+	missingResp := do(t, server, http.MethodPost, "/v1/vms/vm1/snapshots", `{"format":"zfs-stream","base_bookmark":"atlas-backup-gone"}`, http.StatusConflict)
+	if !strings.Contains(missingResp.Body.String(), `"code":"base_bookmark_missing"`) {
+		t.Fatalf("missing bookmark body = %s", missingResp.Body.String())
+	}
+}
+
+func TestPruneBackupBookmarksValidatesKeepAndCallsStore(t *testing.T) {
+	services := newFakeRuntimeServices()
+	manager := &fakeVirtualMachineManager{virtualMachines: map[string]*fakeVM{}, services: services}
+	server := newServerWithServices(t, manager, services, &fakeWireGuardManager{})
+
+	do(t, server, http.MethodDelete, "/v1/vms/vm1/backup-bookmarks", "", http.StatusBadRequest)
+	do(t, server, http.MethodDelete, "/v1/vms/vm1/backup-bookmarks?keep=not-owned", "", http.StatusBadRequest)
+
+	do(t, server, http.MethodDelete, "/v1/vms/vm1/backup-bookmarks?keep=atlas-backup-snap-2", "", http.StatusNoContent)
+	if services.prunedVM != "vm1" || services.prunedKeep != "atlas-backup-snap-2" {
+		t.Fatalf("pruned = (%q, %q)", services.prunedVM, services.prunedKeep)
+	}
+}
+
+func TestRescueAndSyncRejectZFSStreamImages(t *testing.T) {
+	server := newTestServer(t)
+	digest := strings.Repeat("a", 64)
+	rescueBody := fmt.Sprintf(`{"image":{"ref":"img-1","architecture":"amd64","format":"zfs-stream","rootfs":{"url":"https://storage.example/r","sha256":"%s"},"kernel":{"url":"https://storage.example/k","sha256":"%s"}}}`, digest, digest)
+	do(t, server, http.MethodPut, "/v1/vms/vm1/rescue-mode", rescueBody, http.StatusBadRequest)
+
+	syncBody := fmt.Sprintf(`{"wireguard_peers":[],"images":[{"ref":"img-1","architecture":"amd64","format":"zfs-stream","rootfs":{"url":"https://storage.example/r","sha256":"%s"},"kernel":{"url":"https://storage.example/k","sha256":"%s"}}],"privileged_vm_addresses":[],"wireguard_gateway_routes":[]}`, digest, digest)
+	do(t, server, http.MethodPost, "/v1/sync", syncBody, http.StatusBadRequest)
 }

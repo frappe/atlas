@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -35,6 +37,10 @@ const (
 	// downloadBufferSize sets the write size of a download. A small one costs
 	// one syscall per few bytes.
 	downloadBufferSize = 1 << 20
+
+	// maxCommandStderrBytes bounds captured stderr from child commands such as
+	// `zfs recv`, so runaway output cannot exhaust host memory.
+	maxCommandStderrBytes = 16 << 10
 )
 
 // downloadDestination receives the decoded bytes of one download attempt.
@@ -47,12 +53,24 @@ type downloadDestination interface {
 // download fetches one artifact into destination. Retries use exponential backoff,
 // and the URL is redacted in logs because it carries a signature.
 func download(ctx context.Context, client *http.Client, source, expectedDigest string, destination downloadDestination, loggers ...*slog.Logger) error {
-	return downloadParts(ctx, client, []string{source}, expectedDigest, destination, loggers...)
+	return downloadArtifact(ctx, client, []string{source}, expectedDigest, destination, false, loggers...)
+}
+
+// downloadStream fetches one artifact whose uncompressed size may be unknown
+// until EOF, such as a zstd-compressed ZFS send stream.
+func downloadStream(ctx context.Context, client *http.Client, source, expectedDigest string, destination downloadDestination, loggers ...*slog.Logger) error {
+	return downloadArtifact(ctx, client, []string{source}, expectedDigest, destination, true, loggers...)
 }
 
 // downloadParts fetches one artifact stored as consecutive objects. An object
 // store limits the size of one upload, so a large artifact has several parts.
 func downloadParts(ctx context.Context, client *http.Client, sources []string, expectedDigest string, destination downloadDestination, loggers ...*slog.Logger) error {
+	return downloadArtifact(ctx, client, sources, expectedDigest, destination, false, loggers...)
+}
+
+// downloadArtifact fetches one artifact across one or more object URLs with
+// retryable error backoff and URL redaction.
+func downloadArtifact(ctx context.Context, client *http.Client, sources []string, expectedDigest string, destination downloadDestination, allowUnknownSize bool, loggers ...*slog.Logger) error {
 	logger := slog.Default()
 	if len(loggers) > 0 && loggers[0] != nil {
 		logger = loggers[0]
@@ -79,12 +97,16 @@ func downloadParts(ctx context.Context, client *http.Client, sources []string, e
 			case <-time.After(delay):
 			}
 		}
-		err := downloadOnce(ctx, client, sources, expectedDigest, destination)
+		err := downloadOnce(ctx, client, sources, expectedDigest, destination, allowUnknownSize)
 		if err == nil {
 			return nil
 		}
+		retryBlocked := false
+		if guard, ok := destination.(interface{ preventRetryAfterOpen() bool }); ok {
+			retryBlocked = guard.preventRetryAfterOpen()
+		}
 		destination.discard()
-		if !errors.Is(err, errRetryableDownload) {
+		if retryBlocked || !errors.Is(err, errRetryableDownload) {
 			return fmt.Errorf("download %s: %w", redactedSource, err)
 		}
 		lastError = err
@@ -93,7 +115,7 @@ func downloadParts(ctx context.Context, client *http.Client, sources []string, e
 }
 
 // downloadOnce makes one attempt and verifies the digest as it writes.
-func downloadOnce(ctx context.Context, client *http.Client, sources []string, expectedDigest string, destination downloadDestination) error {
+func downloadOnce(ctx context.Context, client *http.Client, sources []string, expectedDigest string, destination downloadDestination, allowUnknownSize bool) error {
 	parts := &partsBody{ctx: ctx, client: client, sources: sources}
 	defer parts.close()
 	contentLength, err := parts.openNext()
@@ -104,7 +126,7 @@ func downloadOnce(ctx context.Context, client *http.Client, sources []string, ex
 		contentLength = -1
 	}
 
-	body, sizeBytes, closeBody, err := decompressedBody(parts, contentLength)
+	body, sizeBytes, closeBody, err := decompressedBody(parts, contentLength, allowUnknownSize)
 	if err != nil {
 		return err
 	}
@@ -118,9 +140,16 @@ func downloadOnce(ctx context.Context, client *http.Client, sources []string, ex
 	err = copyInFullBuffers(writer, reader)
 	digest := reader.Sum()
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return err
 	}
-	if reader.readBytes != sizeBytes {
+	if sizeBytes < 0 {
+		if reader.readBytes == 0 {
+			return fmt.Errorf("%w: artifact stream is empty", ErrImageIntegrity)
+		}
+	} else if reader.readBytes != sizeBytes {
 		return fmt.Errorf("%w: decoded %d of %d artifact bytes", ErrImageIntegrity, reader.readBytes, sizeBytes)
 	}
 	if hex.EncodeToString(digest) != expectedDigest {
@@ -223,30 +252,184 @@ func copyInFullBuffers(writer io.Writer, reader io.Reader) error {
 var zstdMagic = []byte{0x28, 0xB5, 0x2F, 0xFD}
 
 // decompressedBody detects zstd content and returns decoded artifact bytes and
-// their size. The size is the zstd frame content size, or the HTTP length of a
-// raw artifact.
-func decompressedBody(body io.Reader, contentLength int64) (io.Reader, int64, func(), error) {
+// their size. The size is the zstd frame content size, the HTTP length of a
+// raw artifact, or -1 when allowUnknownSize permits a stream whose size is
+// unknown until EOF.
+func decompressedBody(body io.Reader, contentLength int64, allowUnknownSize bool) (io.Reader, int64, func(), error) {
 	buffered := bufio.NewReaderSize(body, downloadBufferSize)
 	prefix, err := buffered.Peek(zstd.HeaderMaxSize)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, 0, nil, fmt.Errorf("%w: read artifact header", errRetryableDownload)
 	}
 	if !bytes.HasPrefix(prefix, zstdMagic) {
-		if contentLength < 0 {
+		if contentLength < 0 && !allowUnknownSize {
 			return nil, 0, nil, fmt.Errorf("%w: raw artifact has no content length", ErrImageIntegrity)
 		}
 		return buffered, contentLength, func() {}, nil
 	}
 
 	var header zstd.Header
-	if err := header.Decode(prefix); err != nil || !header.HasFCS {
+	if err := header.Decode(prefix); err != nil {
+		return nil, 0, nil, fmt.Errorf("%w: invalid zstd header", ErrImageIntegrity)
+	}
+	sizeBytes := int64(-1)
+	if header.HasFCS {
+		sizeBytes = int64(header.FrameContentSize)
+	} else if !allowUnknownSize {
 		return nil, 0, nil, fmt.Errorf("%w: zstd artifact has no content size", ErrImageIntegrity)
 	}
 	decoder, err := zstd.NewReader(buffered, zstd.WithDecoderConcurrency(snapshotEncoderConcurrency))
 	if err != nil {
 		return nil, 0, nil, fmt.Errorf("create artifact decoder: %w", err)
 	}
-	return decoder, int64(header.FrameContentSize), decoder.Close, nil
+	return decoder, sizeBytes, decoder.Close, nil
+}
+
+// limitedBuffer captures at most limit bytes and discards the rest so child
+// command stderr cannot grow without bound.
+type limitedBuffer struct {
+	buffer bytes.Buffer
+	limit  int
+}
+
+func (limited *limitedBuffer) Write(data []byte) (int, error) {
+	remaining := limited.limit - limited.buffer.Len()
+	if remaining > 0 {
+		if len(data) > remaining {
+			limited.buffer.Write(data[:remaining])
+		} else {
+			limited.buffer.Write(data)
+		}
+	}
+	return len(data), nil
+}
+
+func (limited *limitedBuffer) String() string {
+	return limited.buffer.String()
+}
+
+// zfsRecvDestination streams decoded bytes directly into `zfs recv`.
+type zfsRecvDestination struct {
+	dataset          string
+	destroyOnDiscard bool
+
+	opened  bool
+	cancel  context.CancelFunc
+	command *exec.Cmd
+	stdin   *os.File
+	stderr  *limitedBuffer
+}
+
+func (destination *zfsRecvDestination) open(ctx context.Context, _ int64) (io.Writer, error) {
+	pipeReader, pipeWriter, err := os.Pipe()
+	if err != nil {
+		return nil, fmt.Errorf("create zfs recv pipe: %w", err)
+	}
+
+	commandContext, cancel := context.WithCancel(ctx)
+	stderr := &limitedBuffer{limit: maxCommandStderrBytes}
+	// Never pass -F to zfs recv; a forced receive can silently roll back an existing snapshot.
+	command := exec.CommandContext(commandContext, "zfs", "recv", destination.dataset)
+	command.Stdin = pipeReader
+	command.Stderr = stderr
+	if err := command.Start(); err != nil {
+		pipeReader.Close()
+		pipeWriter.Close()
+		cancel()
+		return nil, fmt.Errorf("start zfs recv %s: %w", destination.dataset, err)
+	}
+	pipeReader.Close()
+
+	destination.opened = true
+	destination.cancel = cancel
+	destination.command = command
+	destination.stdin = pipeWriter
+	destination.stderr = stderr
+	return destination, nil
+}
+
+func (destination *zfsRecvDestination) Write(data []byte) (int, error) {
+	written, err := destination.stdin.Write(data)
+	if err != nil {
+		_ = destination.closeStdin()
+		if waitErr := destination.wait(); waitErr != nil {
+			return written, destination.receiveError(waitErr)
+		}
+	}
+	return written, err
+}
+
+func (destination *zfsRecvDestination) commit() error {
+	if destination.command == nil {
+		return fmt.Errorf("zfs recv %s was not started", destination.dataset)
+	}
+
+	closeErr := destination.closeStdin()
+	waitErr := destination.wait()
+	if waitErr != nil {
+		return destination.receiveError(waitErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close zfs recv %s stdin: %w", destination.dataset, closeErr)
+	}
+
+	destination.opened = false
+	destination.stderr = nil
+	return nil
+}
+
+// preventRetryAfterOpen stops retries once zfs recv has started writing so a
+// later attempt cannot reuse a partially modified dataset.
+func (destination *zfsRecvDestination) preventRetryAfterOpen() bool {
+	return destination.opened
+}
+
+func (destination *zfsRecvDestination) discard() {
+	// Cancel before closing stdin so an aborted receive cannot see a clean EOF
+	// and commit, and reap the process before destroying the dataset.
+	if destination.cancel != nil {
+		destination.cancel()
+	}
+	_ = destination.closeStdin()
+	_ = destination.wait()
+	destination.stderr = nil
+	if destination.opened && destination.destroyOnDiscard {
+		_ = destroyIfPresent(context.Background(), destination.dataset)
+	}
+	destination.opened = false
+}
+
+func (destination *zfsRecvDestination) closeStdin() error {
+	if destination.stdin == nil {
+		return nil
+	}
+	err := destination.stdin.Close()
+	destination.stdin = nil
+	return err
+}
+
+func (destination *zfsRecvDestination) wait() error {
+	if destination.command == nil {
+		return nil
+	}
+	err := destination.command.Wait()
+	destination.command = nil
+	if destination.cancel != nil {
+		destination.cancel()
+		destination.cancel = nil
+	}
+	return err
+}
+
+func (destination *zfsRecvDestination) receiveError(err error) error {
+	output := ""
+	if destination.stderr != nil {
+		output = strings.TrimSpace(destination.stderr.String())
+	}
+	if output == "" {
+		return fmt.Errorf("zfs recv %s: %w", destination.dataset, err)
+	}
+	return fmt.Errorf("zfs recv %s: %w: %s", destination.dataset, err, output)
 }
 
 // temporaryFileDestination downloads into a temporary file in directory.

@@ -439,6 +439,25 @@ func TestCreateFingerprintAcceptsChangedSignedURLs(t *testing.T) {
 	if record.Specification.Image.RootfsURL != specification.Image.RootfsURL {
 		t.Fatal("signed URL was not refreshed")
 	}
+
+	diff := testSpecification()
+	diff.Image.Format = ImageFormatZFSStream
+	diff.Image.BaseRootfsURL = "https://example.com/base?token=first"
+	diff.Image.BaseRootfsSHA256 = strings.Repeat("c", 64)
+	if _, err := manager.Create(context.Background(), "machine-2", diff); err != nil {
+		t.Fatal(err)
+	}
+	diff.Image.BaseRootfsURL = "https://example.com/base?token=second"
+	if _, err := manager.Create(context.Background(), "machine-2", diff); err != nil {
+		t.Fatalf("differential create retry failed: %v", err)
+	}
+	diffRecord, err := manager.store.readDesired("machine-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diffRecord.Specification.Image.BaseRootfsURL != diff.Image.BaseRootfsURL {
+		t.Fatal("base_rootfs signed URL was not refreshed")
+	}
 }
 
 func TestCreateFingerprintRejectsDifferentFirstRequest(t *testing.T) {
@@ -959,7 +978,7 @@ func TestCreateSnapshotThawsTheGuestAfterResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime.state = StateRunning
-	if _, err := manager.CreateSnapshot(context.Background(), "machine-1"); err != nil {
+	if _, err := manager.CreateSnapshot(context.Background(), "machine-1", SnapshotOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if runtime.freezes != 1 || len(runtime.thawsAfterResume) != 1 || runtime.thawsAfterResume[0] != runtime.resumes {
@@ -988,7 +1007,7 @@ func TestCreateSnapshotDownloadsTheKernelBeforeThePause(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime.state = StateRunning
-	if _, err := manager.CreateSnapshot(context.Background(), "machine-1"); err != nil {
+	if _, err := manager.CreateSnapshot(context.Background(), "machine-1", SnapshotOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if snapshots.ensuredKernelSHA256 != testSpecification().Image.KernelSHA256 || snapshots.pausesBeforeKernel != 0 || runtime.pauses != 1 {
@@ -1002,7 +1021,7 @@ func TestCreateSnapshotRejectsUnknownRuntimeState(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtime.state = StateUnknown
-	if _, err := manager.CreateSnapshot(context.Background(), "machine-1"); !errors.Is(err, ErrConflict) {
+	if _, err := manager.CreateSnapshot(context.Background(), "machine-1", SnapshotOptions{}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("snapshot error = %v, want conflict", err)
 	}
 	observed, err := manager.store.readObserved("machine-1")

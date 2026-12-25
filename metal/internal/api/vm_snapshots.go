@@ -6,7 +6,31 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"github.com/frappe/atlas/metal/internal/storage"
+	"github.com/frappe/atlas/metal/internal/vm"
 )
+
+// createSnapshotRequest selects optional backup format and differential base.
+type createSnapshotRequest struct {
+	Format       string `json:"format,omitempty" enums:"raw,zfs-stream"`
+	BaseBookmark string `json:"base_bookmark,omitempty"`
+}
+
+func (request createSnapshotRequest) validate() error {
+	switch request.Format {
+	case "", vm.ImageFormatRaw:
+		if request.BaseBookmark != "" {
+			return badRequest("base_bookmark is only valid for zfs-stream format")
+		}
+		return nil
+	case vm.ImageFormatZFSStream:
+		if request.BaseBookmark != "" && !storage.ValidBackupBookmark(request.BaseBookmark) {
+			return badRequest("invalid base_bookmark name")
+		}
+		return nil
+	default:
+		return badRequest("format must be raw or zfs-stream")
+	}
+}
 
 // snapshotArtifactResponse is the exact size of one staged artifact. The
 // controller needs it to plan a multipart upload.
@@ -17,9 +41,13 @@ type snapshotArtifactResponse struct {
 
 // snapshotCreatedResponse identifies a new staged snapshot and its artifacts.
 type snapshotCreatedResponse struct {
-	ID     string                   `json:"id"`
-	Rootfs snapshotArtifactResponse `json:"rootfs"`
-	Kernel snapshotArtifactResponse `json:"kernel"`
+	ID              string                   `json:"id"`
+	Format          string                   `json:"format,omitempty"`
+	Rootfs          snapshotArtifactResponse `json:"rootfs"`
+	Kernel          snapshotArtifactResponse `json:"kernel"`
+	StreamSizeBytes int64                    `json:"stream_size_bytes,omitempty"`
+	Bookmark        string                   `json:"bookmark,omitempty"`
+	SnapshotGUID    string                   `json:"snapshot_guid,omitempty"`
 }
 
 // snapshotUploadPartRequest is one presigned destination supplied by the controller.
@@ -76,8 +104,10 @@ type snapshotStatusResponse struct {
 // @Description	Create local root file system and kernel artifacts from one virtual machine.
 // @ID			createVirtualMachineSnapshot
 // @Tags		Snapshots
+// @Accept		json
 // @Produce	json
-// @Param		id			path		string	true	"Virtual machine identifier"
+// @Param		id			path		string					true	"Virtual machine identifier"
+// @Param		request		body		createSnapshotRequest	false	"Optional snapshot format and differential base"
 // @Success	201	{object}	snapshotCreatedResponse
 // @Header		201	{string}	Location	"Path of the created snapshot"
 // @Failure	400	{object}	errorResponse
@@ -92,17 +122,62 @@ func (s *Server) createVirtualMachineSnapshot(c *echo.Context) error {
 		return err
 	}
 
-	snapshot, err := s.virtualMachineManager.CreateSnapshot(c.Request().Context(), identifier)
+	var request createSnapshotRequest
+	if err := decodeOptionalJSON(c, &request); err != nil {
+		return err
+	}
+	if err := request.validate(); err != nil {
+		return err
+	}
+
+	snapshot, err := s.virtualMachineManager.CreateSnapshot(c.Request().Context(), identifier, vm.SnapshotOptions{
+		Format:       request.Format,
+		BaseBookmark: request.BaseBookmark,
+	})
 	if err != nil {
 		return err
 	}
 	c.Response().Header().Set(echo.HeaderLocation, "/v1/snapshots/"+snapshot.ID)
 
-	return c.JSON(http.StatusCreated, snapshotCreatedResponse{
+	response := snapshotCreatedResponse{
 		ID:     snapshot.ID,
 		Rootfs: snapshotArtifactResponse{SizeBytes: snapshot.RootfsSizeBytes},
 		Kernel: snapshotArtifactResponse{SizeBytes: snapshot.KernelSizeBytes, SHA256: snapshot.KernelSHA256},
-	})
+	}
+	if snapshot.Format == vm.ImageFormatZFSStream {
+		response.Format = snapshot.Format
+		response.StreamSizeBytes = snapshot.StreamSizeBytes
+		response.Bookmark = snapshot.Bookmark
+		response.SnapshotGUID = snapshot.SnapshotGUID
+	}
+
+	return c.JSON(http.StatusCreated, response)
+}
+
+// @Summary	Prune superseded backup bookmarks
+// @Description	Remove owned backup bookmarks older than the confirmed base bookmark on one virtual machine.
+// @ID			pruneVirtualMachineBackupBookmarks
+// @Tags		Snapshots
+// @Param		id		path		string	true	"Virtual machine identifier"
+// @Param		keep	query		string	true	"Confirmed base bookmark to keep"
+// @Success	204		"No content"
+// @Failure	400		{object}	errorResponse
+// @Failure	401		{object}	errorResponse
+// @Failure	500		{object}	errorResponse
+// @Router		/v1/vms/{id}/backup-bookmarks [delete]
+func (s *Server) pruneVirtualMachineBackupBookmarks(c *echo.Context) error {
+	identifier, err := virtualMachineID(c)
+	if err != nil {
+		return err
+	}
+	keep := c.QueryParam("keep")
+	if !storage.ValidBackupBookmark(keep) {
+		return badRequest("invalid keep bookmark name")
+	}
+	if err := s.snapshotStore.PruneBackupBookmarks(c.Request().Context(), identifier, keep); err != nil {
+		return err
+	}
+	return c.NoContent(http.StatusNoContent)
 }
 
 // @Summary	Start an image staging snapshot upload

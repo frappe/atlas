@@ -148,12 +148,26 @@ func TestRescueModeSnapshotCapturesTheVirtualMachineDisk(t *testing.T) {
 	}
 	applyRestart(t, manager)
 
-	if _, err := manager.CreateSnapshot(t.Context(), "vm-1"); err != nil {
+	if _, err := manager.CreateSnapshot(t.Context(), "vm-1", SnapshotOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	want := SnapshotRequest{VirtualMachineID: "vm-1", KernelSHA256: testSpecification().Image.KernelSHA256}
 	if snapshots.request != want {
 		t.Fatalf("snapshot request = %+v, want %+v", snapshots.request, want)
+	}
+
+	options := SnapshotOptions{Format: ImageFormatZFSStream, BaseBookmark: "atlas-backup-base-1"}
+	if _, err := manager.CreateSnapshot(t.Context(), "vm-1", options); err != nil {
+		t.Fatal(err)
+	}
+	wantStream := SnapshotRequest{
+		VirtualMachineID: "vm-1",
+		KernelSHA256:     testSpecification().Image.KernelSHA256,
+		Format:           ImageFormatZFSStream,
+		BaseBookmark:     "atlas-backup-base-1",
+	}
+	if snapshots.request != wantStream {
+		t.Fatalf("stream snapshot request = %+v, want %+v", snapshots.request, wantStream)
 	}
 }
 
