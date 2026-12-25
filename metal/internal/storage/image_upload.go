@@ -167,6 +167,14 @@ func (store *SnapshotStore) StartUpload(_ context.Context, snapshotID string, re
 	}
 
 	store.uploadsMutex.Lock()
+	if store.deletingSnapshots[snapshotID] > 0 {
+		store.uploadsMutex.Unlock()
+		if bookmarkLock != nil {
+			bookmarkLock.Unlock()
+		}
+		cancel()
+		return ErrNotFound
+	}
 	if _, running := store.uploads[snapshotID]; running {
 		store.uploadsMutex.Unlock()
 		if bookmarkLock != nil {
@@ -216,11 +224,13 @@ func (store *SnapshotStore) runUpload(
 ) {
 	startedAt := time.Now()
 	result := "failed"
+	released := false
 	defer func() {
-		store.releaseBackupBookmark(heldBase)
-		store.releaseBackupBookmark(heldBookmark)
+		if !released {
+			store.completeUpload(snapshotID, upload, heldBase, heldBookmark, nil)
+		}
 		store.recordUpload(ctx, snapshotID, startedAt, upload.uploaded.Load(), result)
-		store.removeUpload(snapshotID, upload)
+		upload.cancel()
 		close(upload.done)
 		store.uploadsWaitGroup.Done()
 	}()
@@ -236,7 +246,8 @@ func (store *SnapshotStore) runUpload(
 			store.pool.stagingDevicePath(snapshotID), metadata.RootfsSizeBytes, request.Rootfs, &upload.uploaded)
 	}
 	if err != nil {
-		store.failUpload(ctx, snapshotID, fmt.Errorf("upload rootfs: %w", err))
+		store.failUpload(ctx, snapshotID, upload, heldBase, heldBookmark, fmt.Errorf("upload rootfs: %w", err))
+		released = true
 		return
 	}
 	uploaded := SnapshotUploadResult{Rootfs: rootfs}
@@ -244,13 +255,16 @@ func (store *SnapshotStore) runUpload(
 		kernel, err := store.uploadArtifact(ctx, snapshotID, kernelArtifact,
 			filepath.Join(store.snapshotDirectory(snapshotID), "vmlinux"), metadata.KernelSizeBytes, *request.Kernel, &upload.uploaded)
 		if err != nil {
-			store.failUpload(ctx, snapshotID, fmt.Errorf("upload kernel: %w", err))
+			store.failUpload(ctx, snapshotID, upload, heldBase, heldBookmark, fmt.Errorf("upload kernel: %w", err))
+			released = true
 			return
 		}
 		uploaded.Kernel = &kernel
 	}
-	store.finishUpload(snapshotID, uploaded)
-	result = "ok"
+	if store.finishUpload(snapshotID, upload, heldBase, heldBookmark, uploaded) {
+		result = "ok"
+	}
+	released = true
 }
 
 // recordUpload logs and observes one upload. A shutdown cancels an upload
@@ -270,25 +284,80 @@ func (store *SnapshotStore) recordUpload(ctx context.Context, snapshotID string,
 	)
 }
 
-// finishUpload records a completed upload and its result.
-func (store *SnapshotStore) finishUpload(snapshotID string, result SnapshotUploadResult) {
-	store.updateUploadMetadata(snapshotID, func(metadata *stagedSnapshotMetadata) {
+// finishUpload records a completed upload and releases worker ownership atomically.
+func (store *SnapshotStore) finishUpload(
+	snapshotID string,
+	upload *snapshotUpload,
+	heldBase, heldBookmark string,
+	result SnapshotUploadResult,
+) bool {
+	return store.completeUpload(snapshotID, upload, heldBase, heldBookmark, func(metadata *stagedSnapshotMetadata) {
 		metadata.UploadState = UploadStateCompleted
 		metadata.UploadError = ""
 		metadata.UploadResult = &result
 	})
 }
 
-// failUpload leaves cancelled uploads pending for retry.
-func (store *SnapshotStore) failUpload(ctx context.Context, snapshotID string, cause error) {
-	// Keep canceled uploads pending for retry.
-	if ctx.Err() != nil {
-		return
+// failUpload persists a failure unless canceled and releases worker ownership
+// before any caller can observe the failed state and retry.
+func (store *SnapshotStore) failUpload(
+	ctx context.Context,
+	snapshotID string,
+	upload *snapshotUpload,
+	heldBase, heldBookmark string,
+	cause error,
+) {
+	var apply func(*stagedSnapshotMetadata)
+	if ctx.Err() == nil {
+		apply = func(metadata *stagedSnapshotMetadata) {
+			metadata.UploadState = UploadStateFailed
+			metadata.UploadError = cause.Error()
+		}
 	}
-	store.updateUploadMetadata(snapshotID, func(metadata *stagedSnapshotMetadata) {
-		metadata.UploadState = UploadStateFailed
-		metadata.UploadError = cause.Error()
-	})
+	store.completeUpload(snapshotID, upload, heldBase, heldBookmark, apply)
+}
+
+// completeUpload publishes terminal metadata, removes this worker from the
+// active map, and releases its bookmark holds under the snapshot lock.
+func (store *SnapshotStore) completeUpload(
+	snapshotID string,
+	upload *snapshotUpload,
+	heldBase, heldBookmark string,
+	apply func(*stagedSnapshotMetadata),
+) bool {
+	lock := store.snapshotLock(snapshotID)
+	lock.Lock()
+	defer lock.Unlock()
+
+	store.uploadsMutex.Lock()
+	owned := store.uploads[snapshotID] == upload
+	store.uploadsMutex.Unlock()
+	if !owned {
+		return false
+	}
+
+	saved := true
+	if apply != nil {
+		metadata, found, err := store.loadStagedSnapshot(snapshotID)
+		if err != nil || !found {
+			saved = false
+		} else {
+			apply(&metadata)
+			metadata.LastActivityAt = time.Now().UTC()
+			if err := store.saveStagedSnapshot(metadata); err != nil {
+				saved = false
+			}
+		}
+	}
+
+	store.uploadsMutex.Lock()
+	if store.uploads[snapshotID] == upload {
+		delete(store.uploads, snapshotID)
+	}
+	store.uploadsMutex.Unlock()
+	store.releaseBackupBookmark(heldBase)
+	store.releaseBackupBookmark(heldBookmark)
+	return saved
 }
 
 // updateUploadMetadata applies one change to the staging record under its lock.
@@ -313,18 +382,6 @@ func (store *SnapshotStore) removeUpload(snapshotID string, upload *snapshotUplo
 	if store.uploads[snapshotID] == upload {
 		delete(store.uploads, snapshotID)
 	}
-}
-
-// cancelAndWaitUpload stops an upload before its staging data is removed.
-func (store *SnapshotStore) cancelAndWaitUpload(snapshotID string) {
-	store.uploadsMutex.Lock()
-	upload := store.uploads[snapshotID]
-	store.uploadsMutex.Unlock()
-	if upload == nil {
-		return
-	}
-	upload.cancel()
-	<-upload.done
 }
 
 // isUploadRunning reports whether an upload goroutine owns the staging data.
@@ -353,9 +410,16 @@ func (store *SnapshotStore) UploadStatus(_ context.Context, snapshotID string) (
 	if state == "" {
 		state = UploadStatePending
 	}
+	totalBytes := metadata.uploadRootfsSizeBytes() + metadata.KernelSizeBytes
+	if state == UploadStateCompleted && metadata.Format == vm.ImageFormatZFSStream && metadata.UploadResult != nil {
+		totalBytes = metadata.UploadResult.Rootfs.SizeBytes
+		if metadata.UploadResult.Kernel != nil {
+			totalBytes += metadata.UploadResult.Kernel.SizeBytes
+		}
+	}
 	status := SnapshotUploadStatus{
 		ID:         snapshotID,
-		TotalBytes: metadata.uploadRootfsSizeBytes() + metadata.KernelSizeBytes,
+		TotalBytes: totalBytes,
 		Error:      metadata.UploadError,
 	}
 	if metadata.UploadResult != nil {
@@ -461,7 +525,7 @@ func (store *SnapshotStore) uploadArtifact(ctx context.Context, snapshotID, arti
 		counter: uploaded,
 	})
 	storedBytes, parts, err := store.compressArtifact(ctx, snapshotID, artifact, source, sizeBytes, request,
-		store.storedParts(snapshotID, artifact, request.UploadID), true)
+		store.storedParts(snapshotID, artifact, request.UploadID), true, nil)
 	// Call Sum before the error check, so the hash goroutine always exits.
 	digest := source.Sum()
 	if err != nil {
@@ -513,7 +577,7 @@ func (store *SnapshotStore) uploadZFSStreamArtifact(
 		reader:  pipeReader,
 		counter: uploaded,
 	})
-	storedBytes, parts, compressErr := store.compressArtifact(ctx, snapshotID, rootfsArtifact, source, 0, request, nil, false)
+	storedBytes, parts, compressErr := store.compressArtifact(ctx, snapshotID, rootfsArtifact, source, 0, request, nil, false, cancelSend)
 	if compressErr != nil {
 		cancelSend()
 		_ = pipeReader.Close()

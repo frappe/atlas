@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -24,9 +25,11 @@ func (store *SnapshotStore) compressArtifact(
 	request SnapshotArtifactUpload,
 	stored []storedPart,
 	recordProgress bool,
+	onUploadError func(),
 ) (int64, []UploadedPart, error) {
 	chunker := &partChunker{
-		directory: store.snapshotDirectory(snapshotID),
+		directory:     store.snapshotDirectory(snapshotID),
+		onUploadError: onUploadError,
 	}
 	if recordProgress {
 		chunker.stored = stored
@@ -48,6 +51,7 @@ func (store *SnapshotStore) compressArtifact(
 // compressParts runs chunker over source. The chunker buffers at most two parts
 // in its directory: one it compresses and one it uploads.
 func (store *SnapshotStore) compressParts(ctx context.Context, chunker *partChunker, source io.Reader, sizeBytes int64, request SnapshotArtifactUpload) error {
+	parentCtx := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	chunker.store = store
@@ -66,6 +70,9 @@ func (store *SnapshotStore) compressParts(ctx context.Context, chunker *partChun
 	}
 	close(chunker.bufferedParts)
 	<-chunker.uploaderDone
+	if chunker.uploadError != nil && !errors.Is(chunker.uploadError, context.Canceled) && parentCtx.Err() == nil {
+		return chunker.uploadError
+	}
 	if err != nil {
 		return err
 	}
@@ -83,6 +90,8 @@ type partChunker struct {
 	directory     string
 	// record saves upload progress for a resume. It is nil when a retry starts again.
 	record func([]storedPart)
+	// onUploadError interrupts a streaming source immediately on terminal part failure.
+	onUploadError func()
 
 	index   int
 	current *os.File
@@ -208,6 +217,9 @@ func (chunker *partChunker) uploadParts() {
 		if err != nil {
 			chunker.uploadError = err
 			close(chunker.uploadFailed)
+			if chunker.onUploadError != nil {
+				chunker.onUploadError()
+			}
 			return
 		}
 	}
