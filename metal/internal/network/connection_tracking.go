@@ -2,6 +2,7 @@ package network
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -28,7 +29,7 @@ const (
 
 // deleteTrackedConnections forgets each connection that host NAT maps to or from a public address.
 // NAT rules apply only to the first packet of a connection, so an open connection keeps the address after its rules are gone.
-func deleteTrackedConnections(publicAddress string) error {
+func deleteTrackedConnections(ctx context.Context, publicAddress string) error {
 	address, err := netip.ParseAddr(publicAddress)
 	if err != nil {
 		return fmt.Errorf("parse the public address: %w", err)
@@ -38,13 +39,17 @@ func deleteTrackedConnections(publicAddress string) error {
 		return fmt.Errorf("open the conntrack socket: %w", err)
 	}
 	defer unix.Close(socket)
+	// receiveConntrackAnswers checks its context after each timeout.
+	if err := unix.SetsockoptTimeval(socket, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &unix.Timeval{Sec: 1}); err != nil {
+		return fmt.Errorf("set the conntrack socket timeout: %w", err)
+	}
 
-	connections, err := listTrackedConnections(socket, address)
+	connections, err := listTrackedConnections(ctx, socket, address)
 	if err != nil {
 		return fmt.Errorf("list the connections of %s: %w", address, err)
 	}
 	for _, connection := range connections {
-		err := requestConntrack(socket, conntrackDelete, unix.NLM_F_ACK, address, connection, nil)
+		err := requestConntrack(ctx, socket, conntrackDelete, unix.NLM_F_ACK, address, connection, nil)
 		// The connection can end after the list.
 		if err != nil && !errors.Is(err, unix.ENOENT) {
 			return fmt.Errorf("delete a connection of %s: %w", address, err)
@@ -57,9 +62,9 @@ func deleteTrackedConnections(publicAddress string) error {
 // The ID keeps a delete away from a later connection with the same tuple.
 // Inbound connections have it as their original destination, and outbound ones get their replies on it.
 // It does not use the kernel filter (CTA_FILTER), which selects the wrong IPv6 connections.
-func listTrackedConnections(socket int, address netip.Addr) ([][]byte, error) {
+func listTrackedConnections(ctx context.Context, socket int, address netip.Addr) ([][]byte, error) {
 	var connections [][]byte
-	err := requestConntrack(socket, conntrackGet, unix.NLM_F_DUMP, address, nil, func(connection []byte) {
+	err := requestConntrack(ctx, socket, conntrackGet, unix.NLM_F_DUMP, address, nil, func(connection []byte) {
 		original := findAttribute(connection, conntrackTupleOriginal)
 		reply := findAttribute(connection, conntrackTupleReply)
 		if hasDestination(original, address) || hasDestination(reply, address) {
@@ -80,7 +85,7 @@ func hasDestination(tuple []byte, address netip.Addr) bool {
 }
 
 // requestConntrack sends one request for the address family and calls visit with the attributes of each listed connection.
-func requestConntrack(socket int, messageType, flags uint16, address netip.Addr, attributes []byte, visit func([]byte)) error {
+func requestConntrack(ctx context.Context, socket int, messageType, flags uint16, address netip.Addr, attributes []byte, visit func([]byte)) error {
 	message := conntrackMessage(messageType, flags, address, attributes)
 	if err := unix.Sendto(socket, message, 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
 		return err
@@ -88,14 +93,7 @@ func requestConntrack(socket int, messageType, flags uint16, address netip.Addr,
 
 	buffer := make([]byte, 1<<16)
 	for {
-		length, _, err := unix.Recvfrom(socket, buffer, 0)
-		if errors.Is(err, unix.EINTR) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		answers, err := syscall.ParseNetlinkMessage(buffer[:length])
+		answers, err := receiveConntrackAnswers(ctx, socket, buffer)
 		if err != nil {
 			return err
 		}
@@ -103,6 +101,21 @@ func requestConntrack(socket int, messageType, flags uint16, address netip.Addr,
 			return err
 		}
 	}
+}
+
+// receiveConntrackAnswers waits for the next answers. The socket timeout ends each wait, so it can check the context.
+func receiveConntrackAnswers(ctx context.Context, socket int, buffer []byte) ([]syscall.NetlinkMessage, error) {
+	for ctx.Err() == nil {
+		length, _, err := unix.Recvfrom(socket, buffer, 0)
+		if errors.Is(err, unix.EINTR) || errors.Is(err, unix.EAGAIN) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		return syscall.ParseNetlinkMessage(buffer[:length])
+	}
+	return nil, ctx.Err()
 }
 
 func conntrackMessage(messageType, flags uint16, address netip.Addr, attributes []byte) []byte {

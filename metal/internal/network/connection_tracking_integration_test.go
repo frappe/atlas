@@ -173,7 +173,7 @@ func isTracked(t *testing.T, address string) bool {
 		t.Fatal(err)
 	}
 	defer unix.Close(socket)
-	connections, err := listTrackedConnections(socket, netip.MustParseAddr(address))
+	connections, err := listTrackedConnections(context.Background(), socket, netip.MustParseAddr(address))
 	if err != nil {
 		t.Fatal(err)
 	}

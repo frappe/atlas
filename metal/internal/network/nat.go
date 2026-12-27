@@ -203,7 +203,7 @@ func releasePublicAddress(ctx context.Context, familyFlag, address, publicInterf
 	if err := removeRules(); err != nil {
 		return err
 	}
-	return deleteTrackedConnections(address)
+	return deleteTrackedConnections(ctx, address)
 }
 
 // hasProxyNeighbour reports whether the host already answers for the address on the public interface.
