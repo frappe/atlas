@@ -14,9 +14,10 @@ if TYPE_CHECKING:
 
 MESH_PREFIX = 0xFDAA
 MESH_NETWORK = ipaddress.IPv6Network((MESH_PREFIX << 112, 16))
-# A VM address is fdaa | region 16 | tenant 32 | padding 48 | VM number 16. The padding is zero.
+# A VM address is fdaa | region 16 | tenant 32 | subnet 16 | padding 32 | VM number 16. The padding is zero.
 MAXIMUM_VIRTUAL_MACHINE_NUMBER = 0xFFFF
-# Atlas fills the padding and VM number, so no VM can use its address.
+MAXIMUM_SUBNET_ID = 1023
+# Atlas fills the subnet, padding and VM number, so no VM can use its address.
 ATLAS_VIRTUAL_MACHINE_NUMBER = (1 << 64) - 1
 WIREGUARD_PREFIX = 0xFDAB
 # The prefix and the region take the first 32 bits, so the low 96 bits of the UUID are the peer part.
@@ -46,7 +47,11 @@ def get_virtual_machine_mesh_address(
 		)
 
 	address = (
-		(MESH_PREFIX << 112) | (region_id << 96) | (virtual_machine.tenant_id << 64) | virtual_machine_number
+		(MESH_PREFIX << 112)
+		| (region_id << 96)
+		| (virtual_machine.tenant_id << 64)
+		| (virtual_machine.subnet_id << 48)
+		| virtual_machine_number
 	)
 	return str(ipaddress.IPv6Address(address))
 

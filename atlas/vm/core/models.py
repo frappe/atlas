@@ -8,7 +8,7 @@ from typing import Any
 
 import frappe
 
-from atlas.atlas.core.mesh_address import MESH_NETWORK
+from atlas.atlas.core.mesh_address import MAXIMUM_SUBNET_ID, MESH_NETWORK
 from atlas.atlas.core.parsing import strict_bool
 from atlas.vm.core.placement.affinity import AffinityRules
 
@@ -321,6 +321,7 @@ class FirewallConfiguration:
 class MetalRecordCreateRequest:
 	"""The create values that a Virtual Machine and a Virtual Interface share."""
 
+	subnet_id: int = 0
 	is_privileged: bool = False
 	is_termination_protected: bool = False
 	routes: tuple[Route, ...] = DEFAULT_ROUTES
@@ -374,6 +375,9 @@ class VirtualMachineCreateRequest(MetalRecordCreateRequest):
 		tenant_id = payload.get("tenant_id")
 		if not isinstance(tenant_id, int) or isinstance(tenant_id, bool) or not 0 <= tenant_id <= 0xFFFFFFFF:
 			raise ValueError("Tenant ID must be a 32-bit unsigned integer.")
+		subnet_id = cls.non_negative_integer(payload, "subnet_id")
+		if subnet_id > MAXIMUM_SUBNET_ID:
+			raise ValueError(f"Subnet ID must not exceed {MAXIMUM_SUBNET_ID}.")
 
 		routes = DEFAULT_ROUTES if payload.get("routes") is None else parse_routes(payload["routes"])
 		public_network_throughput_mibps = cls.non_negative_integer(payload, "public_network_throughput_mibps")
@@ -393,6 +397,7 @@ class VirtualMachineCreateRequest(MetalRecordCreateRequest):
 			memory_mib=memory_mib,
 			disk_mib=disk_mib,
 			tenant_id=tenant_id,
+			subnet_id=subnet_id,
 			is_privileged=strict_bool(payload.get("is_privileged"), "is_privileged"),
 			is_termination_protected=strict_bool(
 				payload.get("is_termination_protected"), "is_termination_protected"

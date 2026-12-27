@@ -24,6 +24,7 @@ from pydantic import (
 from atlas.api.core.base import ListQuery, PatchPayload, StrictModel
 from atlas.api.core.errors import ApiErrorField
 from atlas.atlas.core.dns_providers import HealthCheck
+from atlas.atlas.core.mesh_address import MAXIMUM_SUBNET_ID
 from atlas.atlas.core.tags import (
 	MAXIMUM_TAG_KEY_LENGTH,
 	MAXIMUM_TAG_VALUE_LENGTH,
@@ -574,6 +575,12 @@ class MetalRecordCreatePayload(StrictModel):
 		default=True,
 		description="Reach the IPv4 internet through host NAT. A public IPv4 address needs it. Without it and without a public IPv6 address, only the mesh is reachable.",
 	)
+	subnet_id: int = Field(
+		default=0,
+		ge=0,
+		le=MAXIMUM_SUBNET_ID,
+		description="Subnet in the tenant. The mesh connects only the same subnet. It cannot change later.",
+	)
 	is_privileged: bool = Field(
 		default=False, description="Reach every tenant through the mesh. Only tenant 0 can set it."
 	)
@@ -599,6 +606,7 @@ class MetalRecordCreatePayload(StrictModel):
 	def shared_values(self) -> dict[str, Any]:
 		"""Return the values of MetalRecordCreateRequest."""
 		return {
+			"subnet_id": self.subnet_id,
 			"is_privileged": self.is_privileged,
 			"is_termination_protected": self.is_termination_protected,
 			"routes": DEFAULT_ROUTES if self.ipv4_internet_access else (),
@@ -891,6 +899,7 @@ class VirtualMachineResponse(BaseModel):
 				{
 					"id": "vm-00001",
 					"tenant_id": 7,
+					"subnet_id": 0,
 					"image_id": "8f1c2d3e4b5a6978",
 					"architecture": "amd64",
 					"cpu_millicores": 2000,
@@ -909,6 +918,7 @@ class VirtualMachineResponse(BaseModel):
 
 	id: str = Field(description="Virtual machine ID.")
 	tenant_id: int = Field(description="Tenant that owns the virtual machine.")
+	subnet_id: int = Field(default=0, description="Subnet in the tenant.")
 	image_id: str = Field(description="Image used to create the virtual machine.")
 	architecture: Architecture = Field(description="CPU architecture.")
 	cpu_millicores: int = Field(description="CPU capacity in millicores.")
@@ -943,6 +953,7 @@ class VirtualMachineResponse(BaseModel):
 		return cls(
 			id=virtual_machine.name,
 			tenant_id=virtual_machine.tenant_id,
+			subnet_id=virtual_machine.subnet_id,
 			image_id=virtual_machine.virtual_machine_image,
 			architecture=virtual_machine.architecture,
 			cpu_millicores=virtual_machine.cpu_millicores,
@@ -1114,6 +1125,7 @@ class VirtualMachineDetailResponse(BaseModel):
 				{
 					"id": "vm-00001",
 					"tenant_id": 7,
+					"subnet_id": 0,
 					"image_id": "8f1c2d3e4b5a6978",
 					"kernel_id": "cb22d43a56a80275a27170ba95c107293ca3c64fa4d13db9144e666a6a66257f",
 					"architecture": "amd64",
@@ -1154,6 +1166,7 @@ class VirtualMachineDetailResponse(BaseModel):
 
 	id: str = Field(description="Virtual machine ID.")
 	tenant_id: int = Field(description="Tenant that owns the virtual machine.")
+	subnet_id: int = Field(default=0, description="Subnet in the tenant.")
 	image_id: str = Field(description="Image used to create the virtual machine.")
 	kernel_id: str | None = Field(
 		default=None, description="Kernel that the virtual machine boots, or null when unavailable."
@@ -1195,6 +1208,7 @@ class VirtualMachineDetailResponse(BaseModel):
 		return cls(
 			id=virtual_machine.name,
 			tenant_id=virtual_machine.tenant_id,
+			subnet_id=virtual_machine.subnet_id,
 			image_id=virtual_machine.virtual_machine_image,
 			kernel_id=desired.image.kernel.sha256 or None if desired else None,
 			architecture=virtual_machine.architecture,
@@ -1276,6 +1290,7 @@ class VirtualInterfaceResponse(BaseModel):
 				{
 					"id": "vif-42-0008",
 					"tenant_id": 42,
+					"subnet_id": 0,
 					"host_id": "01a0f3e4-a305-77e1-9e93-18b07224f795",
 					"current_state": "running",
 					"network_namespace_path": "/run/netns/vif-42-0008",
@@ -1292,6 +1307,7 @@ class VirtualInterfaceResponse(BaseModel):
 
 	id: str = Field(description="Virtual Interface ID.")
 	tenant_id: int = Field(description="Tenant that owns the Virtual Interface.")
+	subnet_id: int = Field(default=0, description="Subnet in the tenant.")
 	host_id: str = Field(description="Metal host that holds the network namespace.")
 	current_state: str = Field(description="State the host last reported, or an Atlas transition state.")
 	network_namespace_path: str = Field(
@@ -1313,6 +1329,7 @@ class VirtualInterfaceResponse(BaseModel):
 		return cls(
 			id=interface.name,
 			tenant_id=interface.tenant_id,
+			subnet_id=interface.subnet_id,
 			host_id=interface.server,
 			current_state=get_current_state(interface, interface.current_state),
 			network_namespace_path=f"/run/netns/{interface.name}",

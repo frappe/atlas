@@ -64,6 +64,7 @@ class VirtualMachine(MetalRecordDocument, Document):
 		server: DF.Link
 		sleep_after_idle_seconds: DF.Int
 		sliding_window_minutes: DF.Int
+		subnet_id: DF.Int
 		tags: DF.Table[AtlasTag]
 		tenant_id: DF.Int
 		virtual_machine_image: DF.Data

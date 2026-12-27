@@ -89,6 +89,7 @@ def list_virtual_interfaces(query: ListQuery) -> Page[VirtualInterfaceResponse]:
 		fields=[
 			"name",
 			"tenant_id",
+			"subnet_id",
 			"server",
 			"current_state",
 			"is_draft",

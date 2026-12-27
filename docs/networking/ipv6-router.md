@@ -19,12 +19,14 @@ The VM can move while its mesh and public addresses stay the same. WG Mesh finds
 
 ```text
 public  = <block prefix> | tenant 32 bits | VM 16 bits
-private = fdaa | region 16 bits | tenant 32 bits | padding 48 bits | VM 16 bits
+private = fdaa | region 16 bits | tenant 32 bits | subnet 16 bits | padding 32 bits | VM 16 bits
 ```
 
 For block `2001:db8:1:2:3::/80`, mesh address `fdaa:1:0:2a::7` maps to `2001:db8:1:2:3:0:2a:7`. The tenant and the VM number keep their own hextets.
 
 The block must be inside `2000::/3`, with a prefix from `/3` to `/80`. In a shorter block, the bits between the block and the host part are zero. A mesh address with padding, such as the Atlas address, has no public address. See [address formats](address-formats.md).
+
+The public address has no space for a subnet, so Atlas refuses a routed address for a VM in a subnet other than 0. For that VM, reserve an address from a [direct pool](public-ips.md#static-direct-pools) and attach it.
 
 ::: details Try the IPv6 address mapping in Python
 
@@ -62,7 +64,7 @@ The [gateway packet example](wg-mesh/gateways.md#how-the-packet-changes) shows t
 A `tc` eBPF program on the router's `eth0` ingress rewrites the address and fixes the checksum. For an ICMPv6 error, it also rewrites the address inside the quoted packet. It drops:
 
 - A packet to a block address with a set bit between the block and the host part.
-- A mesh source from another region, or a mesh source with padding.
+- A mesh source from another region, with padding, or in a subnet other than 0.
 - A translated packet that is not TCP, UDP, ICMPv6, or a fragment of one of them.
 
 ## Block unassigned traffic

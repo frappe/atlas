@@ -19,12 +19,14 @@ Padding fields are zero. They hold space for later fields. Do not use them.
 ## VM mesh address
 
 ```text
-fdaa : region : tenant (32 bits) : padding (48 bits) : VM number
+fdaa : region : tenant (32 bits) : subnet : padding (32 bits) : VM number
 ```
 
-Example: `vm-42-0007` in region `1` is `fdaa:1:0:2a::7`.
+Example: `vm-42-0007` in region `1` is `fdaa:1:0:2a::7` in subnet `0`, and `fdaa:1:0:2a:5::7` in subnet `5`.
 
 The VM name is `vm-<tenant ID>-<VM number>`. Each tenant has its own counter, so a VM number is unique only within its tenant. Each tenant has the `/64` `fdaa:<region>:<tenant>::/64`. A tenant can have VM numbers from 1 to 65,535. Atlas refuses a larger number.
+
+The subnet ID is from 0 to 1023. Each subnet has the `/80` `fdaa:<region>:<tenant>:<subnet>::/80`. All subnets of a tenant share its VM counter. See [subnets](index.md#subnets).
 
 ## Atlas address
 
@@ -32,7 +34,7 @@ The VM name is `vm-<tenant ID>-<VM number>`. Each tenant has its own counter, so
 fdaa : region : 0 : 0 : ffff : ffff : ffff : ffff
 ```
 
-The Atlas address is in tenant 0 and has all padding bits set. No VM can have this address.
+The Atlas address is in tenant 0 and has all subnet and padding bits set. No VM can have this address.
 
 ## Host wg0 address
 
@@ -60,7 +62,7 @@ The node field comes before the tenant. Then each node owns one `/48`, and a hos
 
 Example: block `2001:db8:1:2:3::/80` maps `fdaa:1:0:2a::7` to `2001:db8:1:2:3:0:2a:7`.
 
-The public address has no padding. A `/80` block has exactly 48 host bits. A mesh address with padding has no public address. See [IPv6 router](ipv6-router.md).
+The public address has no padding. A `/80` block has exactly 48 host bits. A mesh address with padding or a subnet other than 0 has no public address. See [IPv6 router](ipv6-router.md).
 
 ## HTTP proxy auto-proxy label
 

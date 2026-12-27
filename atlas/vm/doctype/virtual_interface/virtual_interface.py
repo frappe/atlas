@@ -33,6 +33,7 @@ class VirtualInterface(MetalRecordDocument, Document):
 		is_termination_protected: DF.Check
 		routes: DF.Code | None
 		server: DF.Link
+		subnet_id: DF.Int
 		tags: DF.Table[AtlasTag]
 		tenant_id: DF.Int
 	# end: auto-generated types

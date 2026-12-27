@@ -41,10 +41,10 @@ Atlas itself is one more `wg0` peer on each host, outside the mesh peer list. Ho
 Each VM gets a stable address. The Atlas app derives it when it creates the VM:
 
 ```text
-fdaa : region : tenant : padding : VM number
+fdaa : region : tenant : subnet : padding : VM number
 ```
 
-For example, `fdaa:1:0:2::3` is VM `3` of tenant `2` in region `1`. See [address formats](address-formats.md) for every layout.
+For example, `fdaa:1:0:2::3` is VM `3` of tenant `2` in region `1`, in subnet `0`. See [address formats](address-formats.md) for every layout.
 
 The address stays with the VM when it moves. WG Mesh checks a learned host location for each packet and starts a lookup when it has no valid entry.
 
@@ -91,6 +91,22 @@ The new host announces the VM's address to all hosts, so they update `remote_vms
 ## Tenant isolation and privileged VMs
 
 The VM hook reads the tenant part of both addresses. **VMs of different tenants cannot talk to each other.** The hook also drops a packet that uses an address the VM does not own. It drops any packet aimed at the host range `fdab::/16`.
+
+### Subnets
+
+A tenant can divide its VMs into subnets. **VMs of different subnets cannot talk to each other through the mesh**, also when they have the same tenant.
+
+Set `subnet_id` from 0 to 1023 when you create a VM or a Virtual Interface. The default is 0. The value cannot change later, because it is part of the mesh address. You do not create a subnet first.
+
+A subnet does not limit these paths:
+
+- Privileged VMs, such as the HTTP proxy, reach every subnet.
+- A [WireGuard gateway](wireguard-gateway.md) device reaches the VMs of its tenant that accept gateway traffic, in every subnet.
+- VMs reach each other's public addresses over the internet path.
+
+A host enforces subnets only when its WG Mesh build knows them. An older build checks only the tenant. Upgrade every host before you use a subnet other than 0.
+
+### Privileged VMs
 
 A **privileged VM** is a tenant-0 VM that can talk to every tenant. Atlas sends the list of privileged VMs during host sync. Only Atlas can grant this, and only to tenant-0 VMs. It suits regional services:
 

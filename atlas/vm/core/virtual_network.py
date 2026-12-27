@@ -120,7 +120,9 @@ class VirtualNetwork:
 		gateway_names = {
 			get_virtual_machine_mesh_address(gateway): gateway.name
 			for gateway in frappe.get_all(
-				"Virtual Machine", filters={"is_network_gateway": 1}, fields=["name", "tenant_id"]
+				"Virtual Machine",
+				filters={"is_network_gateway": 1},
+				fields=["name", "tenant_id", "subnet_id"],
 			)
 		}
 		return [

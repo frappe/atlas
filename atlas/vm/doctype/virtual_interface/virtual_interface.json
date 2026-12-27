@@ -8,6 +8,7 @@
   "is_terminating",
   "current_state",
   "tenant_id",
+  "subnet_id",
   "column_break_status",
   "server",
   "error",
@@ -54,7 +55,7 @@
    "read_only": 1
   },
   {
-   "description": "Virtual Machines and interfaces in the same tenant can connect through the mesh.",
+   "description": "Virtual Machines and interfaces in the same tenant and subnet can connect through the mesh.",
    "fieldname": "tenant_id",
    "fieldtype": "Int",
    "in_list_view": 1,
@@ -65,6 +66,15 @@
    "search_index": 1,
    "set_only_once": 1,
    "show_description_on_click": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "subnet_id",
+   "fieldtype": "Int",
+   "label": "Subnet ID",
+   "non_negative": 1,
+   "read_only": 1,
+   "set_only_once": 1
   },
   {
    "fieldname": "server",
@@ -224,7 +234,7 @@
    "link_fieldname": "virtual_interface"
   }
  ],
- "modified": "2026-12-05 18:56:03.087536",
+ "modified": "2026-12-27 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "VM",
  "name": "Virtual Interface",

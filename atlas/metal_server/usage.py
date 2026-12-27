@@ -163,7 +163,7 @@ def get_privileged_vm_addresses() -> list[str]:
 		for record in frappe.get_all(
 			doctype,
 			filters={"is_privileged": 1, "is_draft": 0, "is_terminating": 0},
-			fields=["name", "tenant_id"],
+			fields=["name", "tenant_id", "subnet_id"],
 		)
 		if (address := get_virtual_machine_mesh_address(record))
 	]

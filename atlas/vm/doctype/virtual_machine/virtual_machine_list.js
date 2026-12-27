@@ -134,6 +134,13 @@ function showCreateVirtualMachineDialog() {
 			{ fieldname: "hostname", fieldtype: "Data", label: __("Hostname") },
 			{ fieldtype: "Column Break" },
 			{ fieldname: "tenant_id", fieldtype: "Int", label: __("Tenant ID"), default: 0 },
+			{
+				fieldname: "subnet_id",
+				fieldtype: "Int",
+				label: __("Subnet ID"),
+				default: 0,
+				description: __("0 to 1023. Cannot change later."),
+			},
 
 			{ fieldtype: "Section Break", label: __("Resources") },
 			{

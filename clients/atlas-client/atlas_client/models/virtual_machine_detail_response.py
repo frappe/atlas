@@ -56,6 +56,7 @@ class VirtualMachineDetailResponse:
             kernel_id (None | str | Unset): Kernel that the virtual machine boots, or null when unavailable.
             sleep_state (None | str | Unset): `sleeping`, `deep-sleeping` or `coma` while the VM sleeps, or null when it is
                 awake or unavailable.
+            subnet_id (int | Unset): Subnet in the tenant. Default: 0.
      """
 
     architecture: VirtualMachineDetailResponseArchitecture
@@ -79,6 +80,7 @@ class VirtualMachineDetailResponse:
     is_rescue_mode_enabled: bool | None | Unset = UNSET
     kernel_id: None | str | Unset = UNSET
     sleep_state: None | str | Unset = UNSET
+    subnet_id: int | Unset = 0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -160,6 +162,8 @@ class VirtualMachineDetailResponse:
         else:
             sleep_state = self.sleep_state
 
+        subnet_id = self.subnet_id
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -190,6 +194,8 @@ class VirtualMachineDetailResponse:
             field_dict["kernel_id"] = kernel_id
         if sleep_state is not UNSET:
             field_dict["sleep_state"] = sleep_state
+        if subnet_id is not UNSET:
+            field_dict["subnet_id"] = subnet_id
 
         return field_dict
 
@@ -340,6 +346,8 @@ class VirtualMachineDetailResponse:
         sleep_state = _parse_sleep_state(d.pop("sleep_state", UNSET))
 
 
+        subnet_id = d.pop("subnet_id", UNSET)
+
         virtual_machine_detail_response = cls(
             architecture=architecture,
             compute=compute,
@@ -362,6 +370,7 @@ class VirtualMachineDetailResponse:
             is_rescue_mode_enabled=is_rescue_mode_enabled,
             kernel_id=kernel_id,
             sleep_state=sleep_state,
+            subnet_id=subnet_id,
         )
 
 

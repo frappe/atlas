@@ -542,6 +542,14 @@
             "title": "Public Network Throughput Mibps",
             "type": "integer"
           },
+          "subnet_id": {
+            "default": 0,
+            "description": "Subnet in the tenant. The mesh connects only the same subnet. It cannot change later.",
+            "maximum": 1023,
+            "minimum": 0,
+            "title": "Subnet Id",
+            "type": "integer"
+          },
           "tags": {
             "additionalProperties": {
               "maxLength": 1000,
@@ -752,6 +760,14 @@
             },
             "title": "Ssh Keys",
             "type": "array"
+          },
+          "subnet_id": {
+            "default": 0,
+            "description": "Subnet in the tenant. The mesh connects only the same subnet. It cannot change later.",
+            "maximum": 1023,
+            "minimum": 0,
+            "title": "Subnet Id",
+            "type": "integer"
           },
           "tags": {
             "additionalProperties": {
@@ -2334,6 +2350,7 @@
                 "network_namespace_path": "/run/netns/vif-42-0008",
                 "public_ipv4": null,
                 "public_ipv6": null,
+                "subnet_id": 0,
                 "tags": {
                   "role": "postgres"
                 },
@@ -2397,6 +2414,7 @@
                 "public_ipv6": null,
                 "sleep_after_idle_seconds": 0,
                 "state_synced_at": 1788834165,
+                "subnet_id": 0,
                 "tags": {
                   "env": "prod"
                 },
@@ -2882,6 +2900,7 @@
             "network_namespace_path": "/run/netns/vif-42-0008",
             "public_ipv4": null,
             "public_ipv6": null,
+            "subnet_id": 0,
             "tags": {
               "role": "postgres"
             },
@@ -2963,6 +2982,12 @@
             ],
             "description": "Attached public IPv6 allocation, or null."
           },
+          "subnet_id": {
+            "default": 0,
+            "description": "Subnet in the tenant.",
+            "title": "Subnet Id",
+            "type": "integer"
+          },
           "tags": {
             "additionalProperties": {
               "type": "string"
@@ -3008,6 +3033,7 @@
             "network_namespace_path": "/run/netns/vif-42-0008",
             "public_ipv4": null,
             "public_ipv6": null,
+            "subnet_id": 0,
             "tags": {
               "role": "postgres"
             },
@@ -3072,6 +3098,12 @@
               }
             ],
             "description": "Attached public IPv6 allocation, or null."
+          },
+          "subnet_id": {
+            "default": 0,
+            "description": "Subnet in the tenant.",
+            "title": "Subnet Id",
+            "type": "integer"
           },
           "tags": {
             "additionalProperties": {
@@ -3235,6 +3267,7 @@
             "public_ipv4": null,
             "public_ipv6": null,
             "sleep_state": null,
+            "subnet_id": 0,
             "tags": {
               "env": "prod"
             },
@@ -3395,6 +3428,12 @@
             "default": null,
             "description": "`sleeping`, `deep-sleeping` or `coma` while the VM sleeps, or null when it is awake or unavailable.",
             "title": "Sleep State"
+          },
+          "subnet_id": {
+            "default": 0,
+            "description": "Subnet in the tenant.",
+            "title": "Subnet Id",
+            "type": "integer"
           },
           "tags": {
             "additionalProperties": {
@@ -3682,6 +3721,7 @@
             "public_ipv6": null,
             "sleep_after_idle_seconds": 0,
             "state_synced_at": 1788834165,
+            "subnet_id": 0,
             "tags": {
               "env": "prod"
             },
@@ -3807,6 +3847,12 @@
             ],
             "description": "Host state synchronization time as Unix seconds, or null.",
             "title": "State Synced At"
+          },
+          "subnet_id": {
+            "default": 0,
+            "description": "Subnet in the tenant.",
+            "title": "Subnet Id",
+            "type": "integer"
           },
           "tags": {
             "additionalProperties": {
@@ -4124,6 +4170,7 @@
             "public_ipv4": null,
             "public_ipv6": null,
             "sleep_after_idle_seconds": 0,
+            "subnet_id": 0,
             "tags": {
               "env": "prod"
             },
@@ -4231,6 +4278,12 @@
             "default": 0,
             "description": "How far back average CPU use is measured. Zero when not burstable.",
             "title": "Sliding Window Minutes",
+            "type": "integer"
+          },
+          "subnet_id": {
+            "default": 0,
+            "description": "Subnet in the tenant.",
+            "title": "Subnet Id",
             "type": "integer"
           },
           "tags": {

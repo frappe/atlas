@@ -116,6 +116,7 @@ class VirtualMachineService(MetalRecordService):
 				"memory_mib": request.memory_mib,
 				"disk_mib": request.disk_mib,
 				"tenant_id": request.tenant_id,
+				"subnet_id": request.subnet_id,
 				"is_privileged": request.is_privileged,
 				"is_termination_protected": request.is_termination_protected,
 				"sleep_after_idle_seconds": request.sleep_after_idle_seconds,

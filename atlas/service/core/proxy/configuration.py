@@ -136,7 +136,9 @@ class ProxyConfiguration:
 				"node_id": proxy_server.name,
 				"address": f"https://{proxy_server.get_domain()}",
 				"mesh_address": get_virtual_machine_mesh_address(
-					frappe._dict(name=proxy_server.virtual_machine, tenant_id=PRIVILEGED_TENANT_ID),
+					frappe._dict(
+						name=proxy_server.virtual_machine, tenant_id=PRIVILEGED_TENANT_ID, subnet_id=0
+					),
 					self.settings.region_id,
 				)
 				if proxy_server.virtual_machine
