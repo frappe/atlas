@@ -65,7 +65,7 @@ The public address has no padding. A `/80` block has exactly 48 host bits. A mes
 ## HTTP proxy auto-proxy label
 
 ```text
-label = base36((VM number << 32) | tenant)
+label = base36((subnet << 48) | (VM number << 32) | tenant)
 ```
 
-The value has 48 bits, so a label has at most 10 characters. See [OpenResty](http-proxy/openresty.md#auto-proxy-traffic).
+The value has 58 bits, so a label has at most 12 characters. In subnet 0 it has at most 10. See [OpenResty](http-proxy/openresty.md#auto-proxy-traffic).

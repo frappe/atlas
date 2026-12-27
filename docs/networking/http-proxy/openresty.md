@@ -33,11 +33,13 @@ An address that starts with `https://` or `http://` redirects every request for 
 
 An auto-proxy name sends HTTP to a VM without a saved site-map entry. The hostname uses a configured prefix, such as `site-` or `*-vm-`, followed by a base-36 label. OpenResty sends the request to the decoded VM mesh address on port `80`.
 
-Atlas puts the 16-bit VM number above the 32-bit tenant ID: `value = (vm << 32) | tenant`. The VM number is the numeric suffix of its Atlas ID, so `vm-2-0011` uses `11`. Atlas writes the 48-bit value in lowercase base 36, in at most 10 characters. The regional mesh prefix supplies `fdaa:<region>` when OpenResty decodes the label.
+The value holds the subnet ID, the 16-bit VM number, and the 32-bit tenant ID: `value = (subnet << 48) | (vm << 32) | tenant`. The VM number is the numeric suffix of its Atlas ID, so `vm-2-0011` uses `11`.
+
+The label is this value in lowercase base 36, in at most 12 characters. The regional mesh prefix supplies `fdaa:<region>` when OpenResty decodes the label.
 
 ::: details Try the base-36 mapping in Python
 
-This example creates a name and gets both IDs and the mesh address back from its label:
+This example creates a name and gets the three IDs and the mesh address back from its label:
 
 ```python
 from ipaddress import IPv6Address
@@ -51,23 +53,26 @@ def base36(number):
         result = DIGITS[digit] + result
     return result or "0"
 
-region, tenant, vm = 1, 2, 11
-label = base36((vm << 32) | tenant)
+region, tenant, subnet, vm = 1, 2, 0, 11
+label = base36((subnet << 48) | (vm << 32) | tenant)
 name = f"site-{label}.example.com"
 
-decoded_vm, decoded_tenant = divmod(int(label, 36), 1 << 32)
+decoded, decoded_tenant = divmod(int(label, 36), 1 << 32)
+decoded_subnet, decoded_vm = divmod(decoded, 1 << 16)
 mesh = IPv6Address(
-    (0xFDAA << 112) | (region << 96) | (decoded_tenant << 64) | decoded_vm
+    (0xFDAA << 112) | (region << 96) | (decoded_tenant << 64) | (decoded_subnet << 48) | decoded_vm
 )
 print(name, mesh)  # site-lpc8lqa.example.com fdaa:1:0:2::b
 ```
 
 :::
 
-The proxy accepts only configured host prefixes and a canonical lowercase label. The label has at most 10 digits and no leading zero. Values larger than 48 bits and unsupported prefixes do not route. A site-map entry for an auto-proxy name counts only when it is a redirect URL, so a stored route cannot send the name to another VM.
+The proxy accepts only configured host prefixes and a canonical lowercase label. The label has no leading zero. A subnet above 1023 and an unsupported prefix do not route.
+
+A site-map entry for an auto-proxy name counts only when it is a redirect URL, so a stored route cannot send the name to another VM.
 
 ::: info Static route, live destination
-The name encodes tenant and VM identity, not a host location. WG Mesh finds the VM's current Metal host after a move. An auto-proxy name alone does not grant access through tenant or guest firewall rules.
+The name encodes tenant, subnet and VM identity, not a host location. WG Mesh finds the VM's current Metal host after a move. An auto-proxy name alone does not grant access through tenant or guest firewall rules.
 :::
 
 `/var/lib/nginx/auto-proxy` holds the address prefix and the configured host prefixes. An empty file disables static routing.

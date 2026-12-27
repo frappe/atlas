@@ -15,6 +15,7 @@ services:
       - vm-a
       - vm-b
       - vm-auto
+      - vm-subnet
       - vm-bad
       - tls-vm
 
@@ -75,6 +76,17 @@ services:
       sixnet:
         # This address matches site-2avaxbsw with prefix fd00:a71a.
         ipv6_address: fd00:a71a:5::2a
+
+  vm-subnet:
+    build:
+      context: fixtures
+      dockerfile: upstream.Dockerfile
+    environment:
+      UPSTREAM_NAME: vm-subnet
+    networks:
+      sixnet:
+        # This address matches site-8bdybrx5a8 with prefix fd00:a71a: subnet 3 of the tenant of vm-auto.
+        ipv6_address: fd00:a71a:5:0:3::2a
 
   vm-bad:
     build:

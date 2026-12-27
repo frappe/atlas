@@ -38,6 +38,8 @@ VM_A = "fd00:a71a:5::a"
 VM_B = "fd00:a71a:5::b"
 # The image seeds the prefixes that route these hosts to vm-auto.
 AUTO_PROXY_SUBDOMAINS = ("site-2avaxbsw", "bench-vm-2avaxbsw")
+# The same tenant and VM number in subnet 3.
+AUTO_PROXY_SUBNET_SUBDOMAIN = "site-8bdybrx5a8"
 
 
 def admin(method: str, path: str, body: str | None = None) -> tuple[int, str]:
@@ -187,6 +189,13 @@ def test_an_auto_proxy_host_reaches_the_vm_without_a_map_entry():
 			assert f"host={subdomain}.{ZONE}" in body, (subdomain, scheme)
 
 
+def test_an_auto_proxy_label_with_a_subnet_reaches_the_vm_in_that_subnet():
+	status, body, _ = fetch(AUTO_PROXY_SUBNET_SUBDOMAIN)
+
+	assert status == 200
+	assert "upstream=vm-subnet" in body
+
+
 def test_a_map_entry_never_overrides_an_auto_proxy_host():
 	"""The computed address is the only owner, thus a stale entry cannot divert it."""
 	set_site(AUTO_PROXY_SUBDOMAINS[0], VM_A)
@@ -216,10 +225,10 @@ def test_a_redirect_entry_closes_an_auto_proxy_host():
 	[
 		# A padded token is not the label of the VM it decodes to.
 		"site-02avaxbsw",
-		# 11 digits cannot hold a 48-bit value.
-		"site-zzzzzzzzzzz",
-		# One above the widest tenant and VM number pair.
-		"site-2rrvthnxts",
+		# 13 digits do not fit in the label.
+		"site-zzzzzzzzzzzzz",
+		# One above the last VM number of the last tenant in subnet 1023.
+		"site-26u152ugy70g",
 		# The prefix is not configured.
 		"shop-2avaxbsw",
 		# A bare label carries no prefix.
