@@ -47,6 +47,15 @@ sudo -E go test -tags integration \
   -run TestEnsureFirewallReplacesDrift ./internal/network/
 ```
 
+## Public address release test
+
+This test needs root, network namespaces, `iptables`, and `ip6tables`. It releases a public IPv4 and IPv6 address while a connection is open, and checks the source of the next packet.
+
+```sh
+sudo -E go test -tags integration \
+  -run TestReleasedPublicAddressLeavesOpenConnections ./internal/network/
+```
+
 ## Boot and idle shutdown
 
 A full boot, Secure Shell, and idle shutdown check needs a complete environment. Use the manual steps in [Manual access](#manual-access) until the end to end environment exists.
