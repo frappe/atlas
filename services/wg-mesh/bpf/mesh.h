@@ -16,7 +16,7 @@
 #include <bpf/bpf_endian.h>
 #include <bpf/bpf_helpers.h>
 
-/* VM address: fdaa | region 16 | tenant 32 | padding 48 | VM 16. */
+/* VM address: fdaa | region 16 | tenant 32 | subnet 16 | padding 32 | VM 16. */
 #define VM_PREFIX 0xfdaa
 /* Host WireGuard address. */
 #define UNDERLAY_PREFIX 0xfdab
@@ -102,6 +102,11 @@ static __always_inline int is_gateway_carried_address(const struct in6_addr *add
 static __always_inline __be32 tenant_id(const struct in6_addr *address)
 {
 	return address->s6_addr32[1];
+}
+
+static __always_inline __be16 subnet_id(const struct in6_addr *address)
+{
+	return address->s6_addr16[4];
 }
 
 static __always_inline int is_same_address(const struct in6_addr *left, const struct in6_addr *right)

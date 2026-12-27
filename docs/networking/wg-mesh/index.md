@@ -6,10 +6,10 @@ This page lists the exact rules and state of WG Mesh. Read [how VMs reach each o
 
 | Range | Use |
 | --- | --- |
-| `fdaa::/16` | VM addresses: `fdaa \| region 16 bits \| tenant 32 bits \| padding 48 bits \| VM 16 bits`. See [address formats](../address-formats.md). |
+| `fdaa::/16` | VM addresses: `fdaa \| region 16 bits \| tenant 32 bits \| subnet 16 bits \| padding 32 bits \| VM 16 bits`. See [address formats](../address-formats.md). |
 | `fdab::/16` | Host WireGuard addresses. |
 
-For example, `fdaa:1:0:2::3` is region `1`, tenant `2`, VM `3`. The data path reads the tenant field for isolation.
+For example, `fdaa:1:0:2::3` is region `1`, tenant `2`, VM `3`. The data path reads the tenant and subnet fields for isolation.
 
 ## Hooks and state
 
@@ -65,7 +65,7 @@ The VM hook checks each packet a VM sends, in this order:
 1. Drop traffic to the host range `fdab::/16`, except a reply from the VM's own address: a TCP segment with ACK set or an ICMPv6 echo reply. Any host can open TCP to a VM or ping it, and a VM can only answer. A reply to this host goes to Linux. A reply to another host goes in a mesh tunnel to that host.
 2. Send a destination that has a gateway route to its gateway.
 3. Drop a packet whose source address the VM does not own.
-4. Drop a packet to another tenant, unless one side is privileged.
+4. Drop a packet to another tenant or another subnet, unless one side is privileged. The Atlas controller address is in no subnet, so this rule checks only its tenant.
 5. Leave a VM-sourced packet to the Atlas controller address to Linux, which routes it through `wg0`.
 6. Drop a foreign source to a local VM that has no gateway route back to that source.
 7. Leave local delivery to Linux.

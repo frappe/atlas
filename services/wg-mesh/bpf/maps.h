@@ -195,10 +195,16 @@ static __always_inline int is_privileged(const struct in6_addr *address)
 	return tenant_id(address) == 0 && bpf_map_lookup_elem(&privileged_vms, address) != NULL;
 }
 
-/* Tenants are isolated unless one side is a privileged VM. Checking both sides keeps replies working. */
+/*
+ * The subnets of a tenant are isolated, and so are tenants, unless one side is a privileged VM. Checking both sides keeps replies working.
+ * The controller address has all padding bits set, so it is in no subnet. Every tenant-0 VM can reach it.
+ */
 static __always_inline int can_communicate(const struct in6_addr *source, const struct in6_addr *destination)
 {
-	return tenant_id(source) == tenant_id(destination) || is_privileged(source) || is_privileged(destination);
+	if (tenant_id(source) == tenant_id(destination) && (subnet_id(source) == subnet_id(destination) || is_controller(destination)))
+		return 1;
+
+	return is_privileged(source) || is_privileged(destination);
 }
 
 /* The interface of the local VM whose block holds this address, or NULL. */
