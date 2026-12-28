@@ -139,6 +139,21 @@ The grant and revoke routes, `POST /api/atlas/warpgate/sessions/close`, and `GET
 
 A revoke removes the role and closes the person's live sessions to the hosts that they can no longer open. Sessions to hosts that another grant still opens stay open. `POST /api/atlas/warpgate/sessions/close` closes the sessions and keeps the roles. Central uses it when Warpgate admin access ends. A Warpgate admin can also grant a role in the Warpgate admin UI.
 
+### Limit Warpgate to a VPN
+
+Set the VPN networks in the site config, then run atlas-vm setup again:
+
+```sh
+pilot --site SITE set-config -p warpgate_allowed_networks '["10.8.0.0/20"]'
+```
+
+- **Web page:** setup writes the networks to the nginx server. nginx refuses every other address.
+- **Login:** each grant writes the networks to the person's **Allowed IP ranges** in Warpgate. Warpgate then refuses a login, ticket, or API token from another address. A person without a new grant keeps the old value.
+
+Warpgate has no such limit for all users. TCP 2223 stays open, so close it in a firewall when only the VPN must reach it. Set the limit by hand on users that Atlas does not create, such as `admin`.
+
+Without the key, Atlas adds no limit and keeps a value that an admin set in Warpgate.
+
 ### What Atlas keeps in step
 
 A job runs every minute. It makes the Warpgate targets match the hosts that have a `wg0` key:
