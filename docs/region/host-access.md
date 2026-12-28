@@ -139,6 +139,21 @@ The grant and revoke routes, `POST /api/atlas/warpgate/sessions/close`, and `GET
 
 A revoke removes the role and closes the person's live sessions to the hosts that they can no longer open. Sessions to hosts that another grant still opens stay open. `POST /api/atlas/warpgate/sessions/close` closes the sessions and keeps the roles. Central uses it when Warpgate admin access ends. A Warpgate admin can also grant a role in the Warpgate admin UI.
 
+### Limit Warpgate to a VPN
+
+Set the VPN networks in the site config, then run atlas-vm setup again:
+
+```sh
+pilot --site SITE set-config -p warpgate_allowed_networks '["10.8.0.0/20"]'
+```
+
+- **Web page:** setup writes the networks to the nginx server. nginx refuses every other address.
+- **Login:** each grant writes the networks to the person's **Allowed IP ranges** in Warpgate. Warpgate then refuses a login, ticket, or API token from another address. A person without a new grant keeps the old value.
+
+Warpgate has no such limit for all users. TCP 2223 stays open, so close it in a firewall when only the VPN must reach it. Set the limit by hand on users that Atlas does not create, such as `admin`.
+
+Without the key, Atlas adds no limit and keeps a value that an admin set in Warpgate.
+
 ### What Atlas keeps in step
 
 A job runs every minute. It makes the Warpgate targets match the hosts that have a `wg0` key:
@@ -175,7 +190,9 @@ Only the Warpgate SSH and HTTP listeners are on. The HTTP listener is on loopbac
 
 The Warpgate `admin` and `atlas` passwords are in `/root/warpgate-admin-password` and `/root/warpgate-atlas-password`. Only root can read them. If setup fails, run it again. It continues from the last completed step.
 
-The Atlas token lasts one year. Atlas Settings stores the token and its ID. A daily job replaces the stored token 30 days before it expires and deletes every other atlas token. If the token expired, run atlas-vm setup again: each run issues a new token.
+The Atlas token lasts one year. Atlas Settings stores the token and its ID. A daily job deletes every other atlas token. From 30 days before the end, it also writes an Error Log entry each day. Run atlas-vm setup again to issue a new token. Warpgate does not let an API token create another one, so Atlas cannot renew it.
+
+A Warpgate upgrade changes its database, and an older version cannot open it. To go back, you need a copy of `/var/lib/warpgate/db` from before the upgrade.
 
 In development, run Warpgate on the machine that runs Atlas, so it uses the local `atlas0`. Set **URL**, **API Token**, and **API Token ID** in the Warpgate section of Atlas Settings by hand.
 

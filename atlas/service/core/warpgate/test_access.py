@@ -36,8 +36,11 @@ class FakeWarpgate:
 	def get_user(self, user_id: str) -> dict:
 		return next(user for user in self.users.values() if user["id"] == user_id)
 
-	def set_credential_policy(self, user: dict, credential_policy: dict) -> None:
-		self.users[user["username"]]["credential_policy"] = {**credential_policy, "rdp": None}
+	def update_user(self, user: dict) -> None:
+		self.users[user["username"]] = {
+			**user,
+			"credential_policy": {**user["credential_policy"], "rdp": None},
+		}
 
 	def list_sso_credentials(self, user_id: str) -> list[dict]:
 		return [
@@ -97,6 +100,31 @@ class TestHostAccess(UnitTestCase):
 		self.assertEqual(warpgate.credentials, [("user-alice@frappe.io", "central", "alice@frappe.io")])
 		self.assertEqual(warpgate.users["alice@frappe.io"]["credential_policy"]["ssh"], ["WebUserApproval"])
 		self.assertIn(("user-alice@frappe.io", "role-osa-2"), warpgate.grants)
+
+	def test_a_grant_limits_new_and_existing_people_to_the_allowed_networks(self) -> None:
+		warpgate = FakeWarpgate()
+		access = self.access(warpgate)
+		access.grant("alice@frappe.io", in_hours(1))
+		warpgate.users["alice@frappe.io"]["description"] = "On call"
+
+		with patch(f"{ACCESS_MODULE}.frappe.conf", {"warpgate_allowed_networks": ["10.8.0.0/20"]}):
+			access.grant("alice@frappe.io", in_hours(1))
+			access.grant("bob@frappe.io", in_hours(1))
+
+		self.assertEqual(warpgate.users["alice@frappe.io"]["allowed_ip_ranges"], ["10.8.0.0/20"])
+		self.assertEqual(warpgate.users["alice@frappe.io"]["description"], "On call")
+		self.assertEqual(warpgate.users["bob@frappe.io"]["allowed_ip_ranges"], ["10.8.0.0/20"])
+
+	def test_a_region_without_allowed_networks_keeps_the_limit_set_in_warpgate(self) -> None:
+		warpgate = FakeWarpgate()
+		access = self.access(warpgate)
+		access.grant("alice@frappe.io", in_hours(1))
+		# The missing policy makes the next grant update the user.
+		warpgate.users["alice@frappe.io"].update(credential_policy=None, allowed_ip_ranges=["10.9.0.0/24"])
+
+		access.grant("alice@frappe.io", in_hours(1))
+
+		self.assertEqual(warpgate.users["alice@frappe.io"]["allowed_ip_ranges"], ["10.9.0.0/24"])
 
 	def test_a_second_grant_moves_the_end_time(self) -> None:
 		warpgate = FakeWarpgate()
