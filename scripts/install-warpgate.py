@@ -18,11 +18,11 @@ import urllib.request
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-VERSION = "v0.29.1"
+VERSION = "v0.32.0"
 DOWNLOAD_URL = (
 	f"https://github.com/warp-tech/warpgate/releases/download/{VERSION}/warpgate-{VERSION}-x86_64-linux"
 )
-SHA256 = "470534bf570b2450dfce646c7e09bdd77b792db83f9865dc8eeca99ce70fc6bd"
+SHA256 = "a38edbd7f4a60fb64d2924992cc575190ef918b76601997f6b6dc84e9200e257"
 BINARY = Path("/usr/local/bin/warpgate")
 DATA = Path("/var/lib/warpgate")
 CONFIG = Path("/etc/warpgate.yaml")
