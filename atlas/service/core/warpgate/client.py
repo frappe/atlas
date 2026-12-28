@@ -14,6 +14,14 @@ ADMIN_API_PATH = "/@warpgate/admin/api"
 PROFILE_API_PATH = "/@warpgate/api/profile"
 REQUEST_TIMEOUT_SECONDS = 15
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
+# Warpgate clears each of these fields that a user update leaves out.
+USER_FIELDS = (
+	"username",
+	"description",
+	"credential_policy",
+	"rate_limit_bytes_per_second",
+	"allowed_ip_ranges",
+)
 
 
 class WarpgateError(Exception):
@@ -80,12 +88,9 @@ class WarpgateClient:
 	def get_user(self, user_id: str) -> dict:
 		return self._request("GET", f"/users/{user_id}")
 
-	def set_credential_policy(self, user: dict, credential_policy: dict) -> None:
-		self._request(
-			"PUT",
-			f"/users/{user['id']}",
-			json={"username": user["username"], "credential_policy": credential_policy},
-		)
+	def update_user(self, user: dict) -> None:
+		"""Store a user from `get_user` with its changes."""
+		self._request("PUT", f"/users/{user['id']}", json={field: user.get(field) for field in USER_FIELDS})
 
 	def list_sso_credentials(self, user_id: str) -> list[dict]:
 		return self._request("GET", f"/users/{user_id}/credentials/sso")
@@ -132,15 +137,6 @@ class WarpgateClient:
 
 	def list_api_tokens(self) -> list[dict]:
 		return self._request("GET", "/api-tokens", api_path=PROFILE_API_PATH)
-
-	def create_api_token(self, expires_at: datetime) -> dict:
-		"""Return a new token of the atlas user. The response holds its secret once."""
-		return self._request(
-			"POST",
-			"/api-tokens",
-			api_path=PROFILE_API_PATH,
-			json={"label": "atlas", "expiry": expires_at.isoformat()},
-		)
 
 	def delete_api_token(self, token_id: str) -> None:
 		self._request("DELETE", f"/api-tokens/{token_id}", api_path=PROFILE_API_PATH)
