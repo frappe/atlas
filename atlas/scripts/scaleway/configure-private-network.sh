@@ -3,8 +3,6 @@
 set -eu
 
 netplan_file=/etc/netplan/51-private-network.yaml
-networkd_dropin_dir="/etc/systemd/network/10-netplan-$DEVICE.network.d"
-networkd_dropin="$networkd_dropin_dir/20-atlas-proxy-ndp.conf"
 
 if ! command -v netplan >/dev/null; then
     echo "netplan is required to configure the private network" >&2
@@ -34,16 +32,6 @@ EOF
 chmod 600 "$netplan_file"
 
 netplan generate
-
-mkdir -p "$networkd_dropin_dir"
-chmod 755 "$networkd_dropin_dir"
-
-cat > "$networkd_dropin" <<EOF
-[Network]
-IPv6ProxyNDP=yes
-EOF
-
-chmod 644 "$networkd_dropin"
 
 if ! ip link show "$DEVICE" >/dev/null 2>&1; then
     ip link add link "$PARENT_INTERFACE" name "$DEVICE" type vlan id "$VLAN"
