@@ -35,7 +35,7 @@ Atlas creates regional signing and Metal trust material as part of settings setu
 | --- | --- |
 | `atlas_internal_url` | Site URL that hosts and tenant-0 VMs use for Atlas files and APIs. |
 | `atlas_base_url` | Public site URL when the normal site URL is not public. It is the fallback for internal clients. |
-| `atlas_console_url` | URL of the [public VM console](../compute/public-console.md). `atlas-vm setup` writes it. Without it, consoles open on the Atlas site. |
+| `atlas_console_url` | URL of the [public VM console](../compute/public-console.md). `atlas-vm setup` writes it. Without it, no console opens. |
 | `atlas_wireguard_mtu` | MTU of `atlas0`. Restart the interface after a change. |
 | `warpgate_grant_max_hours` | Longest Warpgate host access grant, 24 hours by default. |
 | `warpgate_allowed_networks` | Networks from which people can use Warpgate, such as the staff VPN. Without it, every address can. See [Limit Warpgate to a VPN](host-access.md#limit-warpgate-to-a-vpn). |

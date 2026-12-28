@@ -474,14 +474,13 @@ class VirtualMachine(MetalRecordDocument, Document):
 		self.check_permission("read")
 		if mode not in {"tty", "ssh"}:
 			frappe.throw(_("Console mode must be tty or ssh."))
+		if not frappe.conf.atlas_console_url:
+			frappe.throw(_("This region has no VM console. Run atlas-vm setup to install it."))
 		from atlas.vm.core.console_token import issue_console_token
 
 		connection = VirtualMachineService(self).get_console_connection(mode)
 		token = issue_console_token(connection)
-		response = {"token": token}
-		if frappe.conf.atlas_console_url:
-			response["console_url"] = f"{frappe.conf.atlas_console_url}/#{token}"
-		return response
+		return {"token": token, "console_url": f"{frappe.conf.atlas_console_url}/#{token}"}
 
 
 @frappe.whitelist(methods=["POST"])

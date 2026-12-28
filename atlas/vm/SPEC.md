@@ -55,8 +55,7 @@ This file identifies code owners and rules that a code change must preserve. The
 - Guest-specific keys, metadata, and mesh addresses go through Metal and guest metadata. Do not bake them into a shared image.
 - Atlas SSH to a guest runs `ip netns exec metal-<id> nc 172.16.0.2 22` on the current host. It depends on the Metal namespace name and guest address in `linux_allocator.go`.
 - A protected VM cannot be terminated. An unprotected Atlas record is deleted only after Metal confirms that the VM is absent.
-- `ConsoleSession.close` owns console cleanup. Do not log Metal credentials.
-- `ConsoleSession` reconnects after a `metald` restart as the [console guide](../../docs/compute/console.md) explains. `atlas/realtime/handlers.py`, `realtime/handlers.js` and the [atlas-console](../../services/atlas-console/SPEC.md) bridge must keep the same behavior.
+- Do not log Metal credentials.
 
 ## Add or change behavior
 

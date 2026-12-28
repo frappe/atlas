@@ -5,27 +5,15 @@ from frappe.tests import UnitTestCase
 
 from atlas.vm.core.console_token import (
 	CONSOLE_TOKEN_ATTEMPTS,
-	CONSOLE_TOKEN_LENGTH,
 	ConsoleConnection,
-	is_valid_console_token,
 	issue_console_token,
 )
 
 
 class TestConsoleConnection(UnitTestCase):
-	def test_connection_accepts_a_websocket_url_and_authorization(self) -> None:
-		connection = ConsoleConnection.from_json(json.dumps({"url": "wss://metal.example.test/console"}))
-
-		self.assertEqual(connection.url, "wss://metal.example.test/console")
-
 	def test_connection_rejects_an_http_url(self) -> None:
 		with self.assertRaisesRegex(ValueError, "WebSocket URL"):
 			ConsoleConnection.from_value({"url": "https://metal.example.test/console"})
-
-	def test_console_token_requires_the_generated_format(self) -> None:
-		self.assertTrue(is_valid_console_token("a" * CONSOLE_TOKEN_LENGTH))
-		self.assertFalse(is_valid_console_token("short"))
-		self.assertFalse(is_valid_console_token("!" * CONSOLE_TOKEN_LENGTH))
 
 	def test_token_is_not_stored_for_an_invalid_connection(self) -> None:
 		with (

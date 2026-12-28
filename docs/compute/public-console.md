@@ -20,7 +20,7 @@ flowchart LR
 
 Atlas adds `console_url` to the console token response. The URL holds the token in its fragment, so the token is in no request URL. The page sends it in the first WebSocket message. Desk opens this URL too.
 
-The token, the [modes](console.md#choose-a-mode), and the reconnection after a `metald` restart are the same as in the Atlas page.
+[Open a VM console](console.md) explains the token, the modes, and the reconnection after a `metald` restart.
 
 ## Set it up
 
