@@ -114,8 +114,9 @@ def sync_detailed(
 ) -> Response[ApiErrorResponse | ConsoleTokenResponse]:
     """ Create console token
 
-     Returns a single-use token for the Atlas realtime TTY or SSH console. The token expires after 30
-    seconds.
+     Returns a single-use token for the TTY or SSH console. The token expires after 30 seconds. When the
+    region has a public console, `console_url` opens it in a browser. Otherwise, use the token with the
+    Atlas realtime server.
 
     Args:
         virtual_machine_id (str):
@@ -154,8 +155,9 @@ def sync(
 ) -> ApiErrorResponse | ConsoleTokenResponse | None:
     """ Create console token
 
-     Returns a single-use token for the Atlas realtime TTY or SSH console. The token expires after 30
-    seconds.
+     Returns a single-use token for the TTY or SSH console. The token expires after 30 seconds. When the
+    region has a public console, `console_url` opens it in a browser. Otherwise, use the token with the
+    Atlas realtime server.
 
     Args:
         virtual_machine_id (str):
@@ -189,8 +191,9 @@ async def asyncio_detailed(
 ) -> Response[ApiErrorResponse | ConsoleTokenResponse]:
     """ Create console token
 
-     Returns a single-use token for the Atlas realtime TTY or SSH console. The token expires after 30
-    seconds.
+     Returns a single-use token for the TTY or SSH console. The token expires after 30 seconds. When the
+    region has a public console, `console_url` opens it in a browser. Otherwise, use the token with the
+    Atlas realtime server.
 
     Args:
         virtual_machine_id (str):
@@ -229,8 +232,9 @@ async def asyncio(
 ) -> ApiErrorResponse | ConsoleTokenResponse | None:
     """ Create console token
 
-     Returns a single-use token for the Atlas realtime TTY or SSH console. The token expires after 30
-    seconds.
+     Returns a single-use token for the TTY or SSH console. The token expires after 30 seconds. When the
+    region has a public console, `console_url` opens it in a browser. Otherwise, use the token with the
+    Atlas realtime server.
 
     Args:
         virtual_machine_id (str):

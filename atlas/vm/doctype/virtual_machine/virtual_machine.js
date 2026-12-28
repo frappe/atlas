@@ -269,8 +269,11 @@ function openConsole(frm, mode) {
 			return;
 		}
 		// Keep the token in the fragment.
-		const url = "/vm_console#token=" + encodeURIComponent(token);
+		const url =
+			response.message.console_url || "/vm_console#token=" + encodeURIComponent(token);
 		if (consoleTab) {
+			// The public console must not reach this Desk tab.
+			consoleTab.opener = null;
 			consoleTab.location = url;
 		} else {
 			window.open(url, "_blank");
