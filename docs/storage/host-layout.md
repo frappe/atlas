@@ -16,12 +16,15 @@ This page shows every file and dataset that Metal keeps on a host. After a resta
 ├── kernels/<kernel-sha256>        guest kernel, shared by images, hard-linked into each jail
 ├── images/<image-ref>/
 │   ├── manifest.json              digests and architecture. Never changes
+│   ├── import-intent.json         ownership marker written during an image import
+│   ├── stream-*                   temporary decoded ZFS stream verified before receive
 │   ├── boot-args                  kernel command line (optional)
-│   ├── last-used                  time of the last VM start
+│   ├── last-used                  time of the last image use or VM start
 │   └── warm/<key>/                warm boot artifact for one exact VM shape
 │       ├── state                  Firecracker device state
 │       └── memory                 guest memory
 ├── snapshots/<snapshot-id>/       Machine image staging
+│   ├── intent.json                staging ownership marker written before ZFS snapshot create
 │   ├── metadata.json
 │   └── vmlinux
 └── machines/<vm-id>/
@@ -57,6 +60,7 @@ These are dataset names in the configured pool, not directories:
 <pool>/images/<image-ref>          base volume
 <pool>/images/<image-ref>@ready    source snapshot for VM disks
 <pool>/vms/<vm-id>                 one VM disk clone
+<pool>/vms/<vm-id>#atlas-backup-<snapshot-id>  backup bookmark anchoring differential sends
 <pool>/staging/<snapshot-id>       read-only image or sleep disk upload source
 <pool>/staging/sleep-<vm-id>       temporary sleep disk download before publication
 <pool>/warm/<key>@ready            warm boot disk for one image and VM shape

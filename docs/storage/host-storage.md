@@ -51,9 +51,13 @@ Before the first boot of a VM, the reconciler does steps 1 and 2 before it takes
 
 Metal creates the snapshot ID shared with Atlas. Raw machine snapshots use a read-only staging clone whose progress is saved for restart resume.
 
-ZFS stream machine snapshots (`format: "zfs-stream"`) skip the staging clone and stream `zfs send` directly into zstd multipart upload. A full snapshot anchors a `#atlas-backup-<snapshot-id>` bookmark on the VM volume so later differentials send `zfs send -i <dataset>#<base> <dataset>@<snapshot>` from the same full base. Successful staging cleanup removes the temporary snapshot and keeps the full bookmark, while failed cleanup removes only the failed attempt's unverified bookmark. After Atlas marks a new full backup available, it calls `DELETE /v1/vms/{id}/backup-bookmarks?keep=<name>` to prune strictly older owned bookmarks that no active upload holds.
+ZFS stream machine snapshots (`format: "zfs-stream"`) skip the staging clone and pipe `zfs send` directly into a zstd multipart upload. Before creating ZFS resources, Metal writes `intent.json` so crash recovery can clean up an abandoned stage. A full snapshot anchors a `#atlas-backup-<snapshot-id>` bookmark on the VM volume so later differentials send `zfs send -i <dataset>#<base> <dataset>@<snapshot>` from that base.
 
-When creating a new VM from a `zfs-stream` image, Metal imports the stream into a fresh self-contained `<pool>/images/<image-ref>` dataset via `zfs recv` without `-F` (receiving `base_rootfs` before `rootfs` for differentials), verifies both decoded SHA-256 digests and receive exit statuses, snapshots `@ready`, writes the manifest, and clones the new VM disk. System, rescue, sleep, and warm memory images stay `raw`.
+Successful staging cleanup removes the temporary snapshot and keeps the full bookmark. Failed cleanup removes only the failed attempt's unverified bookmark. If `metadata.json` is corrupt and no raw staging dataset exists in ZFS, Metal keeps the corrupt record so an unverified backup bookmark stays ineligible. After Atlas marks a new full backup available, it calls `DELETE /v1/vms/{id}/backup-bookmarks?keep=<name>` to remove strictly older owned bookmarks that no active upload holds.
+
+To import a `zfs-stream` image for a new VM, Metal writes `import-intent.json` before ZFS creates `<pool>/images/<image-ref>`. It decodes each stream artifact (`base_rootfs` before `rootfs` for differentials) into a private `stream-*` file, checks its SHA-256 digest before running `zfs recv -u` without `-F`, verifies that the received dataset is a volume, creates `@ready`, and writes `manifest.json`. Metal holds the image lock across image import and VM disk clone and refreshes `last-used`, so concurrent pruning cannot remove the image before the clone exists. System, rescue, sleep, and warm memory images stay `raw`.
+
+Recovery and pruning destroy an existing image dataset only when a valid `manifest.json` or `import-intent.json` proves ownership. Metal removes leftover `stream-*` files under the image lock during import and prune passes, including for policy-retained and recently used images. Image, kernel, and staged snapshot pruning run independently and continue past individual record errors so one corrupt or busy entry does not block unrelated cleanup.
 
 ## Limit disk IO
 
@@ -105,7 +109,7 @@ The file-backed ZFS setup script is for development only. Normal installation us
 - [Storage construction](../../metal/internal/storage/stores.go) creates the local stores.
 - [Image store](../../metal/internal/storage/image.go) checks artifacts and cache policy.
 - [VM disk store](../../metal/internal/storage/disk.go) prepares and releases disks.
-- [Snapshot staging](../../metal/internal/storage/staging.go) and [upload](../../metal/internal/storage/image_upload.go) prepare machine images.
+- [Snapshot staging](../../metal/internal/storage/staging.go), [backup streams](../../metal/internal/storage/backup_stream.go), and [upload](../../metal/internal/storage/image_upload.go) prepare machine images.
 - [Experimental ZFS script](../../metal/internal/vm/scripts/zfs-setup.sh) labels its file-backed pool as experimental.
 
 :::
