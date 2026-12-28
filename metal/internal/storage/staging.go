@@ -612,14 +612,16 @@ func (store *SnapshotStore) deleteZFSStreamStagedSnapshot(
 // deleteStagedSnapshotWithoutMetadata reads the clone origin from ZFS before
 // it removes a staging record with corrupt metadata.
 func (store *SnapshotStore) deleteStagedSnapshotWithoutMetadata(ctx context.Context, snapshotID string) error {
-	origin, err := store.stagingOrigin(ctx, snapshotID)
+	origin, hasStagingDataset, err := store.stagingOrigin(ctx, snapshotID)
 	if err != nil {
 		return err
 	}
+	if !hasStagingDataset {
+		// Without a raw staging dataset we cannot prove this corrupt record was not
+		// a ZFS-stream snapshot with an unverified backup bookmark.
+		return errInvalidStagedSnapshot
+	}
 	if origin == "" {
-		if store.hasMalformedStreamMetadata(snapshotID) {
-			return errInvalidStagedSnapshot
-		}
 		if err := store.destroyIfPresent(ctx, store.pool.stagingDataset(snapshotID)); err != nil {
 			return fmt.Errorf("remove staging disk: %w", err)
 		}
@@ -649,9 +651,9 @@ func (store *SnapshotStore) deleteStagedSnapshotWithoutMetadata(ctx context.Cont
 	return store.deleteStagedSnapshot(ctx, snapshotID, metadata)
 }
 
-// stagingOrigin returns the source snapshot of a staging clone. It accepts a
-// clone that is already absent.
-func (store *SnapshotStore) stagingOrigin(ctx context.Context, snapshotID string) (string, error) {
+// stagingOrigin returns the source snapshot of a staging clone and reports
+// whether the raw staging dataset exists in ZFS.
+func (store *SnapshotStore) stagingOrigin(ctx context.Context, snapshotID string) (string, bool, error) {
 	output, err := store.runner.Output(
 		ctx,
 		"zfs",
@@ -663,23 +665,23 @@ func (store *SnapshotStore) stagingOrigin(ctx context.Context, snapshotID string
 		store.pool.stagingDataset(snapshotID),
 	)
 	if err != nil {
-		if strings.Contains(err.Error(), "does not exist") {
-			return "", nil
+		if isMissingZFSError(err) {
+			return "", false, nil
 		}
-		return "", fmt.Errorf("read staging disk origin: %w", err)
+		return "", false, fmt.Errorf("read staging disk origin: %w", err)
 	}
 	origin := strings.TrimSpace(output)
 	if origin == "-" {
-		return "", nil
+		return "", true, nil
 	}
 	expectedPrefix := store.pool.virtualMachineDataset("")
 	virtualMachineID := strings.TrimSuffix(strings.TrimPrefix(origin, expectedPrefix), "@"+snapshotID)
 	if !strings.HasPrefix(origin, expectedPrefix) ||
 		!strings.HasSuffix(origin, "@"+snapshotID) ||
 		!vm.ValidIdentifier(virtualMachineID) {
-		return "", fmt.Errorf("staging disk returned invalid origin")
+		return "", true, fmt.Errorf("staging disk returned invalid origin")
 	}
-	return origin, nil
+	return origin, true, nil
 }
 
 // destroySnapshotIfPresent removes one snapshot without recursion and accepts
@@ -728,24 +730,6 @@ func (store *SnapshotStore) loadStagedSnapshot(snapshotID string) (stagedSnapsho
 		return stagedSnapshotMetadata{}, false, err
 	}
 	return metadata, true, nil
-}
-
-// hasMalformedStreamMetadata reports whether an unreadable or invalid
-// metadata.json appears to belong to a ZFS stream staging record.
-func (store *SnapshotStore) hasMalformedStreamMetadata(snapshotID string) bool {
-	data, err := os.ReadFile(filepath.Join(store.snapshotDirectory(snapshotID), "metadata.json"))
-	if err != nil {
-		return false
-	}
-	var metadata stagedSnapshotMetadata
-	if err := json.Unmarshal(data, &metadata); err != nil {
-		return false
-	}
-	return metadata.Format == vm.ImageFormatZFSStream ||
-		metadata.Bookmark != "" ||
-		metadata.BaseBookmark != "" ||
-		metadata.SnapshotGUID != "" ||
-		metadata.StreamSizeBytes != 0
 }
 
 // validateStagedSnapshotMetadata checks common and format-specific record fields.
@@ -904,16 +888,21 @@ func (store *SnapshotStore) PruneStagedSnapshots(
 		return err
 	}
 
+	var pruneErrors []error
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
+		if err := ctx.Err(); err != nil {
+			pruneErrors = append(pruneErrors, err)
+			break
+		}
 		if err := store.pruneStagedSnapshot(ctx, entry.Name(), now, maximumIdle); err != nil {
-			return fmt.Errorf("prune snapshot %s: %w", entry.Name(), err)
+			pruneErrors = append(pruneErrors, fmt.Errorf("prune snapshot %s: %w", entry.Name(), err))
 		}
 	}
 
-	return nil
+	return errors.Join(pruneErrors...)
 }
 
 // pruneStagedSnapshot removes staging that has been idle past maximumIdle.

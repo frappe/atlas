@@ -78,6 +78,8 @@ func publicAPIError(err error) *apiError {
 	}
 
 	switch {
+	case errors.Is(err, vm.ErrSnapshotResumeFailed):
+		return newAPIError(http.StatusInternalServerError, "internal_error", "internal server error")
 	case errors.Is(err, network.ErrInvalidPeers), errors.Is(err, storage.ErrInvalidUpload), errors.Is(err, storage.ErrInvalidSnapshot), errors.Is(err, vm.ErrMetadataServiceTooLarge):
 		return newAPIError(http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, migration.ErrNoMemoryToSave):
@@ -90,8 +92,6 @@ func publicAPIError(err error) *apiError {
 		return newAPIError(http.StatusNotFound, "not_found", "resource not found")
 	case errors.Is(err, storage.ErrImageConflict):
 		return newAPIError(http.StatusConflict, "image_content_conflict", "image reference identifies different content")
-	case errors.Is(err, vm.ErrSnapshotResumeFailed):
-		return newAPIError(http.StatusInternalServerError, "internal_error", "internal server error")
 	case errors.Is(err, storage.ErrBaseBookmarkMissing):
 		return newAPIError(http.StatusConflict, "base_bookmark_missing", "requested base bookmark does not exist")
 	case errors.Is(err, vm.ErrRescueMode):

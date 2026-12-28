@@ -141,18 +141,11 @@ func (store *VirtualMachineStore) provisionDisk(ctx context.Context, request Vir
 
 	created := false
 	if !exists {
-		if err := store.images.ensureImage(ctx, request.ImageReference, request.Image); err != nil {
-			return err
-		}
-		sourceSnapshot := request.SourceSnapshot
-		if sourceSnapshot == "" {
-			sourceSnapshot = store.pool.baseSnapshot(request.ImageReference)
-		}
-		if err := platform.Run(
+		if err := store.images.cloneEnsuredImage(
 			ctx,
-			"zfs",
-			"clone",
-			sourceSnapshot,
+			request.ImageReference,
+			request.Image,
+			request.SourceSnapshot,
 			store.pool.virtualMachineDataset(request.VirtualMachineID),
 		); err != nil {
 			return err

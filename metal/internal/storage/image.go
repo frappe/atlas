@@ -95,6 +95,37 @@ func (store *ImageStore) ensureImage(ctx context.Context, imageReference string,
 	lock.Lock()
 	defer lock.Unlock()
 
+	return store.ensureImageLocked(ctx, imageReference, image)
+}
+
+// cloneEnsuredImage ensures imageReference is present and clones its snapshot
+// into targetDataset while holding the image lock, so concurrent pruning
+// cannot delete the base image before the dependent VM clone exists.
+func (store *ImageStore) cloneEnsuredImage(
+	ctx context.Context,
+	imageReference string,
+	image vm.Image,
+	sourceSnapshot string,
+	targetDataset string,
+) error {
+	lock := store.imageLock(imageReference)
+	lock.Lock()
+	defer lock.Unlock()
+
+	if err := store.ensureImageLocked(ctx, imageReference, image); err != nil {
+		return err
+	}
+	if sourceSnapshot == "" {
+		sourceSnapshot = store.pool.baseSnapshot(imageReference)
+	}
+	return platform.Run(ctx, "zfs", "clone", sourceSnapshot, targetDataset)
+}
+
+func (store *ImageStore) ensureImageLocked(ctx context.Context, imageReference string, image vm.Image) error {
+	// Holding imageLock guarantees no import runs for this reference, so any
+	// leftover stream-* file is from an interrupted restore and safe to remove.
+	store.removeStreamTempFiles(imageReference)
+
 	storedManifest, found, err := store.loadImageManifest(imageReference)
 	if err != nil {
 		return err
@@ -123,7 +154,10 @@ func (store *ImageStore) ensureImage(ctx context.Context, imageReference string,
 
 	// A cache hit requires a matching manifest, the base dataset, and @ready.
 	if found && artifactsExist && readyExists {
-		return store.ensureKernel(ctx, image.KernelURL, manifest.KernelSHA256)
+		if err := store.ensureKernel(ctx, image.KernelURL, manifest.KernelSHA256); err != nil {
+			return err
+		}
+		return store.recordImageUseLocked(imageReference, time.Now())
 	}
 
 	// Recover an incomplete or damaged entry only when ownership is proven.
@@ -137,7 +171,11 @@ func (store *ImageStore) ensureImage(ctx context.Context, imageReference string,
 			return fmt.Errorf("invalidate stale image manifest %q: %w", imageReference, err)
 		}
 	} else if artifactsExist {
-		if !store.hasIncompleteImageEvidence(imageReference) {
+		_, hasIntent, err := store.loadImportIntent(imageReference)
+		if err != nil {
+			return err
+		}
+		if !hasIntent {
 			return fmt.Errorf("%w: base dataset %s exists without image manifest or import intent", ErrImageConflict, store.pool.baseDataset(imageReference))
 		}
 		if err := store.destroyUnusedImageDataset(ctx, imageReference); err != nil {
@@ -180,6 +218,9 @@ func (store *ImageStore) ensureImage(ctx context.Context, imageReference string,
 		return fmt.Errorf("save image manifest: %w", err)
 	}
 	_ = os.Remove(store.importIntentFile(imageReference))
+	if err := store.recordImageUseLocked(imageReference, time.Now()); err != nil {
+		store.logger.Warn("record imported image use", "image", imageReference, "error", err)
+	}
 	completed = true
 	return nil
 }
@@ -493,14 +534,6 @@ func (store *ImageStore) loadImportIntent(imageReference string) (imageImportInt
 	return intent, true, nil
 }
 
-func (store *ImageStore) hasIncompleteImageEvidence(imageReference string) bool {
-	if _, found, err := store.loadImportIntent(imageReference); err == nil && found {
-		return true
-	}
-	info, err := os.Stat(store.imageDirectory(imageReference))
-	return err == nil && info.IsDir()
-}
-
 func (store *ImageStore) removeStreamTempFiles(imageReference string) {
 	matches, err := filepath.Glob(filepath.Join(store.imageDirectory(imageReference), "stream-*"))
 	if err != nil {
@@ -618,6 +651,14 @@ func (store *ImageStore) EnsureImage(ctx context.Context, image vm.Image) error 
 
 // RecordImageUse records a successful virtual machine start.
 func (store *ImageStore) RecordImageUse(imageReference string, now time.Time) error {
+	lock := store.imageLock(imageReference)
+	lock.Lock()
+	defer lock.Unlock()
+
+	return store.recordImageUseLocked(imageReference, now)
+}
+
+func (store *ImageStore) recordImageUseLocked(imageReference string, now time.Time) error {
 	path := filepath.Join(store.imageDirectory(imageReference), lastUsedFileName)
 	return writeJSONFile(path, now.UTC(), 0o640)
 }
@@ -636,27 +677,42 @@ func (store *ImageStore) PruneImages(ctx context.Context, policies []vm.Image, n
 	if err != nil {
 		return err
 	}
+	var pruneErrors []error
 	for _, entry := range entries {
-		if !entry.IsDir() || retained[entry.Name()] {
+		if !entry.IsDir() {
 			continue
 		}
-		if err := store.pruneImage(ctx, entry.Name(), now, maximumIdle); err != nil {
-			return err
+		if err := ctx.Err(); err != nil {
+			pruneErrors = append(pruneErrors, err)
+			break
+		}
+		if err := store.pruneImage(ctx, entry.Name(), retained[entry.Name()], now, maximumIdle); err != nil {
+			pruneErrors = append(pruneErrors, fmt.Errorf("prune image %s: %w", entry.Name(), err))
 		}
 	}
-	return nil
+	return errors.Join(pruneErrors...)
 }
 
 // pruneImage removes one image that has been idle for longer than maximumIdle.
 // Eligibility is rechecked under the image lock so pruning cannot race with an
 // active or freshly completed import.
-func (store *ImageStore) pruneImage(ctx context.Context, imageReference string, now time.Time, maximumIdle time.Duration) error {
+func (store *ImageStore) pruneImage(ctx context.Context, imageReference string, retained bool, now time.Time, maximumIdle time.Duration) error {
 	lock := store.imageLock(imageReference)
 	lock.Lock()
 	defer lock.Unlock()
 
-	_, manifestErr := os.Stat(store.manifestFile(imageReference))
-	if manifestErr == nil {
+	// Holding imageLock guarantees no import runs for this reference, so any
+	// leftover stream-* file is from an interrupted restore and safe to remove.
+	store.removeStreamTempFiles(imageReference)
+	if retained {
+		return nil
+	}
+
+	_, hasManifest, err := store.loadImageManifest(imageReference)
+	if err != nil {
+		return err
+	}
+	if hasManifest {
 		lastUsed, err := store.imageLastUsed(imageReference)
 		if err != nil {
 			return err
@@ -669,9 +725,6 @@ func (store *ImageStore) pruneImage(ctx context.Context, imageReference string, 
 			return nil
 		}
 		return err
-	}
-	if !errors.Is(manifestErr, os.ErrNotExist) {
-		return manifestErr
 	}
 
 	intent, hasIntent, err := store.loadImportIntent(imageReference)
@@ -689,7 +742,6 @@ func (store *ImageStore) pruneImage(ctx context.Context, imageReference string, 
 		return nil
 	}
 
-	store.removeStreamTempFiles(imageReference)
 	if hasIntent {
 		err := store.deleteImageLocked(ctx, imageReference)
 		if errors.Is(err, ErrInUse) {

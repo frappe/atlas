@@ -893,3 +893,95 @@ func TestStageZFSStreamRollbackPreservesRecoveryIntent(t *testing.T) {
 		}
 	})
 }
+
+func TestCorruptMetadataWithoutStagingCloneKeepsBookmarkIneligible(t *testing.T) {
+	store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+	runner := &recordingZFSRunner{
+		outputs: map[string]string{
+			"list -Hp -r -d 1 -t bookmark -o name,createtxg test/vms/vm-1":         "test/vms/vm-1#atlas-backup-old\t10\ntest/vms/vm-1#atlas-backup-snap-corrupt\t20\n",
+			"list -Hp -o name test/vms/vm-1":                                       "test/vms/vm-1\n",
+			"list -Hp -t bookmark -o name test/vms/vm-1#atlas-backup-snap-corrupt": "test/vms/vm-1#atlas-backup-snap-corrupt\n",
+		},
+		outputErr: map[string]error{
+			"get -Hp -o value origin test/staging/snap-corrupt": errors.New("dataset does not exist"),
+		},
+	}
+	store.runner = runner
+
+	dir := store.snapshotDirectory("snap-corrupt")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	metadataPath := filepath.Join(dir, "metadata.json")
+	if err := os.WriteFile(metadataPath, []byte("{truncated"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.DeleteSnapshot(t.Context(), "snap-corrupt"); !errors.Is(err, errInvalidStagedSnapshot) {
+		t.Fatalf("DeleteSnapshot error = %v, want errInvalidStagedSnapshot", err)
+	}
+	if err := store.PruneStagedSnapshots(t.Context(), time.Now().UTC(), 48*time.Hour); !errors.Is(err, errInvalidStagedSnapshot) {
+		t.Fatalf("PruneStagedSnapshots error = %v, want errInvalidStagedSnapshot", err)
+	}
+	if _, err := os.Stat(metadataPath); err != nil {
+		t.Fatalf("corrupt metadata.json was deleted without a raw staging clone: %v", err)
+	}
+
+	if err := store.PruneBackupBookmarks(t.Context(), "vm-1", "atlas-backup-snap-corrupt"); !errors.Is(err, ErrInUse) {
+		t.Fatalf("PruneBackupBookmarks error = %v, want ErrInUse", err)
+	}
+	if err := store.verifyBaseBookmark(t.Context(), "vm-1", "atlas-backup-snap-corrupt"); !errors.Is(err, ErrInUse) {
+		t.Fatalf("verifyBaseBookmark error = %v, want ErrInUse", err)
+	}
+	if got := runner.destroyedTargets(); len(got) != 0 {
+		t.Fatalf("unexpected destroys: %v", got)
+	}
+}
+
+func TestPruneStagedSnapshotsContinuesPastCorruptRecord(t *testing.T) {
+	now := time.Now().UTC()
+	store := NewStores(t.Context(), "test", filepath.Join(t.TempDir(), "images"), nil, telemetry.NewRegistry(nil)).Snapshots
+	runner := &recordingZFSRunner{
+		outputErr: map[string]error{
+			"get -Hp -o value origin test/staging/aaa-corrupt": errors.New("dataset does not exist"),
+		},
+	}
+	store.runner = runner
+
+	corruptDir := store.snapshotDirectory("aaa-corrupt")
+	if err := os.MkdirAll(corruptDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(corruptDir, "metadata.json"), []byte("{corrupt"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+
+	idle := stagedSnapshotMetadata{
+		ID:                     "zzz-idle",
+		SourceVirtualMachineID: "vm-1",
+		Format:                 vm.ImageFormatZFSStream,
+		Bookmark:               "atlas-backup-zzz-idle",
+		SnapshotGUID:           "12345",
+		SourceSnapshot:         "test/vms/vm-1@zzz-idle",
+		RootfsSizeBytes:        1024,
+		StreamSizeBytes:        512,
+		KernelSizeBytes:        256,
+		CreatedAt:              now.Add(-72 * time.Hour),
+		LastActivityAt:         now.Add(-72 * time.Hour),
+		UploadState:            UploadStateCompleted,
+	}
+	if err := store.saveStagedSnapshot(idle); err != nil {
+		t.Fatal(err)
+	}
+
+	err := store.PruneStagedSnapshots(t.Context(), now, 48*time.Hour)
+	if !errors.Is(err, errInvalidStagedSnapshot) {
+		t.Fatalf("PruneStagedSnapshots error = %v, want errInvalidStagedSnapshot", err)
+	}
+	if _, statErr := os.Stat(store.snapshotDirectory("zzz-idle")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("idle sibling snapshot was blocked by corrupt record: %v", statErr)
+	}
+	if got := runner.destroyedTargets(); !slices.Equal(got, []string{"test/vms/vm-1@zzz-idle"}) {
+		t.Fatalf("destroyed = %v, want [test/vms/vm-1@zzz-idle]", got)
+	}
+}

@@ -981,6 +981,18 @@ func TestPublicAPIErrorMapsUploadAndShutdownErrors(t *testing.T) {
 			status: http.StatusInternalServerError,
 			code:   "internal_error",
 		},
+		{
+			name:   "resume failure takes precedence over missing disk",
+			err:    errors.Join(storage.ErrNotFound, fmt.Errorf("%w: %w", vm.ErrSnapshotResumeFailed, errors.New("vmm resume failed"))),
+			status: http.StatusInternalServerError,
+			code:   "internal_error",
+		},
+		{
+			name:   "resume failure takes precedence over invalid snapshot",
+			err:    errors.Join(storage.ErrInvalidSnapshot, fmt.Errorf("%w: %w", vm.ErrSnapshotResumeFailed, errors.New("vmm resume failed"))),
+			status: http.StatusInternalServerError,
+			code:   "internal_error",
+		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			apiError := publicAPIError(testCase.err)

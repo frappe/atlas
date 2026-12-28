@@ -48,7 +48,7 @@ func TestEnsureImageRejectsDifferentContentForReference(t *testing.T) {
 func TestEnsureImageRemovesAnIncompleteImport(t *testing.T) {
 	logFile := fakeZFS(t, "", "none")
 	imageStore := NewStores(t.Context(), "metal", t.TempDir(), nil, telemetry.NewRegistry(nil)).Images
-	if err := os.MkdirAll(imageStore.imageDirectory("ubuntu"), 0o755); err != nil {
+	if err := imageStore.saveImportIntent("ubuntu"); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(imageStore.manifestFile("ubuntu")+".tmp", []byte("partial"), 0o644); err != nil {
@@ -940,6 +940,115 @@ func TestEnsureImageRequiresReadySnapshotForCacheHit(t *testing.T) {
 			t.Fatal("unrelated dataset was destroyed")
 		}
 	})
+
+	t.Run("invalid ownership metadata never destroys existing dataset", func(t *testing.T) {
+		cases := []struct {
+			name        string
+			setup       func(t *testing.T, store *ImageStore, ref string)
+			wantErr     error
+			wantPruneOk bool
+		}{
+			{
+				name: "corrupt import intent json",
+				setup: func(t *testing.T, store *ImageStore, ref string) {
+					if err := os.WriteFile(store.importIntentFile(ref), []byte("{corrupt"), 0o640); err != nil {
+						t.Fatal(err)
+					}
+				},
+			},
+			{
+				name: "mismatched import intent dataset",
+				setup: func(t *testing.T, store *ImageStore, ref string) {
+					if err := writeJSONFile(store.importIntentFile(ref), imageImportIntent{
+						ImageReference: ref,
+						Dataset:        "metal/images/other",
+						CreatedAt:      time.Now().UTC(),
+					}, 0o640); err != nil {
+						t.Fatal(err)
+					}
+				},
+			},
+			{
+				name: "mismatched import intent reference",
+				setup: func(t *testing.T, store *ImageStore, ref string) {
+					if err := writeJSONFile(store.importIntentFile(ref), imageImportIntent{
+						ImageReference: "other",
+						Dataset:        store.pool.baseDataset(ref),
+						CreatedAt:      time.Now().UTC(),
+					}, 0o640); err != nil {
+						t.Fatal(err)
+					}
+				},
+			},
+			{
+				name:        "bare image directory without manifest or intent",
+				wantErr:     ErrImageConflict,
+				wantPruneOk: true,
+			},
+			{
+				name: "corrupt manifest json",
+				setup: func(t *testing.T, store *ImageStore, ref string) {
+					if err := os.WriteFile(store.manifestFile(ref), []byte("{corrupt"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				},
+			},
+		}
+
+		for _, testCase := range cases {
+			t.Run(testCase.name, func(t *testing.T) {
+				const ref = "existing"
+				dataset := "metal/images/" + ref
+				fixture := installStatefulFakeZFS(t, statefulZFSOptions{
+					existingDatasets: []string{dataset},
+				})
+				imageStore := NewStores(t.Context(), "metal", t.TempDir(), nil, telemetry.NewRegistry(nil)).Images
+				if err := os.MkdirAll(imageStore.imageDirectory(ref), 0o750); err != nil {
+					t.Fatal(err)
+				}
+				if testCase.setup != nil {
+					testCase.setup(t, imageStore, ref)
+				}
+
+				err := imageStore.ensureImage(t.Context(), ref, vm.Image{
+					Name:         ref,
+					Format:       vm.ImageFormatZFSStream,
+					RootfsURL:    "https://unused.example/rootfs",
+					RootfsSHA256: sha256Hex(childStream),
+					KernelURL:    "https://unused.example/kernel",
+					KernelSHA256: sha256Hex(kernel),
+					Architecture: runtime.GOARCH,
+				})
+				if err == nil {
+					t.Fatal("ensureImage unexpectedly succeeded")
+				}
+				if testCase.wantErr != nil && !errors.Is(err, testCase.wantErr) {
+					t.Fatalf("ensureImage err = %v, want %v", err, testCase.wantErr)
+				}
+				if !fixture.datasetExists(dataset) {
+					t.Fatal("ensureImage destroyed existing dataset")
+				}
+
+				pruneErr := imageStore.PruneImages(t.Context(), nil, time.Now().UTC().Add(7*24*time.Hour), 48*time.Hour)
+				if testCase.wantPruneOk && pruneErr != nil {
+					t.Fatalf("PruneImages err = %v, want nil", pruneErr)
+				}
+				if !testCase.wantPruneOk && pruneErr == nil {
+					t.Fatal("PruneImages unexpectedly succeeded on invalid metadata")
+				}
+				if !fixture.datasetExists(dataset) {
+					t.Fatal("PruneImages destroyed existing dataset")
+				}
+				if _, statErr := os.Stat(fixture.logFile); statErr == nil {
+					for _, cmd := range commandLog(t, fixture.logFile) {
+						if strings.HasPrefix(cmd, "destroy ") {
+							t.Fatalf("unexpected destroy command %q", cmd)
+						}
+					}
+				}
+			})
+		}
+	})
 }
 
 func TestPruneImagesRecoversOrphanedImportsAfterRestart(t *testing.T) {
@@ -1020,5 +1129,245 @@ func TestPruneImagesRecoversOrphanedImportsAfterRestart(t *testing.T) {
 	}
 	if len(commandLog(t, fixture.logFile)) != commandsBefore {
 		t.Fatalf("second prune issued extra commands: %v", commandLog(t, fixture.logFile)[commandsBefore:])
+	}
+}
+
+func TestCloneEnsuredImageBlocksConcurrentPruneAndRefreshesLastUsed(t *testing.T) {
+	kernel := []byte("vmlinux-clone-race")
+	stream := bytes.Repeat([]byte("clone-race-stream-"), 128)
+	manifest := imageManifest{
+		Format:       vm.ImageFormatZFSStream,
+		RootfsSHA256: sha256Hex(stream),
+		KernelSHA256: sha256Hex(kernel),
+		Architecture: runtime.GOARCH,
+	}
+	image := vm.Image{
+		Name:         "restored",
+		Format:       vm.ImageFormatZFSStream,
+		RootfsURL:    "https://unused.example/rootfs",
+		RootfsSHA256: manifest.RootfsSHA256,
+		KernelURL:    "https://unused.example/kernel",
+		KernelSHA256: manifest.KernelSHA256,
+		Architecture: runtime.GOARCH,
+	}
+
+	t.Run("ensureImage refreshes stale last-used", func(t *testing.T) {
+		installStatefulFakeZFS(t, statefulZFSOptions{
+			existingDatasets: []string{"metal/images/restored", "metal/images/restored@ready"},
+		})
+		imageStore := NewStores(t.Context(), "metal", t.TempDir(), nil, telemetry.NewRegistry(nil)).Images
+		if err := imageStore.StoreKernel(manifest.KernelSHA256, bytes.NewReader(kernel)); err != nil {
+			t.Fatal(err)
+		}
+		if err := imageStore.saveImageManifest("restored", manifest); err != nil {
+			t.Fatal(err)
+		}
+		if err := imageStore.RecordImageUse("restored", time.Now().UTC().Add(-48*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := imageStore.ensureImage(t.Context(), "restored", image); err != nil {
+			t.Fatalf("ensureImage failed: %v", err)
+		}
+		if err := imageStore.PruneImages(t.Context(), nil, time.Now().UTC(), time.Hour); err != nil {
+			t.Fatalf("PruneImages failed: %v", err)
+		}
+		if _, err := os.Stat(imageStore.manifestFile("restored")); err != nil {
+			t.Fatalf("recently ensured image was pruned: %v", err)
+		}
+	})
+
+	t.Run("cloneEnsuredImage holds image lock until clone completes", func(t *testing.T) {
+		workDir := t.TempDir()
+		logFile := filepath.Join(workDir, "commands.log")
+		cloneStarted := filepath.Join(workDir, "clone-started")
+		releaseClone := filepath.Join(workDir, "release-clone")
+		clonedFlag := filepath.Join(workDir, "cloned")
+		script := fmt.Sprintf(`#!/bin/sh
+set -eu
+echo "$*" >> %q
+case "$1" in
+list) exit 0 ;;
+clone)
+	touch %q
+	while [ ! -f %q ]; do sleep 0.01; done
+	touch %q
+	exit 0
+	;;
+destroy)
+	if [ -f %q ]; then
+		echo "cannot destroy: dataset has dependent clones" >&2
+		exit 1
+	fi
+	exit 0
+	;;
+esac
+exit 0
+`, logFile, cloneStarted, releaseClone, clonedFlag, clonedFlag)
+		if err := os.WriteFile(filepath.Join(workDir, "zfs"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", workDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+		imageStore := NewStores(t.Context(), "metal", filepath.Join(workDir, "images"), nil, telemetry.NewRegistry(nil)).Images
+		if err := imageStore.StoreKernel(manifest.KernelSHA256, bytes.NewReader(kernel)); err != nil {
+			t.Fatal(err)
+		}
+		if err := imageStore.saveImageManifest("restored", manifest); err != nil {
+			t.Fatal(err)
+		}
+
+		cloneErr := make(chan error, 1)
+		go func() {
+			cloneErr <- imageStore.cloneEnsuredImage(t.Context(), "restored", image, "", "metal/vms/vm-1")
+		}()
+
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			if _, err := os.Stat(cloneStarted); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("timed out waiting for zfs clone to start")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+
+		pruneErr := make(chan error, 1)
+		go func() {
+			// Force idle window elapsed so prune would destroy immediately if unlocked.
+			pruneErr <- imageStore.PruneImages(t.Context(), nil, time.Now().UTC().Add(48*time.Hour), time.Hour)
+		}()
+		// Give prune goroutine a moment to contend on imageLock, then release clone.
+		time.Sleep(50 * time.Millisecond)
+		if err := os.WriteFile(releaseClone, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := <-cloneErr; err != nil {
+			t.Fatalf("cloneEnsuredImage failed: %v", err)
+		}
+		if err := <-pruneErr; err != nil {
+			t.Fatalf("PruneImages failed: %v", err)
+		}
+
+		commands := commandLog(t, logFile)
+		cloneIdx := slices.Index(commands, "clone metal/images/restored@ready metal/vms/vm-1")
+		destroyIdx := slices.Index(commands, "destroy -r metal/images/restored")
+		if cloneIdx < 0 {
+			t.Fatalf("clone command not recorded: %v", commands)
+		}
+		if destroyIdx >= 0 && destroyIdx < cloneIdx {
+			t.Fatalf("prune destroyed image before clone finished: %v", commands)
+		}
+		if _, err := os.Stat(imageStore.manifestFile("restored")); err != nil {
+			t.Fatalf("cloned image manifest was removed: %v", err)
+		}
+	})
+}
+
+func TestOrphanedStreamTempFilesAreRemoved(t *testing.T) {
+	now := time.Now().UTC()
+	kernel := []byte("vmlinux-temp-clean")
+	stream := bytes.Repeat([]byte("temp-clean-stream-"), 64)
+	manifest := imageManifest{
+		Format:       vm.ImageFormatZFSStream,
+		RootfsSHA256: sha256Hex(stream),
+		KernelSHA256: sha256Hex(kernel),
+		Architecture: runtime.GOARCH,
+	}
+
+	fixture := installStatefulFakeZFS(t, statefulZFSOptions{
+		existingDatasets: []string{
+			"metal/images/retained", "metal/images/retained@ready",
+			"metal/images/fresh", "metal/images/fresh@ready",
+			"metal/images/retry", "metal/images/retry@ready",
+		},
+	})
+	imageStore := NewStores(t.Context(), "metal", t.TempDir(), nil, telemetry.NewRegistry(nil)).Images
+	if err := imageStore.StoreKernel(manifest.KernelSHA256, bytes.NewReader(kernel)); err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []string{"retained", "fresh", "retry"} {
+		if err := imageStore.saveImageManifest(ref, manifest); err != nil {
+			t.Fatal(err)
+		}
+		if err := imageStore.RecordImageUse(ref, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(imageStore.imageDirectory(ref), "stream-crashed"), []byte("big"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Prune cleans leftover stream-* files even for policy-retained and non-idle images.
+	policies := []vm.Image{{Name: "retained", CacheImage: true, Architecture: runtime.GOARCH}}
+	if err := imageStore.PruneImages(t.Context(), policies, now, time.Hour); err != nil {
+		t.Fatalf("PruneImages failed: %v", err)
+	}
+	for _, ref := range []string{"retained", "fresh"} {
+		if _, err := os.Stat(filepath.Join(imageStore.imageDirectory(ref), "stream-crashed")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("leftover stream file remained for %s: %v", ref, err)
+		}
+		if !fixture.datasetExists("metal/images/" + ref) {
+			t.Fatalf("dataset %s was wrongly destroyed", ref)
+		}
+	}
+
+	// Re-create a leftover stream file and confirm a successful ensureImage cleans it too.
+	retryTemp := filepath.Join(imageStore.imageDirectory("retry"), "stream-crashed-2")
+	if err := os.WriteFile(retryTemp, []byte("big"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := imageStore.ensureImage(t.Context(), "retry", vm.Image{
+		Name:         "retry",
+		Format:       vm.ImageFormatZFSStream,
+		RootfsURL:    "https://unused.example/rootfs",
+		RootfsSHA256: manifest.RootfsSHA256,
+		KernelURL:    "https://unused.example/kernel",
+		KernelSHA256: manifest.KernelSHA256,
+		Architecture: runtime.GOARCH,
+	}); err != nil {
+		t.Fatalf("ensureImage failed: %v", err)
+	}
+	if _, err := os.Stat(retryTemp); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("leftover stream file remained after ensureImage: %v", err)
+	}
+}
+
+func TestPruneImagesContinuesPastCorruptRecord(t *testing.T) {
+	now := time.Now().UTC()
+	fixture := installStatefulFakeZFS(t, statefulZFSOptions{
+		existingDatasets: []string{"metal/images/aaa-corrupt", "metal/images/zzz-idle", "metal/images/zzz-idle@ready"},
+	})
+	imageStore := NewStores(t.Context(), "metal", t.TempDir(), nil, telemetry.NewRegistry(nil)).Images
+
+	if err := os.MkdirAll(imageStore.imageDirectory("aaa-corrupt"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(imageStore.importIntentFile("aaa-corrupt"), []byte("{corrupt"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := imageStore.saveImageManifest("zzz-idle", imageManifest{
+		Format:       vm.ImageFormatZFSStream,
+		RootfsSHA256: strings.Repeat("a", 64),
+		KernelSHA256: strings.Repeat("b", 64),
+		Architecture: runtime.GOARCH,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := imageStore.RecordImageUse("zzz-idle", now.Add(-48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	err := imageStore.PruneImages(t.Context(), nil, now, time.Hour)
+	if err == nil {
+		t.Fatal("expected error for corrupt image record")
+	}
+	if !fixture.datasetExists("metal/images/aaa-corrupt") {
+		t.Fatal("corrupt dataset was destroyed")
+	}
+	if fixture.datasetExists("metal/images/zzz-idle") {
+		t.Fatal("idle sibling image was blocked by corrupt record")
 	}
 }

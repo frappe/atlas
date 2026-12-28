@@ -163,6 +163,7 @@ func (s *Server) createVirtualMachineSnapshot(c *echo.Context) error {
 // @Success	204		"No content"
 // @Failure	400		{object}	errorResponse
 // @Failure	401		{object}	errorResponse
+// @Failure	409		{object}	errorResponse
 // @Failure	500		{object}	errorResponse
 // @Router		/v1/vms/{id}/backup-bookmarks [delete]
 func (s *Server) pruneVirtualMachineBackupBookmarks(c *echo.Context) error {
