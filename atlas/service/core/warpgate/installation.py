@@ -1,52 +1,16 @@
 from __future__ import annotations
 
-import subprocess
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import frappe
 
-from atlas.atlas.core.dns_providers import DnsRecord
-from atlas.metal_server.core.atlas_peer import write_private_file
 from atlas.service.core.warpgate.client import WarpgateClient, WarpgateError
 
 if TYPE_CHECKING:
 	from atlas.atlas.doctype.atlas_settings.atlas_settings import AtlasSettings
 
-# Only install-warpgate.py writes it, in the Atlas VM.
-NGINX_CONFIG = Path("/etc/nginx/conf.d/warpgate.conf")
 EXPIRY_WARNING = timedelta(days=30)
-
-
-def is_warpgate_ui_installed() -> bool:
-	return NGINX_CONFIG.exists()
-
-
-def publish_warpgate_ui(settings: AtlasSettings) -> None:
-	"""Point warpgate.<wildcard> at the Atlas site and serve the UI with the region certificate."""
-	if not settings.warpgate_url or not is_warpgate_ui_installed():
-		return
-
-	settings.dns_provider_controller.upsert_records(
-		[DnsRecord(f"warpgate.{settings.wildcard_domain}", "CNAME", [frappe.local.site])]
-	)
-	install_warpgate_certificate(settings)
-
-
-def install_warpgate_certificate(settings: AtlasSettings) -> None:
-	"""Write the wildcard certificate where the nginx server reads it, and reload nginx."""
-	certificate = settings.get_password("wildcard_tls_certificate", raise_exception=False)
-	key = settings.get_password("wildcard_tls_private_key", raise_exception=False)
-	if not certificate or not key or not is_warpgate_ui_installed():
-		return
-
-	directory = Path(frappe.get_site_path("private", "warpgate"))
-	write_private_file(directory / "tls.crt", certificate)
-	write_private_file(directory / "tls.key", key)
-	# Pilot grants the bench user these two commands for its own sites.
-	for command in (["nginx", "-t"], ["systemctl", "reload", "nginx"]):
-		subprocess.run(["sudo", "-n", *command], check=True, capture_output=True, timeout=60)  # nosemgrep
 
 
 class WarpgateTokenManager:
