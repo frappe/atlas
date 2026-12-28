@@ -435,12 +435,18 @@
         "description": "A single-use console token.",
         "examples": [
           {
-            "expires_in": 60,
+            "console_url": "https://atlas-console.region-1.example.com/#console-token",
+            "expires_in": 30,
             "mode": "tty",
             "token": "console-token"
           }
         ],
         "properties": {
+          "console_url": {
+            "description": "Console page with the token in its fragment.",
+            "title": "Console Url",
+            "type": "string"
+          },
           "expires_in": {
             "description": "Seconds until the token expires.",
             "minimum": 0,
@@ -465,7 +471,8 @@
         "required": [
           "token",
           "mode",
-          "expires_in"
+          "expires_in",
+          "console_url"
         ],
         "title": "ConsoleTokenResponse",
         "type": "object"
@@ -8454,7 +8461,7 @@
     },
     "/api/atlas/virtual-machines/{virtual_machine_id}/actions/console-token": {
       "post": {
-        "description": "Returns a single-use token for the Atlas realtime TTY or SSH console. The token expires after 30 seconds.",
+        "description": "Returns a single-use token for the TTY or SSH console, and the URL that opens it in a browser. The token expires after 30 seconds.",
         "operationId": "create_virtual_machine_console_token",
         "parameters": [
           {

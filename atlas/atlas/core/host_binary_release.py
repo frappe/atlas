@@ -16,7 +16,7 @@ import urllib.request
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-# metal/go.mod and services/wg-mesh/cli/go.mod need 1.26.12.
+# metal/go.mod, services/wg-mesh/cli/go.mod and services/atlas-console/go.mod need 1.26.12.
 GO_VERSION = "1.26.12"
 REPOSITORY_PATH = Path(__file__).parents[3]
 RELEASES_URL = "https://api.github.com/repos/frappe/atlas/releases?per_page=20"
