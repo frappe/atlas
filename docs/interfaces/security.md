@@ -13,7 +13,7 @@ Each control interface checks caller identity. Guests are outside the control bo
 | Central, Atlas, or Cargo | Proxy control API | Bearer password or issuer-bound token with route scopes and optional name constraints. |
 | Atlas | Cargo API | Token for the regional Cargo audience. Cargo's validator is outside this repository. |
 | Proxy peer | Internal cluster API | Regional cluster password. |
-| Browser | Atlas realtime bridge | Short-lived, single-use console token. |
+| Browser | Atlas realtime bridge or [atlas-console](../compute/public-console.md) | Short-lived, single-use console token. |
 
 ### Atlas and proxy tokens
 

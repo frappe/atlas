@@ -441,6 +441,19 @@
           }
         ],
         "properties": {
+          "console_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Page of the public console with the token in its fragment. Null when the region has no public console.",
+            "title": "Console Url"
+          },
           "expires_in": {
             "description": "Seconds until the token expires.",
             "minimum": 0,
@@ -8454,7 +8467,7 @@
     },
     "/api/atlas/virtual-machines/{virtual_machine_id}/actions/console-token": {
       "post": {
-        "description": "Returns a single-use token for the Atlas realtime TTY or SSH console. The token expires after 30 seconds.",
+        "description": "Returns a single-use token for the TTY or SSH console. The token expires after 30 seconds. When the region has a public console, `console_url` opens it in a browser. Otherwise, use the token with the Atlas realtime server.",
         "operationId": "create_virtual_machine_console_token",
         "parameters": [
           {

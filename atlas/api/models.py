@@ -1542,6 +1542,10 @@ class ConsoleTokenResponse(BaseModel):
 	token: str = Field(description="Single-use console token.")
 	mode: Literal["tty", "ssh"] = Field(description="Console protocol opened by the token.")
 	expires_in: int = Field(ge=0, description="Seconds until the token expires.")
+	console_url: str | None = Field(
+		default=None,
+		description="Page of the public console with the token in its fragment. Null when the region has no public console.",
+	)
 
 
 class HostResponse(BaseModel):

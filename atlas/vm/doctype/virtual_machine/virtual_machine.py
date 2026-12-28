@@ -477,7 +477,11 @@ class VirtualMachine(MetalRecordDocument, Document):
 		from atlas.vm.core.console_token import issue_console_token
 
 		connection = VirtualMachineService(self).get_console_connection(mode)
-		return {"token": issue_console_token(connection)}
+		token = issue_console_token(connection)
+		response = {"token": token}
+		if frappe.conf.atlas_console_url:
+			response["console_url"] = f"{frappe.conf.atlas_console_url}/#{token}"
+		return response
 
 
 @frappe.whitelist(methods=["POST"])
