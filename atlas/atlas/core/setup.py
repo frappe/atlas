@@ -10,10 +10,11 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, get_datetime, now_datetime
 
+from atlas.atlas.core.tls.nginx import publish_nginx_servers
 from atlas.atlas.doctype.atlas_settings.atlas_settings import WILDCARD_TLS_RENEWAL_WINDOW_DAYS
 from atlas.auth.jwks import sync_central_jwks
 from atlas.metal_server.core.catalog_sync import CatalogSynchronizer
-from atlas.service.core.warpgate.installation import WarpgateTokenManager, publish_warpgate_ui
+from atlas.service.core.warpgate.installation import WarpgateTokenManager
 
 # The setup input carries the fields of the selected server provider only.
 PROVIDER_FIELDS: Mapping[str, tuple[str, ...]] = MappingProxyType(
@@ -226,7 +227,7 @@ class AtlasSetup:
 		self._sync_catalogs()
 		self._sync_central_keys()
 		self._issue_wildcard_certificate()
-		publish_warpgate_ui(self.settings)
+		publish_nginx_servers(self.settings)
 		self._validate_result()
 		# A site command has no request transaction. Keep the completed reconciliation.
 		frappe.db.commit()  # nosemgrep
