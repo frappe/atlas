@@ -93,9 +93,17 @@ class HostAccess:
 	def ensure_user(self, email: str) -> str:
 		"""Register the user for Central sign-in. Each step repairs a registration that stopped halfway."""
 		user = self.client.find_user(email) or self.client.create_user(email)
-		policy = self.client.get_user(user["id"]).get("credential_policy") or {}
+		user = self.client.get_user(user["id"])
+		changes = {}
+		policy = user.get("credential_policy") or {}
 		if {protocol: policy.get(protocol) for protocol in USER_CREDENTIAL_POLICY} != USER_CREDENTIAL_POLICY:
-			self.client.set_credential_policy(user, USER_CREDENTIAL_POLICY)
+			changes["credential_policy"] = USER_CREDENTIAL_POLICY
+		allowed_networks = frappe.conf.get("warpgate_allowed_networks")
+		if allowed_networks and user.get("allowed_ip_ranges") != allowed_networks:
+			changes["allowed_ip_ranges"] = allowed_networks
+		if changes:
+			self.client.update_user({**user, **changes})
+
 		credentials = self.client.list_sso_credentials(user["id"])
 		if not any(item["provider"] == SSO_PROVIDER and item["email"] == email for item in credentials):
 			self.client.add_sso_credential(user["id"], SSO_PROVIDER, email)
