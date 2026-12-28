@@ -3,6 +3,9 @@ name: Linters
 on:
   pull_request:
   workflow_dispatch:
+  # A new vulnerability can appear in a dependency without a change here.
+  schedule:
+    - cron: '0 3 * * *'
 
 permissions:
   contents: read
@@ -76,7 +79,7 @@ jobs:
         with:
           go-version-file: metal/go.mod
 
-      # govulncheck reads the call graph, so both modules must build first.
+      # govulncheck reads the call graph, so each module must build first.
       - name: Build the generated sources
         run: |
           sudo apt-get update && sudo apt-get install --yes clang libbpf-dev
@@ -86,7 +89,7 @@ jobs:
       - name: Install and run govulncheck
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@latest
-          for module in metal services/wg-mesh/cli; do
+          for module in metal services/wg-mesh/cli services/atlas-console; do
             echo "==> $module"
             govulncheck -C "$module" ./...
           done

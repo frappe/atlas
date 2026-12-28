@@ -141,7 +141,7 @@ class TestAtlasSetup(UnitTestCase):
 		setup = MagicMock(spec=AtlasSetup)
 		setup.settings = MagicMock()
 		with (
-			patch("atlas.atlas.core.setup.publish_warpgate_ui"),
+			patch("atlas.atlas.core.setup.publish_nginx_servers"),
 			patch("atlas.atlas.core.setup.WarpgateTokenManager") as token_manager,
 			patch("atlas.atlas.core.setup.frappe.db.commit", side_effect=RuntimeError("commit failed")),
 		):

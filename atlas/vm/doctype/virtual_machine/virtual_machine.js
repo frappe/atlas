@@ -261,16 +261,18 @@ function openConsole(frm, mode) {
 		args: { mode },
 		freeze: true,
 		freeze_message: __("Opening console..."),
+		// Show the error message in this tab.
+		error: () => consoleTab && consoleTab.close(),
 	}).then((response) => {
-		const token = response.message && response.message.token;
-		if (!token) {
+		const url = response.message && response.message.console_url;
+		if (!url) {
 			if (consoleTab) consoleTab.close();
 			frappe.msgprint(__("Could not open the console."));
 			return;
 		}
-		// Keep the token in the fragment.
-		const url = "/vm_console#token=" + encodeURIComponent(token);
 		if (consoleTab) {
+			// The console page must not reach this Desk tab.
+			consoleTab.opener = null;
 			consoleTab.location = url;
 		} else {
 			window.open(url, "_blank");

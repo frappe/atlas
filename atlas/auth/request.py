@@ -28,7 +28,7 @@ FLOW_CALLBACK_PATH = "/api/method/frappe.flow.daemon.callback.callback"
 GUEST_PATHS = frozenset(
 	{"/login", "/api/method/login", "/api/method/logout", "/api/method/ping", FLOW_CALLBACK_PATH}
 )
-PUBLIC_ATLAS_PATHS = frozenset({"/api/atlas/jwks.json", "/vm_console"})
+PUBLIC_ATLAS_PATHS = frozenset({"/api/atlas/jwks.json"})
 GUEST_PATH_PREFIXES = ("/assets/", "/files/")
 
 

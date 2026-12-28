@@ -24,11 +24,13 @@ class ConsoleTokenResponse:
     """ A single-use console token.
 
         Attributes:
+            console_url (str): Console page with the token in its fragment.
             expires_in (int): Seconds until the token expires.
             mode (ConsoleTokenResponseMode): Console protocol opened by the token.
             token (str): Single-use console token.
      """
 
+    console_url: str
     expires_in: int
     mode: ConsoleTokenResponseMode
     token: str
@@ -39,6 +41,8 @@ class ConsoleTokenResponse:
 
 
     def to_dict(self) -> dict[str, Any]:
+        console_url = self.console_url
+
         expires_in = self.expires_in
 
         mode = self.mode.value
@@ -49,6 +53,7 @@ class ConsoleTokenResponse:
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({
+            "console_url": console_url,
             "expires_in": expires_in,
             "mode": mode,
             "token": token,
@@ -61,6 +66,8 @@ class ConsoleTokenResponse:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
+        console_url = d.pop("console_url")
+
         expires_in = d.pop("expires_in")
 
         mode = ConsoleTokenResponseMode(d.pop("mode"))
@@ -71,6 +78,7 @@ class ConsoleTokenResponse:
         token = d.pop("token")
 
         console_token_response = cls(
+            console_url=console_url,
             expires_in=expires_in,
             mode=mode,
             token=token,
