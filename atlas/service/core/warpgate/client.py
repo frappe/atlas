@@ -133,15 +133,6 @@ class WarpgateClient:
 	def list_api_tokens(self) -> list[dict]:
 		return self._request("GET", "/api-tokens", api_path=PROFILE_API_PATH)
 
-	def create_api_token(self, expires_at: datetime) -> dict:
-		"""Return a new token of the atlas user. The response holds its secret once."""
-		return self._request(
-			"POST",
-			"/api-tokens",
-			api_path=PROFILE_API_PATH,
-			json={"label": "atlas", "expiry": expires_at.isoformat()},
-		)
-
 	def delete_api_token(self, token_id: str) -> None:
 		self._request("DELETE", f"/api-tokens/{token_id}", api_path=PROFILE_API_PATH)
 
