@@ -31,11 +31,6 @@ class ConsoleConnection:
 			raise ValueError("Console connection has an invalid WebSocket URL")
 		return cls(url=url)
 
-	@classmethod
-	def from_json(cls, value: str | bytes) -> ConsoleConnection:
-		"""Decode and validate one stored console connection."""
-		return cls.from_value(json.loads(value))
-
 	@staticmethod
 	def is_websocket_url(value: str) -> bool:
 		"""Return whether a URL identifies a WebSocket server."""
@@ -50,11 +45,6 @@ class ConsoleConnection:
 def console_token_key(site: str, token: str) -> str:
 	"""Return the Redis key for one site and token."""
 	return f"atlas:console:token:{site}:{token}"
-
-
-def is_valid_console_token(value: object) -> bool:
-	"""Return whether a value has the generated console token format."""
-	return isinstance(value, str) and len(value) == CONSOLE_TOKEN_LENGTH and value.isalnum()
 
 
 def issue_console_token(connection: dict[str, Any]) -> str:

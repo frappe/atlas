@@ -37,6 +37,8 @@ In Atlas mode, setup creates the Atlas WireGuard peer and its systemd timer. See
 
 Add an `[atlas.warpgate]` table with `issuer_url`, `client_id`, and `client_secret` to run Warpgate in the VM. People then reach hosts with `ssh -p 2223 <email>:<host title>@warpgate.<wildcard>`. See [People access through Warpgate](../../docs/region/host-access.md#people-access-through-warpgate).
 
+Setup also installs the [public VM console](../../docs/compute/public-console.md) at `atlas-console.<wildcard>`.
+
 Gateway mode runs a development WireGuard gateway instead of Atlas. Deploy it with `pilot --site SITE deploy-dev-gateway <metal-server-id>`. See [development gateway setup](../../docs/region/host-access.md#development-gateway).
 
 In Atlas mode, setup creates the server provider network resources and the Route53 records. It also gets the provider catalogs and a wildcard certificate. Each `[[image]]` table creates one system image in site-file storage. Without an `[[image]]` table, setup builds Ubuntu 24.04 and 26.04. Cargo's telemetry server needs 26.04. Cargo configures object storage later.

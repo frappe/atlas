@@ -419,7 +419,7 @@ def create_virtual_machine_console_token(
 ) -> ConsoleTokenResponse:
 	"""Create console token.
 
-	Returns a single-use token for the Atlas realtime TTY or SSH console. The token expires after 30 seconds.
+	Returns a single-use token for the TTY or SSH console, and the URL that opens it in a browser. The token expires after 30 seconds.
 	"""
 	virtual_machine = get_owned_virtual_machine(virtual_machine_id)
 	connection = virtual_machine.get_console_token(payload.mode)
@@ -427,6 +427,7 @@ def create_virtual_machine_console_token(
 		token=connection["token"],
 		mode=payload.mode,
 		expires_in=CONSOLE_TOKEN_TTL_SECONDS,
+		console_url=connection["console_url"],
 	)
 
 

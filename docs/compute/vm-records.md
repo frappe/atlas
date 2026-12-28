@@ -47,7 +47,7 @@ Metal checks the complete MMDS document before it saves a create, network, SSH k
 
 ## Open the console
 
-VM read access permits a console request. [Open a VM console](console.md) explains the token, realtime bridge, and two guest modes.
+VM read access permits a console request. [Open a VM console](console.md) explains the token, the connection, and two guest modes.
 
 ## Limits and recovery
 

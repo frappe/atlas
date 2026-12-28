@@ -124,7 +124,7 @@ def is_published(binary: HostBinary, digest: str) -> bool:
 def toolchain_path() -> Path:
 	"""Return the bench directory that holds the downloaded Go toolchain.
 
-	Image builds compile the guest agent before they connect to a site.
+	Image builds compile the guest agent, and setup compiles atlas-console, without a site.
 	"""
 	return Path(get_bench_path(), "toolchain")
 
@@ -217,6 +217,13 @@ def build_guest_agent(architecture: str) -> Path:
 	module_path = REPOSITORY_PATH / "metal"
 	run_make(module_path, ["guest-agent"])
 	return module_path / "dist" / f"atlas-guest-agent-linux-{architecture}"
+
+
+def build_console() -> Path:
+	"""Build atlas-console and its bridge, and return the directory that holds both."""
+	module_path = REPOSITORY_PATH / "services" / "atlas-console"
+	run_make(module_path, ["build"])
+	return module_path / "dist"
 
 
 def run_make(module_path: Path, arguments: list[str]) -> None:
