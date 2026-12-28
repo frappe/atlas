@@ -47,6 +47,7 @@ repos:
                 atlas/templates/includes/.*|
                 atlas/public/js/lib/.*|
                 atlas/public/vendor/.*|
+                services/atlas-console/internal/public/web/xterm.*|
                 atlas/www/.*
             )$
 
@@ -66,7 +67,8 @@ repos:
                 .*boilerplate.*|
                 atlas/templates/includes/.*|
                 atlas/public/js/lib/.*|
-                atlas/public/vendor/.*
+                atlas/public/vendor/.*|
+                services/atlas-console/internal/public/web/xterm.*
             )$
 
 ci:

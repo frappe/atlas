@@ -1,0 +1,15 @@
+html, body { margin: 0; height: 100%; background: #1e1e1e; overflow: hidden; }
+#console { position: fixed; inset: 0; }
+#console .terminal { height: 100%; }
+
+#ended, #copied { color: #e6e6e6; font: 16px/1.6 system-ui, sans-serif; }
+#ended {
+	position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
+	padding: 24px; text-align: center; background: rgba(20, 20, 20, 0.88);
+}
+#ended[hidden] { display: none; }
+#copied {
+	position: fixed; left: 50%; bottom: 24px; z-index: 11; transform: translateX(-50%); padding: 6px 14px;
+	border-radius: 8px; background: #3a3a3a; font-size: 13px; opacity: 0; transition: opacity 0.15s; pointer-events: none;
+}
+#copied.visible { opacity: 1; }

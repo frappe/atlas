@@ -58,5 +58,6 @@ Tests sit next to the code as `*_test.go`. Host integration tests need a Linux h
 | WG Mesh | [Network design](../networking/index.md), [development](wg-mesh.md) | [WG Mesh](../../services/wg-mesh/SPEC.md) | [BPF rules](../../services/wg-mesh/bpf/vm.h), [CLI](../../services/wg-mesh/cli/) |
 | HTTP proxy | [HTTP proxy](../networking/http-proxy/index.md) | [HTTP proxy](../../services/http-proxy/SPEC.md) | [Control daemon](../../services/http-proxy/control/proxy_control/), [OpenResty](../../services/http-proxy/nginx/) |
 | IPv6 router | [IPv6 router](../networking/ipv6-router.md) | [IPv6 router](../../services/ipv6-router/SPEC.md) | [BPF rules](../../services/ipv6-router/bpf/) |
+| Public VM console | [Public console](../compute/public-console.md) | [atlas-console](../../services/atlas-console/SPEC.md) | [Public server](../../services/atlas-console/internal/public/), [bridge](../../services/atlas-console/internal/bridge/), [installer](../../scripts/install-atlas-console.py) |
 
 The [repository map](../../SPEC.md) lists every component and its CI job.
