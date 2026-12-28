@@ -16,8 +16,7 @@ if TYPE_CHECKING:
 
 # Only install-warpgate.py writes it, in the Atlas VM.
 NGINX_CONFIG = Path("/etc/nginx/conf.d/warpgate.conf")
-TOKEN_LIFETIME = timedelta(days=365)
-RENEWAL_WINDOW = timedelta(days=30)
+EXPIRY_WARNING = timedelta(days=30)
 
 
 def is_warpgate_ui_installed() -> bool:
@@ -51,12 +50,16 @@ def install_warpgate_certificate(settings: AtlasSettings) -> None:
 
 
 class WarpgateTokenManager:
-	"""Keep one working Atlas token in Warpgate and in Atlas Settings. An expired token needs a setup rerun."""
+	"""Keep one working Atlas token in Warpgate and in Atlas Settings.
+
+	Warpgate lets no API token create another one, so only a setup run can issue a new token.
+	"""
 
 	def __init__(self, settings: AtlasSettings | None = None) -> None:
 		self.settings = settings or frappe.get_single("Atlas Settings")
 
-	def renew(self) -> None:
+	def check(self) -> None:
+		"""Fail when the stored token does not work or expires soon, so an operator runs setup in time."""
 		client = WarpgateClient.from_settings(self.settings)
 		if client is None:
 			return
@@ -70,18 +73,15 @@ class WarpgateTokenManager:
 		if self.settings.warpgate_api_token_id not in tokens:
 			raise WarpgateError("Warpgate API Token ID does not match a token. Run atlas-vm setup again.")
 
-		now = datetime.now(UTC)
-		expiry = datetime.fromisoformat(tokens[self.settings.warpgate_api_token_id]["expiry"])
-		if expiry <= now + RENEWAL_WINDOW:
-			created = client.create_api_token(now + TOKEN_LIFETIME)
-			self.settings.warpgate_api_token = created["secret"]
-			self.settings.warpgate_api_token_id = created["token"]["id"]
-			self.settings.save(ignore_permissions=True)
-			frappe.db.commit()  # nosemgrep
 		self.delete_other_tokens()
+		expiry = datetime.fromisoformat(tokens[self.settings.warpgate_api_token_id]["expiry"])
+		if expiry <= datetime.now(UTC) + EXPIRY_WARNING:
+			raise WarpgateError(
+				f"The Atlas Warpgate token expires on {expiry:%Y-%m-%d}. Run atlas-vm setup again to issue a new one."
+			)
 
 	def delete_other_tokens(self) -> None:
-		"""Delete every atlas token except the stored one, such as one a stopped renewal left."""
+		"""Delete every atlas token except the stored one, such as one a stopped setup left."""
 		client = WarpgateClient.from_settings(self.settings)
 		if client is None:
 			return
@@ -95,6 +95,6 @@ class WarpgateTokenManager:
 				client.delete_api_token(token["id"])
 
 
-def renew_warpgate_token() -> None:
+def check_warpgate_token() -> None:
 	"""Scheduler entry point."""
-	WarpgateTokenManager().renew()
+	WarpgateTokenManager().check()
