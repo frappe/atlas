@@ -87,6 +87,8 @@ The VM hook replaces the first packet with a neighbor solicitation on the privat
 
 `configure` sets `proxy_delay` to `0` on the uplink. Otherwise Linux delays a proxied answer by up to 0.8 seconds, and the mesh drops packets until the answer arrives.
 
+`configure` also sets `proxy_ndp` to `1` on the uplink and writes `/etc/systemd/network/10-netplan-<uplink>.network.d/20-atlas-proxy-ndp.conf`. Without this file, `systemd-networkd` sets `proxy_ndp` back to `0` when it restarts, such as after an Ubuntu update, and the host stops answering lookups for its VMs. The file has an effect only on a host that configures the uplink with netplan and `systemd-networkd`.
+
 The [Linux IPv6 sysctl reference](https://docs.kernel.org/networking/ip-sysctl.html) explains `proxy_ndp` and other host-side NDP settings.
 
 Some underlays cannot carry multicast. In unicast mode, the uplink egress hook wraps each NDP packet in IPv4 protocol 41 and sends one copy to each peer. The receiving uplink hook checks the peer address and removes the IPv4 header.
