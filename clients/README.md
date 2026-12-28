@@ -28,9 +28,9 @@ with client as client:
         x_tenant_id=12,
     )
 
-print(f"{BASE_URL}/vm_console#token={console.token}")
+print(console.console_url)
 ```
 
 `console.mode` is `tty` for the serial console and `ssh` for the SSH console. `console.expires_in` is the lifetime in seconds.
 
-Open the printed URL in a browser. The page connects to the Atlas realtime service and sends the token one time. A second use of the token fails, because the realtime service deletes the token when it opens the session.
+Open the printed URL in a browser. The page sends the token one time. A second use fails, because `atlas-console` deletes the token when it opens the session.

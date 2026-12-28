@@ -13,7 +13,7 @@ Each control interface checks caller identity. Guests are outside the control bo
 | Central, Atlas, or Cargo | Proxy control API | Bearer password or issuer-bound token with route scopes and optional name constraints. |
 | Atlas | Cargo API | Token for the regional Cargo audience. Cargo's validator is outside this repository. |
 | Proxy peer | Internal cluster API | Regional cluster password. |
-| Browser | Atlas realtime bridge or [atlas-console](../compute/public-console.md) | Short-lived, single-use console token. |
+| Browser | [atlas-console](../compute/public-console.md) | Short-lived, single-use console token. |
 
 ### Atlas and proxy tokens
 
@@ -70,7 +70,7 @@ Treat guest user data, metadata, and packets as untrusted input.
 
 Atlas stores regional keys and provider credentials in Frappe Password fields. It writes Metal client credentials to private site files for TLS connections. Node and proxy credentials go to their host configurations.
 
-A console connection uses a one-use Redis token. [Console access](../compute/console.md) explains its lifetime, permission check, and bridge.
+A console connection uses a one-use Redis token. [Console access](../compute/console.md) explains its lifetime, permission check, and connection.
 
 ## Rules for a change
 
@@ -98,7 +98,7 @@ A console connection uses a one-use Redis token. [Console access](../compute/con
 - [Atlas Metal certificates](../../atlas/atlas/core/tls/metal.py) owns regional issuance and private client files.
 - [Service authentication](../../services/control-cluster/atlas_control/auth.py) owns route API credentials. The proxy defines its scopes in [main.py](../../services/http-proxy/control/proxy_control/main.py).
 - [Mesh tenant checks](../../services/wg-mesh/bpf/maps.h) own private packet isolation.
-- [Console token](../../atlas/vm/core/console_token.py) and [realtime bridge](../../atlas/realtime/handlers.py) own browser console access.
-- [Atlas identity tests](../../atlas/auth/test_identity.py), [Metal TLS tests](../../metal/cmd/metald/tls_test.go), and [console tests](../../atlas/realtime/test_handlers.py) show the intended access boundaries.
+- [Console token](../../atlas/vm/core/console_token.py) and [atlas-console](../../services/atlas-console/SPEC.md) own browser console access.
+- [Atlas identity tests](../../atlas/auth/test_identity.py), [Metal TLS tests](../../metal/cmd/metald/tls_test.go), and [console tests](../../services/atlas-console/internal/public/console_test.go) show the intended access boundaries.
 
 :::

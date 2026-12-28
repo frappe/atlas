@@ -1536,16 +1536,22 @@ class ConsoleTokenResponse(BaseModel):
 	"""A single-use console token."""
 
 	model_config = ConfigDict(
-		json_schema_extra={"examples": [{"token": "console-token", "mode": "tty", "expires_in": 60}]}
+		json_schema_extra={
+			"examples": [
+				{
+					"token": "console-token",
+					"mode": "tty",
+					"expires_in": 30,
+					"console_url": "https://atlas-console.region-1.example.com/#console-token",
+				}
+			]
+		}
 	)
 
 	token: str = Field(description="Single-use console token.")
 	mode: Literal["tty", "ssh"] = Field(description="Console protocol opened by the token.")
 	expires_in: int = Field(ge=0, description="Seconds until the token expires.")
-	console_url: str | None = Field(
-		default=None,
-		description="Page of the public console with the token in its fragment. Null when the region has no public console.",
-	)
+	console_url: str = Field(description="Console page with the token in its fragment.")
 
 
 class HostResponse(BaseModel):
