@@ -121,6 +121,10 @@ class Configuration:
 		return self.bench_path / "apps/atlas/atlas/vm/scripts/build_ubuntu_server_image.sh"
 
 	@property
+	def console_domain(self) -> str:
+		return f"atlas-console.{self.atlas_setup_values['wildcard_domain']}"
+
+	@property
 	def fleet_private_key_path(self) -> Path:
 		return Path(f"/home/{self.bench_user}/.ssh/id_ed25519")
 
@@ -397,9 +401,27 @@ class Setup:
 		)
 		return json.loads(result.stdout)
 
+	def install_console(self) -> None:
+		configuration = self.configuration
+		step("stage 12: atlas-console")
+		self.pilot(f"frappe --site {configuration.site} build-atlas-console")
+		app_path = configuration.bench_path / "apps/atlas"
+		run(
+			[
+				"python3",
+				str(app_path / "scripts/install-atlas-console.py"),
+				"--site-path",
+				str(configuration.bench_path / "sites" / configuration.site),
+				"--build",
+				str(app_path / "services/atlas-console/dist"),
+				"--domain",
+				configuration.console_domain,
+			]
+		)
+
 	def configure_atlas(self, warpgate_values: dict[str, str]) -> None:
 		configuration = self.configuration
-		step(f"stage 12: configure Atlas on {configuration.site}")
+		step(f"stage 13: configure Atlas on {configuration.site}")
 		private_key = configuration.fleet_private_key_path
 		if not private_key.exists():
 			if private_key.with_suffix(".pub").exists():
@@ -414,10 +436,14 @@ class Setup:
 			f"frappe --site {configuration.site} configure-atlas",
 			input_text=json.dumps(values),
 		)
+		# configure-atlas creates the DNS record and the certificate of this name.
+		self.pilot(
+			f"frappe --site {configuration.site} set-config atlas_console_url https://{configuration.console_domain}"
+		)
 
 	def configure_wireguard(self) -> None:
 		configuration = self.configuration
-		step("stage 13: Atlas WireGuard peer")
+		step("stage 14: Atlas WireGuard peer")
 		site = configuration.site
 		self.pilot(f"frappe --site {site} configure-atlas-wireguard")
 		run(
@@ -429,7 +455,7 @@ class Setup:
 
 	def grant_image_builder_sudo(self) -> None:
 		# The image builder runs its root file system build through sudo on every build.
-		step("stage 14: sudo grant for the image builder")
+		step("stage 15: sudo grant for the image builder")
 		builders = (
 			self.configuration.image_builder_path,
 			self.configuration.image_builder_path.with_name("build_ubuntu_rescue_image.sh"),
@@ -444,7 +470,7 @@ class Setup:
 	def build_images(self) -> None:
 		# Bootstrap has no object storage credentials yet, so every image is a site file.
 		configuration = self.configuration
-		step(f"stage 15: guest images ({len(configuration.images)})")
+		step(f"stage 16: guest images ({len(configuration.images)})")
 		for version, architecture, minimal in configuration.images:
 			step(f"image {version} {architecture} {'minimal' if minimal else 'server'}")
 			arguments = (
@@ -470,7 +496,9 @@ class Setup:
 			is_update = self.get_atlas()
 			self.setup_production()
 			self.install_atlas(is_update)
-			self.configure_atlas(self.install_warpgate())
+			warpgate_values = self.install_warpgate()
+			self.install_console()
+			self.configure_atlas(warpgate_values)
 			self.configure_wireguard()
 		finally:
 			Path(self.setup_grant).unlink(missing_ok=True)

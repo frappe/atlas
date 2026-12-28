@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 NGINX_DIRECTORY = Path("/etc/nginx/conf.d")
 # scripts/install-<name>.py writes <name>.conf in the Atlas VM. It serves <name>.<wildcard domain>
 # with the certificate in private/<name> of the site.
-NGINX_SERVERS = ("warpgate",)
+NGINX_SERVERS = ("warpgate", "atlas-console")
 
 
 def publish_nginx_servers(settings: AtlasSettings) -> None:

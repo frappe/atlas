@@ -11,7 +11,12 @@ from frappe.commands import get_site, pass_context
 from frappe.exceptions import SiteNotSpecifiedError
 from frappe.utils.bench_helper import CliCtxObj
 
-from atlas.atlas.core.host_binaries import find_host_binary, is_published, publish_host_binary
+from atlas.atlas.core.host_binaries import (
+	build_console,
+	find_host_binary,
+	is_published,
+	publish_host_binary,
+)
 from atlas.atlas.core.host_binary_release import GitHubReleases, HostBinary, source_digest
 from atlas.atlas.core.setup import AtlasSetup, AtlasSetupConfiguration
 from atlas.atlas.doctype.atlas_instance.atlas_instance import get_live_instance
@@ -92,6 +97,12 @@ def build_and_publish(context: CliCtxObj, binary: HostBinary) -> None:
 			click.echo(f"Published {binary.label} as File {file_name} on {site}")
 		finally:
 			frappe.destroy()
+
+
+@click.command("build-atlas-console")
+def build_atlas_console() -> None:
+	"""Build atlas-console and its bridge for the Atlas VM."""
+	click.echo(f"Built atlas-console in {build_console()}")
 
 
 @click.command("build-service-packages")
@@ -383,6 +394,7 @@ commands = [
 	configure_atlas,
 	build_metald,
 	build_wg_mesh,
+	build_atlas_console,
 	build_service_packages,
 	build_base_image_command,
 	build_ubuntu_rescue_image_command,
