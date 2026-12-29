@@ -23,7 +23,7 @@ from atlas.atlas.core.telemetry.datum import (
 
 # A record gets its time before its transaction commits, so the newest records are left for the next run.
 COMMIT_DELAY = timedelta(seconds=30)
-MAXIMUM_PERIOD = timedelta(hours=1)
+MAXIMUM_PERIOD = timedelta(minutes=10)
 
 # '<address> [<time>] "<method> <path>" <status> ...', the access log format of Pilot. The path has no query.
 ACCESS_LINE = re.compile(r'^(\S+) \[([^\]]+)\] "(\S+) (.*?)" (\d{3}) ')
@@ -50,7 +50,9 @@ def publish_security_events() -> None:
 def send_new_security_events(url: str) -> None:
 	"""Send the events after the cursor and move it when Datum accepts them."""
 	now = now_datetime()
-	start = get_datetime(frappe.cache.get_value(SECURITY_EVENTS_CURSOR_KEY) or now - timedelta(minutes=5))
+	start = get_datetime(
+		frappe.cache.get_value(SECURITY_EVENTS_CURSOR_KEY, generator=lambda: str(now - timedelta(minutes=5)))
+	)
 	end = min(now - COMMIT_DELAY, start + MAXIMUM_PERIOD)
 	if end <= start:
 		return
@@ -101,7 +103,9 @@ def get_access_events(start: datetime, end: datetime) -> Iterator[dict]:
 	)
 	for doctype in doctypes:
 		for row in get_rows(doctype, [], start, end):
-			yield to_log_line("record_created", row, row.owner, target=f"{doctype} {row.name}")
+			target = f"{doctype} {row.name}"
+			row.name = f"{target}:{row.at}"
+			yield to_log_line("record_created", row, row.owner, target=target)
 
 	yield from get_changed_records(doctypes, start, end)
 

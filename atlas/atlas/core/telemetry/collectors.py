@@ -361,8 +361,7 @@ class AtlasGauges:
 		self.add("atlas_warpgate_sync_age_seconds", (self.now - get_datetime(synced_at)).total_seconds())
 
 	def add_security_events(self) -> None:
-		"""Report the time since the last security events that Datum accepted. Without a position, the job starts
-		5 minutes back, and the age counts from there, so a job that never works still alerts."""
+		"""Report the age of the last events that Datum accepted. It also grows when the job never ran."""
 		sent_until = frappe.cache.get_value(
 			SECURITY_EVENTS_CURSOR_KEY, generator=lambda: str(self.now - timedelta(minutes=5))
 		)

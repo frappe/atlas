@@ -81,6 +81,22 @@ class TestRecordEvents(IntegrationTestCase):
 
 		self.assertIn("Role Telemetry new test", self.get_events("record_created"))
 
+	def test_records_of_two_doctypes_with_one_name_are_two_events(self) -> None:
+		frappe.get_doc(doctype="Role", role_name="Telemetry same name").insert()
+		frappe.get_doc(
+			doctype="Server Script",
+			name="Telemetry same name",
+			script_type="API",
+			api_method="telemetry_same_name",
+			script="pass",
+		).insert()
+
+		created = self.get_events("record_created").values()
+		names = {
+			line["attributes"]["event"] for line in created if "same name" in line["attributes"]["target"]
+		}
+		self.assertEqual(len(names), 2)
+
 	def test_a_task_that_ended_is_sent_with_its_result(self) -> None:
 		task = frappe.get_doc(
 			doctype="SSH Task", target_type="Metal Server", target="host-1", status="Pending", script="true"
@@ -172,6 +188,19 @@ class TestCursor(IntegrationTestCase):
 		targets = [line["attributes"].get("target") for lines in sent for line in lines]
 		self.assertEqual(targets.count("Role Telemetry cursor test"), 1)
 
+	def test_a_failed_first_push_keeps_its_period(self) -> None:
+		frappe.cache.delete_value(SECURITY_EVENTS_CURSOR_KEY)
+
+		with (
+			patch.object(security_events, "issue_datum_token", return_value="token"),
+			patch.object(security_events, "get_record_events", return_value=[{}]),
+			patch.object(security_events, "send_log_lines", side_effect=requests.ConnectionError),
+		):
+			send_new_security_events("https://datum.example")
+
+		self.assertAlmostEqual(self.get_age(), 5 * 60, delta=5)
+		self.assertIsNotNone(frappe.cache.get_value(SECURITY_EVENTS_CURSOR_KEY))
+
 	def test_the_age_grows_until_datum_accepts_the_events(self) -> None:
 		frappe.cache.set_value(SECURITY_EVENTS_CURSOR_KEY, str(now_datetime() - timedelta(minutes=20)))
 
@@ -184,7 +213,7 @@ class TestCursor(IntegrationTestCase):
 			self.assertAlmostEqual(self.get_age(), 20 * 60, delta=5)
 			send.side_effect = None
 			send_new_security_events("https://datum.example")
-			self.assertAlmostEqual(self.get_age(), 30, delta=5)
+			self.assertAlmostEqual(self.get_age(), 10 * 60, delta=5)
 
 	def test_a_job_that_never_ran_has_an_age(self) -> None:
 		frappe.cache.delete_value(SECURITY_EVENTS_CURSOR_KEY)
