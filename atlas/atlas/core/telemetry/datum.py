@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import frappe
 import requests
+from frappe.utils import get_system_timezone
 
 from atlas.atlas.core.telemetry.collectors import AtlasGauges
 from atlas.atlas.core.telemetry.events import read_counters, restore_observations, take_observations
@@ -66,6 +68,11 @@ def send_samples(url: str, token: str, samples: list[dict]) -> None:
 def send_log_lines(url: str, token: str, lines: list[dict]) -> None:
 	"""Send log lines to Datum in bounded batches."""
 	send_batches(f"{url}/v1/logs/ingest", token, "lines", lines)
+
+
+def to_utc(moment: datetime) -> datetime:
+	"""Convert a Frappe time, which is in the time zone of the site."""
+	return moment.replace(tzinfo=ZoneInfo(get_system_timezone())).astimezone(UTC)
 
 
 def send_batches(url: str, token: str, key: str, items: list[dict]) -> None:
