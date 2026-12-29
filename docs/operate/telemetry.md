@@ -178,7 +178,7 @@ The job keeps its position in Redis. If the position is lost, it starts again 5 
 | `login`, `logout`, `impersonate` | A sign-in, sign-out or impersonation, from the Activity Log. |
 | `ssh_task`, `metal_console`, `system_console` | A script that Atlas or a person ran. A task is sent when it is created and when it ends. |
 | `record_created`, `record_changed`, `record_deleted` | A change to a user, role, permission, script, OAuth client, webhook, Atlas Instance or Atlas Settings. |
-| `ssh_keys_changed` | The SSH keys of the bench user on the Atlas server changed. |
+| `ssh_keys_changed` | The SSH keys of the bench user on the Atlas server changed. Atlas cannot read the keys of root. |
 | `request_login`, `request_login_failed`, `request_desk`, `request_refused`, `request_password_read`, `request_api_key` | The `count` of these requests from one `address` in one minute, from the web log of the bench. |
 
 | Attribute | Value |

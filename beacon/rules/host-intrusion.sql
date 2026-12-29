@@ -14,17 +14,20 @@ SELECT resource_id, concat(kind, ':', audit_rule) AS alert_key, toFloat64(count(
        if(audit_rule IN ('systemd_units', 'cron'), 'Medium', 'High') AS severity
 FROM (
     SELECT resource_id, attributes['event'] AS event, any(attributes['kind']) AS kind, any(attributes['rule']) AS audit_rule, any(attributes['user']) AS user,
-           any(attributes['program']) AS program, any(attributes['paths']) AS paths, min(ts) AS changed_at
+           any(attributes['program']) AS program, any(attributes['paths']) AS paths, any(attributes['session']) AS session
     FROM datum.logs
     WHERE product = 'metal' AND service = 'audit' AND source = 'file' AND ts > now() - INTERVAL 1 HOUR
     GROUP BY resource_id, event
 )
-WHERE paths NOT LIKE '/etc/systemd/system/vector.service.d%'
-  -- The install of the Datum agent adds the vector user to its groups again, then writes its unit file.
-  AND NOT (program LIKE '%/usermod' AND (resource_id, toStartOfInterval(changed_at, INTERVAL 5 MINUTE)) IN (
-      SELECT resource_id, arrayJoin([toStartOfInterval(ts, INTERVAL 5 MINUTE), toStartOfInterval(ts - INTERVAL 5 MINUTE, INTERVAL 5 MINUTE)])
-      FROM datum.logs
-      WHERE product = 'metal' AND service = 'audit' AND source = 'file' AND ts > now() - INTERVAL 1 HOUR AND attributes['paths'] LIKE '/etc/systemd/system/vector.service.d%'))
+-- The install of the Datum agent adds the vector user to its groups again and writes its unit file, in one SSH session.
+WHERE NOT ((program LIKE '%/usermod' OR paths IN ('/etc/systemd/system/vector.service.d', '/etc/systemd/system/vector.service.d/datum.conf'))
+    AND (resource_id, session) IN (
+        SELECT resource_id, attributes['session'] AS session
+        FROM datum.logs
+        WHERE product = 'metal' AND service = 'audit' AND source = 'file' AND ts > now() - INTERVAL 2 HOUR
+          AND session NOT IN ('', '4294967295')
+        GROUP BY resource_id, session
+        HAVING countIf(attributes['program'] LIKE '%/usermod') > 0 AND countIf(attributes['paths'] = '/etc/systemd/system/vector.service.d/datum.conf') > 0))
 GROUP BY resource_id, kind, audit_rule
 UNION ALL
 -- A key or an address that opened no host in the 30 days that Datum keeps. A region without 7 days of sign-ins has no history to compare.

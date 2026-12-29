@@ -3,7 +3,7 @@
 Someone changed access to Atlas or tries to get in, or Atlas stopped to send its security events. The alert key tells which:
 
 - `script:` (High): a new or changed Server Script. It can run code in Atlas.
-- `ssh-keys:` (High): someone changed the SSH keys that open the Atlas server. That user can enter every host.
+- `ssh-keys:` (High): someone changed the SSH keys of the bench user on the Atlas server. That user can enter every host. Atlas cannot read the keys of root, so a change there raises no alert.
 - `events-stopped` (High): Datum got no security events for 15 minutes. The other alerts of this rule cannot fire.
 - `access:` (Medium): a new user, or a user with changed roles.
 - `console:` (Medium): a person ran Python in the System Console.

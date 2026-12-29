@@ -1,4 +1,3 @@
-# The security events of a host. metald sends its metrics, and the base configuration sends the warnings of its journal.
 sources:
   ssh_journal:
     type: journald
@@ -55,6 +54,7 @@ transforms:
       line = string!(.message)
       parsed = parse_regex!(line, r'^type=(?P<type>\w+) msg=audit\((?P<seconds>\d+)\.(?P<milliseconds>\d+):(?P<serial>\d+)\)')
       event = {"id": parsed.seconds + "." + parsed.milliseconds + ":" + parsed.serial}
+      session = parse_regex(line, r' ses=(?P<number>\d+)') ?? {}
       user = parse_regex(line, r'AUID="(?P<name>[^"]*)"') ?? {}
 
       if parsed.type == "SYSCALL" {
@@ -78,6 +78,7 @@ transforms:
         event.rule = rule
         event.program = program
         event.user = user.name
+        event.session = session.number
       } else if parsed.type == "PATH" {
         if contains(line, "nametype=PARENT") {
           abort
@@ -87,6 +88,7 @@ transforms:
       } else if parsed.type == "CONFIG_CHANGE" && contains(line, " audit_enabled=0 ") {
         event.kind = "audit_disabled"
         event.user = user.name
+        event.session = session.number
       } else {
         abort
       }
@@ -121,7 +123,7 @@ transforms:
         "source": "file",
         "level": "warning",
         "message": truncate(join!(compact([user, program, paths]), " "), 8192),
-        "attributes": compact({"kind": .kind, "event": .id, "user": user, "rule": .rule, "program": program, "paths": truncate(paths, 2048)}),
+        "attributes": compact({"kind": .kind, "event": .id, "user": user, "session": .session, "rule": .rule, "program": program, "paths": truncate(paths, 2048)}),
       }
 
 tests:
@@ -168,7 +170,7 @@ tests:
       - insert_at: audit_lines
         type: log
         log_fields:
-          message: "type=SYSCALL msg=audit(1798567411.250:77): arch=c000003e syscall=257 success=yes items=2 auid=0 uid=0 comm=\"vim\" exe=\"/usr/bin/vim.basic\" subj=unconfined key=\"root_ssh\"\u001dARCH=x86_64 SYSCALL=openat AUID=\"root\" UID=\"root\""
+          message: "type=SYSCALL msg=audit(1798567411.250:77): arch=c000003e syscall=257 success=yes items=2 auid=0 uid=0 ses=42 comm=\"vim\" exe=\"/usr/bin/vim.basic\" subj=unconfined key=\"root_ssh\"\u001dARCH=x86_64 SYSCALL=openat AUID=\"root\" UID=\"root\""
       - insert_at: audit_lines
         type: log
         log_fields:
@@ -183,7 +185,7 @@ tests:
           - type: vrl
             source: |
               assert_eq!(.ts, "2026-12-29T18:03:31.250Z")
-              assert_eq!(.attributes, {"kind": "file_changed", "event": "1798567411.250:77", "user": "root", "rule": "root_ssh", "program": "/usr/bin/vim.basic", "paths": "/root/.ssh/authorized_keys"})
+              assert_eq!(.attributes, {"kind": "file_changed", "event": "1798567411.250:77", "user": "root", "session": "42", "rule": "root_ssh", "program": "/usr/bin/vim.basic", "paths": "/root/.ssh/authorized_keys"})
   - name: a program in a temporary folder is an event
     inputs:
       - insert_at: audit_lines
