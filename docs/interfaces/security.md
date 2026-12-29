@@ -8,6 +8,7 @@ Each control interface checks caller identity. Guests are outside the control bo
 | --- | --- | --- |
 | Central or regional service | Atlas tenant API | EdDSA bearer token with the Atlas audience, `scope=*`, and signed tenant claim. |
 | System Manager | Atlas tenant API and Desk | Frappe session with the System Manager role. |
+| Beacon | Only `GET /api/atlas/beacon/resources` | API key of a user with the Beacon Reader role. |
 | Atlas | Metal control API | Regional certificate and pinned Atlas client common name, checked through mutual TLS. |
 | Metal node | Coordination API and migration stream | Any certificate signed by the regional authority. |
 | Central, Atlas, or Cargo | Proxy control API | Bearer password or issuer-bound token with route scopes and optional name constraints. |

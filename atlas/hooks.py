@@ -6,7 +6,7 @@ app_email = "developers@frappe.io"
 app_license = "agpl-3.0"
 
 fixtures = [
-	{"dt": "Role", "filters": [["name", "in", ["Atlas Admin", "Atlas Investigator"]]]},
+	{"dt": "Role", "filters": [["name", "in", ["Atlas Admin", "Atlas Investigator", "Beacon Reader"]]]},
 	{"dt": "Role Profile", "filters": [["name", "=", "Atlas Admin"]]},
 ]
 

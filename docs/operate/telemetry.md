@@ -209,7 +209,9 @@ The Beacon rule `host-intrusion` alerts on these events, on a new SSH key or add
 
 ## Beacon resources
 
-Beacon, the incident manager, reads `GET /api/atlas/beacon/resources` to know what this region runs. Only Central identities can call it. It returns Atlas itself (`atlas`), each host as a `Metal Host`, each virtual machine as a `Virtual Machine` with its host as parent, each proxy, WireGuard gateway and IPv6 router node with its virtual machine as parent, and the Cargo server (`cargo`). Each status maps to `Pending`, `Active`, `Suspended` or `Terminated`. A virtual machine that sleeps is `Suspended`. Any other stopped virtual machine stays `Active`, so a crashed virtual machine keeps its alerts. The response has an ETag, and a request with a matching `If-None-Match` gets `304`.
+Beacon, the incident manager, reads `GET /api/atlas/beacon/resources` to know what this region runs. Only Central identities and users with the Beacon Reader role can call it. It returns Atlas itself (`atlas`), each host as a `Metal Host`, each virtual machine as a `Virtual Machine` with its host as parent, each proxy, WireGuard gateway and IPv6 router node with its virtual machine as parent, and the Cargo server (`cargo`). Each status maps to `Pending`, `Active`, `Suspended` or `Terminated`. A virtual machine that sleeps is `Suspended`. Any other stopped virtual machine stays `Active`, so a crashed virtual machine keeps its alerts. The response has an ETag, and a request with a matching `If-None-Match` gets `304`.
+
+Beacon signs in with the API key of its own user. Give this user only the Beacon Reader role, which can call this route and nothing else. Set **Restrict IP** of the user to the VPN address of Beacon. Do not give it the System Manager role: that key can change every host and virtual machine.
 
 ## Beacon rules
 
