@@ -8,7 +8,7 @@ Metal host
   journald ── Datum agent ──> Datum /v1/logs/ingest
 Atlas
   scheduled job ── regional state, counters, events ──> Datum /v1/ingest
-  scheduled job ── Error Logs ──> Datum /v1/logs/ingest
+  scheduled job ── Error Logs, security events ──> Datum /v1/logs/ingest
   BMC jobs ── Redfish readings and events of each host ──> Datum, as the host
 Proxy, WireGuard gateway, and IPv6 router VM
   Datum agent ── machine metrics, role metrics ──> Datum /v1/ingest/remote
@@ -166,6 +166,29 @@ metald logs each completed reconcile step at info level. The steps that every pa
 | `traceback` | The last 1 KiB of the traceback. Form data is not sent. |
 
 The job keeps its position in Redis. If the position is lost, it starts again 5 minutes back.
+
+## Security events
+
+`publish_security_events` sends new security events to Datum every minute. Each line has `service` `atlas` and `source` `event`. A failed sign-in, a failed task and a refused request have level `warning`. All others have level `info`.
+
+| `kind` | Event |
+| --- | --- |
+| `login`, `logout`, `impersonate` | A sign-in, sign-out or impersonation, from the Activity Log. |
+| `ssh_task`, `metal_console`, `system_console` | A script that Atlas or a person ran. A task is sent when it is created and when it ends. |
+| `record_created`, `record_changed`, `record_deleted` | A change to a user, role, permission, script, OAuth client, webhook, Atlas Instance or Atlas Settings. |
+| `request_login`, `request_login_failed`, `request_refused`, `request_password_read`, `request_api_key` | The `count` of these requests from one `address` in the period, from the web log of the bench. |
+
+| Attribute | Value |
+| --- | --- |
+| `event` | The ID of the event. Lines with the same `event` are the same event, so use the newest. |
+| `user`, `address` | Who did it, and the client address. |
+| `target`, `status`, `script`, `fields` | The host or record, the result, the file name of the script, and the names of the changed fields. |
+
+Atlas sends no passwords, keys, scripts, command output or field values. It sends no other request from the web log.
+
+The address of a `request_*` event comes from nginx. The address of a `login` event comes from the request headers. Use `request_login` when the exact address matters.
+
+The job keeps its position in Redis and reads at most 1 hour in each run. After a Datum outage it catches up. It reads only the last 32 MiB of the web log, so requests before that are not sent. A record that is committed more than 30 seconds after its time can be missed.
 
 ## Beacon resources
 

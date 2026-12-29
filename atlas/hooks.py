@@ -257,6 +257,7 @@ scheduler_events = {
 		"* * * * *": [
 			"atlas.atlas.core.telemetry.datum.publish_metrics",
 			"atlas.atlas.core.telemetry.error_logs.publish_error_logs",
+			"atlas.atlas.core.telemetry.security_events.publish_security_events",
 			"atlas.metal_server.core.public_ip_service.replenish_direct_allocations",
 			"atlas.atlas.doctype.ssh_task.ssh_task.mark_timed_out_ssh_tasks",
 			"atlas.atlas.doctype.atlas_instance.atlas_instance.sync_atlas_instance_health",
