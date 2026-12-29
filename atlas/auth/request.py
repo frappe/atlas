@@ -15,6 +15,7 @@ from atlas.auth.user import ensure_tenant_user
 
 ATLAS_API_PREFIX = "/api/atlas"
 ATLAS_DOCS_PREFIX = "/api/atlas/docs"
+BEACON_RESOURCES_PATH = "/api/atlas/beacon/resources"
 REALTIME_PREFIX = "/socket.io"
 REALTIME_PATHS = frozenset(
 	{
@@ -45,8 +46,11 @@ def validate_auth() -> None:
 		return
 
 	is_system_manager = has_role("System Manager")
+	is_beacon_reader = has_role("Beacon Reader")
 	if is_path_within(path, ATLAS_API_PREFIX):
-		if is_system_manager:
+		# Frappe runs a method named in `cmd` instead of the route.
+		is_beacon_request = is_beacon_reader and path == BEACON_RESOURCES_PATH and not frappe.form_dict.cmd
+		if is_system_manager or is_beacon_request:
 			set_identity(
 				AtlasIdentity(
 					subject=frappe.session.user,
@@ -62,7 +66,7 @@ def validate_auth() -> None:
 	if is_system_manager:
 		return
 
-	if has_role("Atlas Admin"):
+	if is_beacon_reader or has_role("Atlas Admin"):
 		raise frappe.PermissionError
 
 

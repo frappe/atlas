@@ -64,7 +64,7 @@ Performance:
 ## Security
 
 - Whitelist. Unknown doctypes, routes and users get nothing.
-- Auth hook: Atlas Admin reaches only `/api/atlas`; System Manager everything; guests only login and docs. No `allow_guest` router flags.
+- Auth hook: Atlas Admin reaches only `/api/atlas`; Beacon Reader only its resource list; System Manager everything; guests only login and docs. No `allow_guest` router flags.
 - Privileged flags (`is_privileged`, tenant 0) gated on System Manager and validated on every save.
 - mTLS Atlas to Metal and between nodes. ZFS streams through `openssl s_client`/`s_server`.
 - No `0.0.0.0` binds. Hosts reachable only over private and WireGuard paths.
