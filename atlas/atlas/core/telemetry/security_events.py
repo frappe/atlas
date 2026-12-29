@@ -4,11 +4,12 @@ import os
 import re
 from collections import Counter
 from collections.abc import Iterator
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import frappe
 import requests
-from frappe.utils import get_bench_path, get_datetime, now_datetime
+from frappe.utils import convert_utc_to_system_timezone, get_bench_path, get_datetime, now_datetime
 from frappe.utils.file_lock import LockTimeoutError
 from frappe.utils.synchronization import filelock
 
@@ -86,6 +87,20 @@ def get_record_events(start: datetime, end: datetime) -> Iterator[dict]:
 		yield to_log_line("system_console", row, row.owner, target=row.type)
 
 	yield from get_access_events(start, end)
+	yield from get_key_file_events(start, end)
+
+
+def get_key_file_events(start: datetime, end: datetime) -> Iterator[dict]:
+	"""Return a change of the SSH keys that open the user of this bench, which can enter every host."""
+	path = Path.home() / ".ssh" / "authorized_keys"
+	if not path.exists():
+		return
+
+	# A program can set the modification time of a file, but not its change time.
+	changed = datetime.fromtimestamp(path.stat().st_ctime, UTC)
+	if to_utc(start) <= changed < to_utc(end):
+		at = convert_utc_to_system_timezone(changed.replace(tzinfo=None)).replace(tzinfo=None)
+		yield to_log_line("ssh_keys_changed", frappe._dict(name=str(at), at=at), target=str(path))
 
 
 def get_access_events(start: datetime, end: datetime) -> Iterator[dict]:

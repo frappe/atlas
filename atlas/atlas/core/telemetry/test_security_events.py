@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -80,6 +81,20 @@ class TestRecordEvents(IntegrationTestCase):
 		role.db_set("modified", later, update_modified=False)
 
 		self.assertIn("Role Telemetry new test", self.get_events("record_created"))
+
+	def test_changed_ssh_keys_are_sent_once(self) -> None:
+		with tempfile.TemporaryDirectory() as home, patch.object(Path, "home", return_value=Path(home)):
+			self.assertEqual(self.get_events("ssh_keys_changed"), {})
+
+			keys = Path(home) / ".ssh" / "authorized_keys"
+			keys.parent.mkdir()
+			keys.write_text("ssh-ed25519 AAAA someone")
+			os.utime(keys, (0, 0))
+
+			(event,) = self.get_events("ssh_keys_changed").values()
+			self.assertEqual(event["attributes"]["target"], str(keys))
+			later = now_datetime() + timedelta(minutes=1)
+			self.assertEqual(list(security_events.get_key_file_events(later, later + timedelta(hours=1))), [])
 
 	def test_records_of_two_doctypes_with_one_name_are_two_events(self) -> None:
 		frappe.get_doc(doctype="Role", role_name="Telemetry same name").insert()

@@ -39,7 +39,7 @@ Atlas signs every token with its regional key for the `atlas-datum:<region ID>` 
 The SSH Task `install-host-monitoring.sh` installs smartmontools, and makes the RAID monitor `mdmonitor` log array events to the journal. Then, over direct SSH so that no SSH Task stores a token:
 
 1. `configure-metald-telemetry.sh` writes the token to `metald.toml`.
-2. The Datum agent installs with `PRODUCT=metal`, no machine metrics, because metald sends them, and the `info` lines of `metal.service`. When metald listens on `127.0.0.1:9003`, the agent writes through that proxy.
+2. The Datum agent installs with `PRODUCT=metal`, no machine metrics, because metald sends them, the `info` lines of `metal.service`, and the role file `metal.yaml` for the [host security events](#host-security-events). When metald listens on `127.0.0.1:9003`, the agent writes through that proxy.
 
 The Datum agent is the one Vector configuration of the telemetry contract. Datum owns it in `datum_client/agent/`, and `DatumAgent` (`atlas/atlas/core/telemetry/agent.py`) installs it. See the contract in Beacon `docs/telemetry.md`.
 
@@ -147,6 +147,8 @@ The Datum agent reads the journal and posts batches of up to 5,000 lines, 10 req
 | `service` | Lines |
 | --- | --- |
 | `metal` | Every metald line at `info` or worse. Its JSON fields become `attributes`. A Go crash line (`panic:` or `fatal error:`) has level `critical`, so it shows on Atlas - Errors. |
+| `sshd` | Each SSH sign-in and failed sign-in, with its user, address and key fingerprint. |
+| `audit` | The [host security events](#host-security-events). |
 | `kernel` | Kernel warnings and errors, such as NIC, OOM, and ZFS messages. |
 | unit name | Warnings and errors of every other unit. |
 
@@ -176,6 +178,7 @@ The job keeps its position in Redis. If the position is lost, it starts again 5 
 | `login`, `logout`, `impersonate` | A sign-in, sign-out or impersonation, from the Activity Log. |
 | `ssh_task`, `metal_console`, `system_console` | A script that Atlas or a person ran. A task is sent when it is created and when it ends. |
 | `record_created`, `record_changed`, `record_deleted` | A change to a user, role, permission, script, OAuth client, webhook, Atlas Instance or Atlas Settings. |
+| `ssh_keys_changed` | The SSH keys of the bench user on the Atlas server changed. |
 | `request_login`, `request_login_failed`, `request_desk`, `request_refused`, `request_password_read`, `request_api_key` | The `count` of these requests from one `address` in one minute, from the web log of the bench. |
 
 | Attribute | Value |
@@ -186,11 +189,23 @@ The job keeps its position in Redis. If the position is lost, it starts again 5 
 
 Atlas sends no passwords, keys, scripts, command output or field values. It sends no other request from the web log.
 
-The Beacon rule `atlas-security` alerts on a new or changed Server Script, a new staff user, changed roles, Python in the System Console, a password read, a new API key, Desk use from a new network, and many failed sign-ins from one address. It also alerts when `atlas_security_events_age_seconds`, the time since the last events that Datum accepted, passes 15 minutes.
+The Beacon rule `atlas-security` alerts on changed SSH keys, a new or changed Server Script, a new staff user, changed roles, Python in the System Console, a password read, a new API key, Desk use from a new network, and many failed sign-ins from one address. It also alerts when `atlas_security_events_age_seconds`, the time since the last events that Datum accepted, passes 15 minutes.
 
 The address of a `request_*` event comes from nginx. The address of a `login` event comes from the request headers. Use `request_login` when the exact address matters.
 
 The job keeps its position in Redis and reads at most 10 minutes in each run. After a Datum outage it catches up. It reads only the last 32 MiB of the web log, so requests before that are not sent. A record that is committed more than 30 seconds after its time can be missed.
+
+## Host security events
+
+The Datum agent of a host reads `/var/log/audit/audit.log` and sends a line with `service` `audit` for each event below. The other audit events stay on the host. The commands that Atlas runs alone are thousands in a day.
+
+| `kind` | Event |
+| --- | --- |
+| `file_changed` | A change to a file that an audit rule watches, such as the SSH keys of root. `rule` is the key of the audit rule. A change of only the mode or owner is not sent. |
+| `temporary_program` | A program that ran from `/tmp`, `/var/tmp`, `/dev/shm` or memory. |
+| `audit_disabled` | Someone turned the audit of the kernel off. |
+
+The Beacon rule `host-intrusion` alerts on these events, on a new SSH key or address, on many failed sign-ins, and when auditd, the Wazuh agent or the Datum agent stops. Atlas does not install auditd or its rules. A host without them sends no `audit` lines and raises no alert for that.
 
 ## Beacon resources
 

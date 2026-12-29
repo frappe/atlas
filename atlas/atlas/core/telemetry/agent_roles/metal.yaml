@@ -1,0 +1,225 @@
+# The security events of a host. metald sends its metrics, and the base configuration sends the warnings of its journal.
+sources:
+  ssh_journal:
+    type: journald
+    since_now: true
+    include_matches:
+      SYSLOG_IDENTIFIER: ["sshd", "sshd-session"]
+      PRIORITY: ["5", "6"]
+  audit_log:
+    type: file
+    include: [/var/log/audit/audit.log]
+    read_from: end
+
+transforms:
+  logs_ssh:
+    type: remap
+    inputs: [ssh_journal]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      message = string!(.message)
+      kind = "ssh_sign_in"
+      level = "info"
+      parsed, error = parse_regex(message, r'^Accepted \S+ for (?P<user>\S+) from (?P<address>\S+) port \d+ ssh2(?:: \S+ (?P<key>\S+))?')
+      if error != null {
+        kind = "ssh_sign_in_failed"
+        level = "warning"
+        # A wrong key shows only as a connection that closed before the sign-in ended.
+        parsed, error = parse_regex(message, r'^(?:Failed \S+ for|Connection (?:closed|reset) by (?:authenticating|invalid) user) (?P<user>.*?) ?(?:from )?(?P<address>[0-9a-fA-F:.]+) port \d+')
+        if error != null {
+          abort
+        }
+      }
+      stamp = .timestamp
+      if !is_timestamp(stamp) {
+        stamp = now()
+      }
+      . = {
+        "ts": format_timestamp!(stamp, "%Y-%m-%dT%H:%M:%S%.3fZ"),
+        "product": "${PRODUCT}",
+        "service": "sshd",
+        "source": "journal",
+        "level": level,
+        "message": truncate(message, 8192),
+        "attributes": compact({"kind": kind, "user": parsed.user, "address": parsed.address, "key": parsed.key}),
+      }
+
+  # One audit event is several lines with one ID. SYSCALL has the program and the rule, and PATH has the file.
+  audit_lines:
+    type: remap
+    inputs: [audit_log]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      line = string!(.message)
+      parsed = parse_regex!(line, r'^type=(?P<type>\w+) msg=audit\((?P<seconds>\d+)\.(?P<milliseconds>\d+):(?P<serial>\d+)\)')
+      event = {"id": parsed.seconds + "." + parsed.milliseconds + ":" + parsed.serial}
+      user = parse_regex(line, r'AUID="(?P<name>[^"]*)"') ?? {}
+
+      if parsed.type == "SYSCALL" {
+        fields, error = parse_regex(line, r' exe="(?P<program>[^"]+)".*? key="(?P<rule>[^"]+)"')
+        # The firewall and service events of the kernel have no rule.
+        if error != null {
+          abort
+        }
+        rule = string!(fields.rule)
+        program = string!(fields.program)
+        is_temporary = match(program, r'^/(tmp|var/tmp|dev/shm|memfd:)')
+        # Each command of a root session and each clock step has a rule. Atlas alone makes thousands of them in a day.
+        if includes(["root_commands", "time-change"], rule) && !is_temporary {
+          abort
+        }
+        # A package update sets the mode and the owner of a file again without a change to its content.
+        if match(line, r'SYSCALL=[fl]?ch(mod|own)') {
+          abort
+        }
+        event.kind = if is_temporary { "temporary_program" } else { "file_changed" }
+        event.rule = rule
+        event.program = program
+        event.user = user.name
+      } else if parsed.type == "PATH" {
+        if contains(line, "nametype=PARENT") {
+          abort
+        }
+        file = parse_regex(line, r' name="(?P<name>[^"]+)"') ?? {}
+        event.path = file.name
+      } else if parsed.type == "CONFIG_CHANGE" && contains(line, " audit_enabled=0 ") {
+        event.kind = "audit_disabled"
+        event.user = user.name
+      } else {
+        abort
+      }
+      . = event
+
+  audit_events:
+    type: reduce
+    inputs: [audit_lines]
+    group_by: [id]
+    expire_after_ms: 2000
+    merge_strategies:
+      path: array
+
+  logs_audit:
+    type: remap
+    inputs: [audit_events]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |
+      # The files of an event that no rule above keeps.
+      if !exists(.kind) {
+        abort
+      }
+      user = string(.user) ?? "unset"
+      program = string(.program) ?? ""
+      paths = join!(unique(array(.path) ?? compact([.path])), ", ")
+      seconds = to_float!(split(string!(.id), ":")[0])
+      . = {
+        "ts": format_timestamp!(from_unix_timestamp!(to_int(seconds * 1000), unit: "milliseconds"), "%Y-%m-%dT%H:%M:%S%.3fZ"),
+        "product": "${PRODUCT}",
+        "service": "audit",
+        "source": "file",
+        "level": "warning",
+        "message": truncate(join!(compact([user, program, paths]), " "), 8192),
+        "attributes": compact({"kind": .kind, "event": .id, "user": user, "rule": .rule, "program": program, "paths": truncate(paths, 2048)}),
+      }
+
+tests:
+  - name: a sign-in has its user, address and key
+    inputs:
+      - insert_at: logs_ssh
+        type: log
+        log_fields:
+          message: "Accepted publickey for root from 2001:db8::1 port 55428 ssh2: ED25519 SHA256:abc+D/1"
+    outputs:
+      - extract_from: logs_ssh
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.attributes, {"kind": "ssh_sign_in", "user": "root", "address": "2001:db8::1", "key": "SHA256:abc+D/1"})
+              assert_eq!(.level, "info")
+  - name: a wrong key is a failed sign-in
+    inputs:
+      - insert_at: logs_ssh
+        type: log
+        log_fields:
+          message: "Connection closed by authenticating user root 192.0.2.7 port 40000 [preauth]"
+    outputs:
+      - extract_from: logs_ssh
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.attributes, {"kind": "ssh_sign_in_failed", "user": "root", "address": "192.0.2.7"})
+  - name: a wrong password of an unknown user is a failed sign-in
+    inputs:
+      - insert_at: logs_ssh
+        type: log
+        log_fields:
+          message: "Failed password for invalid user admin from 192.0.2.7 port 40000 ssh2"
+    outputs:
+      - extract_from: logs_ssh
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.attributes.kind, "ssh_sign_in_failed")
+              assert_eq!(.attributes.address, "192.0.2.7")
+  - name: a changed key file has its user, program and path
+    inputs:
+      - insert_at: audit_lines
+        type: log
+        log_fields:
+          message: "type=SYSCALL msg=audit(1798567411.250:77): arch=c000003e syscall=257 success=yes items=2 auid=0 uid=0 comm=\"vim\" exe=\"/usr/bin/vim.basic\" subj=unconfined key=\"root_ssh\"\u001dARCH=x86_64 SYSCALL=openat AUID=\"root\" UID=\"root\""
+      - insert_at: audit_lines
+        type: log
+        log_fields:
+          message: "type=PATH msg=audit(1798567411.250:77): item=0 name=\"/root/.ssh/\" inode=1 nametype=PARENT"
+      - insert_at: audit_lines
+        type: log
+        log_fields:
+          message: "type=PATH msg=audit(1798567411.250:77): item=1 name=\"/root/.ssh/authorized_keys\" inode=2 nametype=NORMAL"
+    outputs:
+      - extract_from: logs_audit
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.ts, "2026-12-29T18:03:31.250Z")
+              assert_eq!(.attributes, {"kind": "file_changed", "event": "1798567411.250:77", "user": "root", "rule": "root_ssh", "program": "/usr/bin/vim.basic", "paths": "/root/.ssh/authorized_keys"})
+  - name: a program in a temporary folder is an event
+    inputs:
+      - insert_at: audit_lines
+        type: log
+        log_fields:
+          message: "type=SYSCALL msg=audit(1798567411.250:78): arch=c000003e syscall=59 success=yes auid=0 comm=\"x\" exe=\"/dev/shm/x\" subj=unconfined key=\"root_commands\"\u001dARCH=x86_64 SYSCALL=execve AUID=\"root\""
+    outputs:
+      - extract_from: logs_audit
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.attributes.kind, "temporary_program")
+              assert_eq!(.attributes.program, "/dev/shm/x")
+  - name: a stopped audit is an event
+    inputs:
+      - insert_at: audit_lines
+        type: log
+        log_fields:
+          message: "type=CONFIG_CHANGE msg=audit(1798567411.250:79): op=set audit_enabled=0 old=1 auid=0 ses=1 res=1\u001dAUID=\"root\""
+    outputs:
+      - extract_from: logs_audit
+        conditions:
+          - type: vrl
+            source: assert_eq!(.attributes.kind, "audit_disabled")
+  - name: the commands of Atlas and package updates are not sent
+    inputs:
+      - insert_at: audit_lines
+        type: log
+        log_fields:
+          message: "type=SYSCALL msg=audit(1798567411.250:80): arch=c000003e syscall=59 success=yes auid=0 comm=\"ls\" exe=\"/usr/bin/ls\" subj=unconfined key=\"root_commands\"\u001dARCH=x86_64 SYSCALL=execve AUID=\"root\""
+      - insert_at: audit_lines
+        type: log
+        log_fields:
+          message: "type=SYSCALL msg=audit(1798567411.250:81): arch=c000003e syscall=90 success=yes auid=4294967295 comm=\"chmod\" exe=\"/usr/bin/chmod\" subj=unconfined key=\"scope\"\u001dARCH=x86_64 SYSCALL=chmod AUID=\"unset\""
+      - insert_at: audit_lines
+        type: log
+        log_fields:
+          message: "type=PATH msg=audit(1798567411.250:81): item=0 name=\"/etc/sudoers\" inode=2 nametype=NORMAL"
+    no_outputs_from: [logs_audit]

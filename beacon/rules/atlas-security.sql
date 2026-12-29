@@ -1,5 +1,5 @@
 -- title: Atlas access changed
--- description: Someone changed a script or user access in Atlas, ran Python in its System Console, read a secret, used a new address, or tries to sign in many times. Or Atlas stopped sending these events.
+-- description: Someone changed a script, user access or the SSH keys of Atlas, ran Python in its System Console, read a secret, used a new address, or tries to sign in many times. Or Atlas stopped sending these events.
 -- severity: High
 -- resource_type: Atlas
 -- runbook_url: https://github.com/frappe/atlas/blob/develop/beacon/runbooks/atlas-security.md
@@ -44,6 +44,13 @@ FROM (
     GROUP BY address, attributes['event']
 )
 GROUP BY address
+UNION ALL
+-- The user of the bench can enter every host.
+SELECT 'atlas', concat('ssh-keys:', attributes['target']), toFloat64(uniqExact(attributes['event'])), concat(attributes['target'], ' changed'), 'High'
+FROM datum.logs
+WHERE resource_id = 'atlas' AND product = 'atlas' AND service = 'atlas' AND source = 'event' AND ts > now() - INTERVAL 1 HOUR
+  AND attributes['kind'] = 'ssh_keys_changed'
+GROUP BY attributes['target']
 UNION ALL
 -- Atlas moves its position each minute, so an old position means that the job or its push fails. The atlas-silent rule covers a stopped Atlas.
 SELECT 'atlas', 'events-stopped', value, concat('Atlas sent no security events for ', toString(round(value / 60)), ' min (limit 15 min)'), 'High'
