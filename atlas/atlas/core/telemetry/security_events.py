@@ -12,6 +12,7 @@ from frappe.utils import get_bench_path, get_datetime, now_datetime
 from frappe.utils.file_lock import LockTimeoutError
 from frappe.utils.synchronization import filelock
 
+from atlas.atlas.core.telemetry.collectors import SECURITY_EVENTS_CURSOR_KEY
 from atlas.atlas.core.telemetry.datum import (
 	ATLAS_RESOURCE_ID,
 	get_datum_url,
@@ -20,35 +21,14 @@ from atlas.atlas.core.telemetry.datum import (
 	to_utc,
 )
 
-CURSOR_KEY = "atlas:telemetry:security_events_cursor"
-
 # A record gets its time before its transaction commits, so the newest records are left for the next run.
 COMMIT_DELAY = timedelta(seconds=30)
 MAXIMUM_PERIOD = timedelta(hours=1)
 
-WATCHED_DOCTYPES = (
-	"User",
-	"Role",
-	"Custom DocPerm",
-	"Server Script",
-	"Client Script",
-	"OAuth Client",
-	"Webhook",
-	"Atlas Instance",
-	"Atlas Settings",
-)
-
 # '<address> [<time>] "<method> <path>" <status> ...', the access log format of Pilot. The path has no query.
 ACCESS_LINE = re.compile(r'^(\S+) \[([^\]]+)\] "(\S+) (.*?)" (\d{3}) ')
 ACCESS_LOG_TAIL_BYTES = 32 * 1024 * 1024
-MAXIMUM_ADDRESSES = 1_000
-
-# An answered request to one of these paths. Desk refuses a guest, so its page shows a signed-in person.
-SENSITIVE_PATHS = {
-	"request_password_read": re.compile("get_password"),
-	"request_api_key": re.compile("generate_keys"),
-	"request_desk": re.compile("^/(app|desk)(/|$)"),
-}
+MAXIMUM_REQUEST_EVENTS = 10_000
 
 # Datum refuses the whole batch for one longer message. A console on many hosts has a long target.
 MAXIMUM_MESSAGE_LENGTH = 8_192
@@ -70,7 +50,7 @@ def publish_security_events() -> None:
 def send_new_security_events(url: str) -> None:
 	"""Send the events after the cursor and move it when Datum accepts them."""
 	now = now_datetime()
-	start = get_datetime(frappe.cache.get_value(CURSOR_KEY) or now - timedelta(minutes=5))
+	start = get_datetime(frappe.cache.get_value(SECURITY_EVENTS_CURSOR_KEY) or now - timedelta(minutes=5))
 	end = min(now - COMMIT_DELAY, start + MAXIMUM_PERIOD)
 	if end <= start:
 		return
@@ -82,7 +62,7 @@ def send_new_security_events(url: str) -> None:
 	except requests.RequestException as error:
 		frappe.logger("atlas.telemetry").warning(f"Datum security event push failed: {error}")
 		return
-	frappe.cache.set_value(CURSOR_KEY, str(end))
+	frappe.cache.set_value(SECURITY_EVENTS_CURSOR_KEY, str(end))
 
 
 def get_record_events(start: datetime, end: datetime) -> Iterator[dict]:
@@ -103,39 +83,53 @@ def get_record_events(start: datetime, end: datetime) -> Iterator[dict]:
 	for row in get_rows("Console Log", ["type"], start, end):
 		yield to_log_line("system_console", row, row.owner, target=row.type)
 
-	yield from get_changed_records(start, end)
-	yield from get_deleted_records(start, end)
+	yield from get_access_events(start, end)
 
 
-def get_changed_records(start: datetime, end: datetime) -> Iterator[dict]:
+def get_access_events(start: datetime, end: datetime) -> Iterator[dict]:
+	"""Return who created, changed or deleted a record that decides who can do what in Atlas."""
+	doctypes = (
+		"User",
+		"Role",
+		"Custom DocPerm",
+		"Server Script",
+		"Client Script",
+		"OAuth Client",
+		"Webhook",
+		"Atlas Instance",
+		"Atlas Settings",
+	)
+	for doctype in doctypes:
+		for row in get_rows(doctype, [], start, end):
+			yield to_log_line("record_created", row, row.owner, target=f"{doctype} {row.name}")
+
+	yield from get_changed_records(doctypes, start, end)
+
+	for row in get_rows("Deleted Document", ["deleted_doctype", "deleted_name"], start, end):
+		if row.deleted_doctype in doctypes:
+			target = f"{row.deleted_doctype} {row.deleted_name}"
+			yield to_log_line("record_deleted", row, row.owner, target=target)
+
+
+def get_changed_records(doctypes: tuple[str, ...], start: datetime, end: datetime) -> Iterator[dict]:
 	"""Return each Version, and each record that changed without one, such as a new text of a script."""
 	versions = [
 		row
 		for row in get_rows("Version", ["ref_doctype", "docname", "data"], start, end)
-		if row.ref_doctype in WATCHED_DOCTYPES
+		if row.ref_doctype in doctypes
 	]
 	for row in versions:
 		target, fields = f"{row.ref_doctype} {row.docname}", ", ".join(get_changed_fields(row.data))
 		yield to_log_line("record_changed", row, row.owner, target=target, fields=fields)
 
 	versioned = {(row.ref_doctype, row.docname) for row in versions}
-	for doctype in WATCHED_DOCTYPES:
+	for doctype in doctypes:
 		for row in get_rows(doctype, ["modified_by"], start, end, by="modified"):
-			is_new = row.creation >= start
-			if not is_new and (doctype, row.name) in versioned:
+			if row.creation == row.at or (doctype, row.name) in versioned:
 				continue
 			target = f"{doctype} {row.name}"
 			row.name = f"{target}:{row.at}"
-			kind = "record_created" if is_new else "record_changed"
-			yield to_log_line(kind, row, row.owner if is_new else row.modified_by, target=target)
-
-
-def get_deleted_records(start: datetime, end: datetime) -> Iterator[dict]:
-	"""Return who deleted which record."""
-	for row in get_rows("Deleted Document", ["deleted_doctype", "deleted_name"], start, end):
-		if row.deleted_doctype in WATCHED_DOCTYPES:
-			target = f"{row.deleted_doctype} {row.deleted_name}"
-			yield to_log_line("record_deleted", row, row.owner, target=target)
+			yield to_log_line("record_changed", row, row.modified_by, target=target)
 
 
 def get_changed_fields(version: str) -> list[str]:
@@ -150,6 +144,8 @@ def get_rows(
 ) -> list[frappe._dict]:
 	"""Return the records whose `by` time is in the period, each with that time as `at`."""
 	if frappe.get_meta(doctype).issingle:
+		if by == "creation":
+			return []
 		single = frappe.get_doc(doctype)
 		modified = get_datetime(single.modified)
 		if not modified or not start <= modified < end:
@@ -170,18 +166,18 @@ def get_rows(
 
 
 def get_request_events(start: datetime, end: datetime) -> list[dict]:
-	"""Count the sign-in, Desk and secret requests of each address, from the web log of this bench."""
+	"""Count the sign-in, Desk and secret requests of each address in each minute, from the web log."""
 	requests_by_address = Counter()
-	for address, method, path, status in read_access_log(to_utc(start), to_utc(end)):
+	for at, address, method, path, status in read_access_log(to_utc(start), to_utc(end)):
 		if kind := get_request_kind(method, path, status):
-			requests_by_address[kind, address] += 1
+			requests_by_address[kind, address, int((at - to_utc(start)).total_seconds() // 60)] += 1
 
-	return [
-		to_log_line(
-			kind, frappe._dict(name=f"{address}:{start}", at=start), address=address, count=str(count)
-		)
-		for (kind, address), count in requests_by_address.most_common(MAXIMUM_ADDRESSES)
-	]
+	events = []
+	for (kind, address, minute), count in requests_by_address.most_common(MAXIMUM_REQUEST_EVENTS):
+		at = start + timedelta(minutes=minute)
+		row = frappe._dict(name=f"{address}:{at}", at=at)
+		events.append(to_log_line(kind, row, address=address, count=str(count)))
+	return events
 
 
 def get_request_kind(method: str, path: str, status: int) -> str | None:
@@ -192,10 +188,17 @@ def get_request_kind(method: str, path: str, status: int) -> str | None:
 		return "request_refused"
 	if status >= 300:
 		return None
-	return next((kind for kind, pattern in SENSITIVE_PATHS.items() if pattern.search(path)), None)
+
+	# Desk refuses a guest, so an answered Desk page shows a signed-in person.
+	patterns = {
+		"request_password_read": "get_password",
+		"request_api_key": "generate_keys",
+		"request_desk": "^/(app|desk)(/|$)",
+	}
+	return next((kind for kind, pattern in patterns.items() if re.search(pattern, path)), None)
 
 
-def read_access_log(start: datetime, end: datetime) -> Iterator[tuple[str, str, str, int]]:
+def read_access_log(start: datetime, end: datetime) -> Iterator[tuple[datetime, str, str, str, int]]:
 	"""Yield the requests of the period from the end of the web log, newest first."""
 	path = os.path.join(get_bench_path(), "logs", "nginx-access.log")
 	if not os.path.exists(path):
@@ -215,7 +218,7 @@ def read_access_log(start: datetime, end: datetime) -> Iterator[tuple[str, str, 
 		if at < start:
 			return
 		if at < end:
-			yield address, method, url, int(status)
+			yield at, address, method, url, int(status)
 
 
 def to_log_line(kind: str, row: frappe._dict, user: str | None = None, **attributes: str | None) -> dict:

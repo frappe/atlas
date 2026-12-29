@@ -19,6 +19,7 @@ from atlas.vm.core.vm_state import SLEEP_STATES
 
 MEBIBYTE = 1 << 20
 WARPGATE_WAITING_SINCE_CACHE_KEY = "atlas:warpgate-sync-waiting-since"
+SECURITY_EVENTS_CURSOR_KEY = "atlas:telemetry:security_events_cursor"
 # Probes run in parallel, so a slow node delays the minute's push by this much at most.
 READINESS_TIMEOUT_SECONDS = 3
 # The newest failed jobs of each queue that name the failing methods. Older ones are outside the hour.
@@ -59,6 +60,7 @@ class AtlasGauges:
 		self.add_file_systems()
 		self.add_certificates()
 		self.add_warpgate_sync()
+		self.add_security_events()
 		return self.samples
 
 	def add(self, metric: str, value: float, **labels: str) -> None:
@@ -357,6 +359,14 @@ class AtlasGauges:
 			WARPGATE_WAITING_SINCE_CACHE_KEY, generator=lambda: self.now
 		)
 		self.add("atlas_warpgate_sync_age_seconds", (self.now - get_datetime(synced_at)).total_seconds())
+
+	def add_security_events(self) -> None:
+		"""Report the time since the last security events that Datum accepted. Without a position, the job starts
+		5 minutes back, and the age counts from there, so a job that never works still alerts."""
+		sent_until = frappe.cache.get_value(
+			SECURITY_EVENTS_CURSOR_KEY, generator=lambda: str(self.now - timedelta(minutes=5))
+		)
+		self.add("atlas_security_events_age_seconds", (self.now - get_datetime(sent_until)).total_seconds())
 
 	def latest_usages(self) -> list:
 		"""Return the newest usage sample of each host from the last hour."""

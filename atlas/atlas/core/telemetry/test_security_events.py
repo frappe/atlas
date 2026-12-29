@@ -10,8 +10,8 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import now_datetime
 
 from atlas.atlas.core.telemetry import security_events
+from atlas.atlas.core.telemetry.collectors import SECURITY_EVENTS_CURSOR_KEY, AtlasGauges
 from atlas.atlas.core.telemetry.security_events import (
-	CURSOR_KEY,
 	get_record_events,
 	get_request_events,
 	send_new_security_events,
@@ -74,6 +74,13 @@ class TestRecordEvents(IntegrationTestCase):
 
 		self.assertEqual(len({line["attributes"]["event"] for line in changes}), 2)
 
+	def test_a_record_that_changed_after_the_period_is_still_created_in_it(self) -> None:
+		role = frappe.get_doc(doctype="Role", role_name="Telemetry new test").insert()
+		later = now_datetime() + timedelta(minutes=1)
+		role.db_set("modified", later, update_modified=False)
+
+		self.assertIn("Role Telemetry new test", self.get_events("record_created"))
+
 	def test_a_task_that_ended_is_sent_with_its_result(self) -> None:
 		task = frappe.get_doc(
 			doctype="SSH Task", target_type="Metal Server", target="host-1", status="Pending", script="true"
@@ -102,15 +109,7 @@ class TestRequestEvents(IntegrationTestCase):
 			'203.0.113.5 [14/Oct/2026:11:00:50 +0530] "GET /app/user" 301 "atlas.example" 0.010',
 			f"203.0.113.1 [14/Oct/2026:11:01:00 +0530] {login.format(status=401)}",
 		]
-		with tempfile.TemporaryDirectory() as bench:
-			log = Path(bench, "logs", "nginx-access.log")
-			log.parent.mkdir()
-			log.write_text("\n".join(lines) + "\n")
-			with (
-				patch.object(security_events, "get_bench_path", return_value=bench),
-				self.set_system_timezone("Asia/Kolkata"),
-			):
-				events = get_request_events(datetime(2026, 10, 14, 11), datetime(2026, 10, 14, 11, 1))
+		events = self.get_events(lines, 1)
 
 		counts = {
 			(line["attributes"]["kind"], line["attributes"]["address"]): line["attributes"]["count"]
@@ -125,6 +124,28 @@ class TestRequestEvents(IntegrationTestCase):
 			},
 		)
 
+	def test_a_long_period_counts_each_minute(self) -> None:
+		line = '203.0.113.1 [14/Oct/2026:11:{minute}:05 +0530] "POST /api/method/login" 401 "atlas.example" 0.010'
+		events = self.get_events(
+			[line.format(minute="00"), line.format(minute="19"), line.format(minute="19")], 20
+		)
+
+		counts = {event["ts"]: event["attributes"]["count"] for event in events}
+		self.assertEqual(counts, {"2026-10-14T05:30:00+00:00": "1", "2026-10-14T05:49:00+00:00": "2"})
+
+	def get_events(self, lines: list[str], minutes: int) -> list[dict]:
+		"""Return the request events of the minutes after 11:00, from a web log with these lines."""
+		start = datetime(2026, 10, 14, 11)
+		with tempfile.TemporaryDirectory() as bench:
+			log = Path(bench, "logs", "nginx-access.log")
+			log.parent.mkdir()
+			log.write_text("\n".join(lines) + "\n")
+			with (
+				patch.object(security_events, "get_bench_path", return_value=bench),
+				self.set_system_timezone("Asia/Kolkata"),
+			):
+				return get_request_events(start, start + timedelta(minutes=minutes))
+
 	@staticmethod
 	def set_system_timezone(name: str):
 		return patch("atlas.atlas.core.telemetry.datum.get_system_timezone", return_value=name)
@@ -133,7 +154,7 @@ class TestRequestEvents(IntegrationTestCase):
 class TestCursor(IntegrationTestCase):
 	def test_events_that_datum_refused_are_sent_again(self) -> None:
 		created = now_datetime() - timedelta(minutes=2)
-		frappe.cache.set_value(CURSOR_KEY, str(created - timedelta(minutes=1)))
+		frappe.cache.set_value(SECURITY_EVENTS_CURSOR_KEY, str(created - timedelta(minutes=1)))
 		role = frappe.get_doc(doctype="Role", role_name="Telemetry cursor test").insert()
 		role.db_set({"creation": created, "modified": created}, update_modified=False)
 		sent = []
@@ -150,3 +171,29 @@ class TestCursor(IntegrationTestCase):
 
 		targets = [line["attributes"].get("target") for lines in sent for line in lines]
 		self.assertEqual(targets.count("Role Telemetry cursor test"), 1)
+
+	def test_the_age_grows_until_datum_accepts_the_events(self) -> None:
+		frappe.cache.set_value(SECURITY_EVENTS_CURSOR_KEY, str(now_datetime() - timedelta(minutes=20)))
+
+		with (
+			patch.object(security_events, "issue_datum_token", return_value="token"),
+			patch.object(security_events, "get_record_events", return_value=[{}]),
+			patch.object(security_events, "send_log_lines", side_effect=requests.ConnectionError) as send,
+		):
+			send_new_security_events("https://datum.example")
+			self.assertAlmostEqual(self.get_age(), 20 * 60, delta=5)
+			send.side_effect = None
+			send_new_security_events("https://datum.example")
+			self.assertAlmostEqual(self.get_age(), 30, delta=5)
+
+	def test_a_job_that_never_ran_has_an_age(self) -> None:
+		frappe.cache.delete_value(SECURITY_EVENTS_CURSOR_KEY)
+		self.get_age()
+
+		self.assertIsNotNone(frappe.cache.get_value(SECURITY_EVENTS_CURSOR_KEY))
+
+	@staticmethod
+	def get_age() -> float:
+		gauges = AtlasGauges("2026-10-27T12:00:00")
+		gauges.add_security_events()
+		return gauges.samples[0]["value"]

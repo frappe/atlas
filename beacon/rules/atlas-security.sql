@@ -1,5 +1,5 @@
 -- title: Atlas access changed
--- description: Someone changed a script or user access in Atlas, ran Python in its System Console, signed in from a new address, or tries to sign in many times.
+-- description: Someone changed a script or user access in Atlas, ran Python in its System Console, read a secret, used a new address, or tries to sign in many times. Or Atlas stopped sending these events.
 -- severity: High
 -- resource_type: Atlas
 -- runbook_url: https://github.com/frappe/atlas/blob/develop/beacon/runbooks/atlas-security.md
@@ -34,6 +34,21 @@ FROM (
 )
 GROUP BY address
 HAVING sum(failures) >= 20
+UNION ALL
+SELECT 'atlas', concat('secret:', address), toFloat64(count()), concat(if(max(kind) = 'request_password_read', 'A password was read', 'An API key was made'), ' from ', address), 'Medium'
+FROM (
+    SELECT attributes['address'] AS address, any(attributes['kind']) AS kind
+    FROM datum.logs
+    WHERE resource_id = 'atlas' AND product = 'atlas' AND service = 'atlas' AND source = 'event' AND ts > now() - INTERVAL 1 HOUR
+      AND attributes['kind'] IN ('request_password_read', 'request_api_key')
+    GROUP BY address, attributes['event']
+)
+GROUP BY address
+UNION ALL
+-- Atlas moves its position each minute, so an old position means that the job or its push fails. The atlas-silent rule covers a stopped Atlas.
+SELECT 'atlas', 'events-stopped', value, concat('Atlas sent no security events for ', toString(round(value / 60)), ' min (limit 15 min)'), 'High'
+FROM datum.latest_value(metric = 'atlas_security_events_age_seconds', window = 600)
+WHERE resource_id = 'atlas' AND value >= 900
 UNION ALL
 -- A person opened Desk or signed in from a network (/24 for IPv4, /48 for IPv6) that did not do so in the 30 days that Datum keeps. A region without 7 days of events has no history to compare.
 SELECT 'atlas', concat('network:', network), toFloat64(count()), concat('Desk or sign-in from the new address ', argMax(address, ts)), 'Medium'

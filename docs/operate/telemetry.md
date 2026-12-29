@@ -176,7 +176,7 @@ The job keeps its position in Redis. If the position is lost, it starts again 5 
 | `login`, `logout`, `impersonate` | A sign-in, sign-out or impersonation, from the Activity Log. |
 | `ssh_task`, `metal_console`, `system_console` | A script that Atlas or a person ran. A task is sent when it is created and when it ends. |
 | `record_created`, `record_changed`, `record_deleted` | A change to a user, role, permission, script, OAuth client, webhook, Atlas Instance or Atlas Settings. |
-| `request_login`, `request_login_failed`, `request_desk`, `request_refused`, `request_password_read`, `request_api_key` | The `count` of these requests from one `address` in the period, from the web log of the bench. |
+| `request_login`, `request_login_failed`, `request_desk`, `request_refused`, `request_password_read`, `request_api_key` | The `count` of these requests from one `address` in one minute, from the web log of the bench. |
 
 | Attribute | Value |
 | --- | --- |
@@ -186,7 +186,7 @@ The job keeps its position in Redis. If the position is lost, it starts again 5 
 
 Atlas sends no passwords, keys, scripts, command output or field values. It sends no other request from the web log.
 
-The Beacon rule `atlas-security` alerts on a new or changed Server Script, a new staff user, changed roles, Python in the System Console, Desk use from a new network, and many failed sign-ins from one address.
+The Beacon rule `atlas-security` alerts on a new or changed Server Script, a new staff user, changed roles, Python in the System Console, a password read, a new API key, Desk use from a new network, and many failed sign-ins from one address. It also alerts when `atlas_security_events_age_seconds`, the time since the last events that Datum accepted, passes 15 minutes.
 
 The address of a `request_*` event comes from nginx. The address of a `login` event comes from the request headers. Use `request_login` when the exact address matters.
 
