@@ -43,6 +43,13 @@ ACCESS_LINE = re.compile(r'^(\S+) \[([^\]]+)\] "(\S+) (.*?)" (\d{3}) ')
 ACCESS_LOG_TAIL_BYTES = 32 * 1024 * 1024
 MAXIMUM_ADDRESSES = 1_000
 
+# An answered request to one of these paths. Desk refuses a guest, so its page shows a signed-in person.
+SENSITIVE_PATHS = {
+	"request_password_read": re.compile("get_password"),
+	"request_api_key": re.compile("generate_keys"),
+	"request_desk": re.compile("^/(app|desk)(/|$)"),
+}
+
 # Datum refuses the whole batch for one longer message. A console on many hosts has a long target.
 MAXIMUM_MESSAGE_LENGTH = 8_192
 
@@ -163,7 +170,7 @@ def get_rows(
 
 
 def get_request_events(start: datetime, end: datetime) -> list[dict]:
-	"""Count the sign-in and secret requests of each address, from the web log of this bench."""
+	"""Count the sign-in, Desk and secret requests of each address, from the web log of this bench."""
 	requests_by_address = Counter()
 	for address, method, path, status in read_access_log(to_utc(start), to_utc(end)):
 		if kind := get_request_kind(method, path, status):
@@ -185,9 +192,7 @@ def get_request_kind(method: str, path: str, status: int) -> str | None:
 		return "request_refused"
 	if status >= 300:
 		return None
-	if "get_password" in path:
-		return "request_password_read"
-	return "request_api_key" if "generate_keys" in path else None
+	return next((kind for kind, pattern in SENSITIVE_PATHS.items() if pattern.search(path)), None)
 
 
 def read_access_log(start: datetime, end: datetime) -> Iterator[tuple[str, str, str, int]]:

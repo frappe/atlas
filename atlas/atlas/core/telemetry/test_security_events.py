@@ -98,6 +98,8 @@ class TestRequestEvents(IntegrationTestCase):
 			f"203.0.113.1 [14/Oct/2026:11:00:10 +0530] {login.format(status=401)}",
 			f"203.0.113.2 [14/Oct/2026:11:00:20 +0530] {login.format(status=200)}",
 			'203.0.113.3 [14/Oct/2026:11:00:30 +0530] "GET /api/v1/virtual-machines" 200 "atlas.example" 0.010',
+			'203.0.113.4 [14/Oct/2026:11:00:40 +0530] "GET /app/user" 200 "atlas.example" 0.010',
+			'203.0.113.5 [14/Oct/2026:11:00:50 +0530] "GET /app/user" 301 "atlas.example" 0.010',
 			f"203.0.113.1 [14/Oct/2026:11:01:00 +0530] {login.format(status=401)}",
 		]
 		with tempfile.TemporaryDirectory() as bench:
@@ -115,7 +117,12 @@ class TestRequestEvents(IntegrationTestCase):
 			for line in events
 		}
 		self.assertEqual(
-			counts, {("request_login_failed", "203.0.113.1"): "2", ("request_login", "203.0.113.2"): "1"}
+			counts,
+			{
+				("request_login_failed", "203.0.113.1"): "2",
+				("request_login", "203.0.113.2"): "1",
+				("request_desk", "203.0.113.4"): "1",
+			},
 		)
 
 	@staticmethod
