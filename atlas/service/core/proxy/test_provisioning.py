@@ -43,6 +43,7 @@ class TestProvisioningSequence(UnitTestCase):
 				"virtual-machine",
 				"dns",
 				"secure-shell",
+				"connection-tracking",
 				"package",
 				"configuration",
 				"cluster-membership",

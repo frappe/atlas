@@ -111,6 +111,7 @@ class TestGatewayProvisioning(UnitTestCase):
 
 		self.assertLess(phases.index("cluster-membership"), phases.index("regional-dns"))
 		self.assertLess(phases.index("readiness"), phases.index("regional-dns"))
+		self.assertLess(phases.index("connection-tracking"), phases.index("package"))
 		self.assertLess(phases.index("package"), phases.index("configuration"))
 
 	def test_the_installer_receives_only_the_network_values(self) -> None:

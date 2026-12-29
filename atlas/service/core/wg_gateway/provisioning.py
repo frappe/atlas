@@ -13,6 +13,7 @@ from frappe import _
 from atlas.atlas.core.dns_providers import DnsRecord, HealthCheck
 from atlas.atlas.core.ssh import SSHRunner, wait_for_server
 from atlas.atlas.doctype.ssh_task.ssh_task import SSHTask
+from atlas.service.core.connection_tracking import disable_connection_tracking
 from atlas.service.core.service_package import WG_GATEWAY_PACKAGE
 from atlas.service.core.telemetry import enqueue_service_telemetry
 from atlas.service.core.wg_gateway.configuration import DAEMON_UNIT, GatewayConfiguration
@@ -116,6 +117,7 @@ class WireGuardGatewayProvisioner:
 			("network-gateway", self.enable_network_gateway),
 			("dns", self.update_dns_record),
 			("secure-shell", self.wait_for_ssh),
+			("connection-tracking", self.disable_connection_tracking),
 			("package", self.install_package),
 			("configuration", self.push_configuration),
 			("cluster-membership", self.push_cluster_membership),
@@ -161,6 +163,10 @@ class WireGuardGatewayProvisioner:
 			poll_interval_seconds=SSH_POLL_INTERVAL_SECONDS,
 			proxy_command=virtual_machine.get_ssh_proxy_command(),
 		)
+
+	def disable_connection_tracking(self) -> None:
+		"""Keep the conntrack module out of the guest kernel before the gateway serves."""
+		disable_connection_tracking(self.gateway.virtual_machine)
 
 	def install_package(self) -> None:
 		"""Install the gateway package. The network values compile into its eBPF filter."""

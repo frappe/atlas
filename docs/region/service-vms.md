@@ -21,6 +21,24 @@ The gateway firewall admits its WireGuard UDP port, TCP 443, and ICMP from any a
 
 Atlas reaches service SSH through the VM host, not a public address. See [Atlas access to hosts](host-access.md#ssh).
 
+## Why network service VMs do not track connections
+
+When the `nf_conntrack` kernel module is loaded, the kernel records every connection in the conntrack table, also without a rule that reads the state. When the table is full, the kernel drops new connections. The HTTP proxy, the IPv6 router and the WireGuard gateway use no NAT and no connection state, so the table only adds risk.
+
+Their setup does not load the module. To make sure that nothing loads it later, provisioning runs [disable-connection-tracking.sh](../../atlas/scripts/disable-connection-tracking.sh) in the guest before the service installs. Cargo does not run it.
+
+The script writes `/etc/modprobe.d/atlas-no-conntrack.conf`, which stops the module from loading, also when another module or an nft rule asks for it. If the module is loaded, the script unloads it. The script fails and names the holders when another module still uses it. You can run the script again safely.
+
+The Metal host still tracks the traffic of a service VM that has a public IPv4 address, because the host does the NAT for that address. See [host networking](../networking/host-networking.md#attach-a-public-address).
+
+To run the script on a service VM that was created before this step:
+
+```sh
+pilot frappe --site <site> execute atlas.service.core.connection_tracking.disable_connection_tracking --kwargs '{"virtual_machine": "<vm>"}'
+```
+
+To check a VM, `grep nf_conntrack /proc/modules` must print nothing. To allow the module again, delete `/etc/modprobe.d/atlas-no-conntrack.conf`.
+
 The service record and VM have different states. For example, the VM can exist while its service record is still `Pending`. Do not infer service readiness from the VM state.
 
 | Service status | Meaning |
