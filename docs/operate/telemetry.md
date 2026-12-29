@@ -186,6 +186,8 @@ The job keeps its position in Redis. If the position is lost, it starts again 5 
 
 Atlas sends no passwords, keys, scripts, command output or field values. It sends no other request from the web log.
 
+The Beacon rule `atlas-security` alerts on a new or changed Server Script, a new staff user, changed roles, use of the System Console, and many failed sign-ins from one address.
+
 The address of a `request_*` event comes from nginx. The address of a `login` event comes from the request headers. Use `request_login` when the exact address matters.
 
 The job keeps its position in Redis and reads at most 1 hour in each run. After a Datum outage it catches up. It reads only the last 32 MiB of the web log, so requests before that are not sent. A record that is committed more than 30 seconds after its time can be missed.
