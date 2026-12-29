@@ -239,7 +239,7 @@ class HostInstallation:
 			)
 
 		result = DatumAgent(runner, self.server.name, "metal").install(
-			send_metrics=False, info_units=("metal.service",), prelude=METALD_PROXY_PRELUDE
+			role="metal", send_metrics=False, info_units=("metal.service",), prelude=METALD_PROXY_PRELUDE
 		)
 		if not result.is_success:
 			throw_script_failure(
