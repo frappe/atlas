@@ -36,7 +36,7 @@ Atlas signs every token with its regional key for the `atlas-datum:<region ID>` 
 - A host gets telemetry right after Atlas installs metald on it, during provisioning or **Re-configure Metald**.
 - To repair one host, run **Configure Telemetry** (`configure_telemetry`) on its Metal Server.
 
-The SSH Task `install-host-monitoring.sh` installs smartmontools, and makes the RAID monitor `mdmonitor` log array events to the journal. Then, over direct SSH so that no SSH Task stores a token:
+The SSH Task `install-host-monitoring.sh` installs smartmontools, makes the RAID monitor `mdmonitor` log array events to the journal, and installs auditd with the [audit rules](#host-security-events). Then, over direct SSH so that no SSH Task stores a token:
 
 1. `configure-metald-telemetry.sh` writes the token to `metald.toml`.
 2. The Datum agent installs with `PRODUCT=metal`, no machine metrics, because metald sends them, the `info` lines of `metal.service`, and the role file `metal.yaml` for the [host security events](#host-security-events). When metald listens on `127.0.0.1:9003`, the agent writes through that proxy.
@@ -205,7 +205,9 @@ The Datum agent of a host reads `/var/log/audit/audit.log` and sends a line with
 | `temporary_program` | A program that ran from `/tmp`, `/var/tmp`, `/dev/shm` or memory. |
 | `audit_disabled` | Someone turned the audit of the kernel off. |
 
-The Beacon rule `host-intrusion` alerts on these events, on a new SSH key or address, on many failed sign-ins, and when auditd, the Wazuh agent or the Datum agent stops. Atlas does not install auditd or its rules. A host without them sends no `audit` lines and raises no alert for that.
+The Beacon rule `host-intrusion` alerts on these events, on a new SSH key or address, on many failed sign-ins, and when auditd, the Wazuh agent or the Datum agent stops.
+
+`install-host-monitoring.sh` installs auditd and writes `/etc/audit/rules.d/atlas.rules`. A host that already has a rule with the key `root_ssh` keeps its own rules, and Atlas adds none. Atlas does not install the Wazuh agent.
 
 ## Beacon resources
 
@@ -269,7 +271,7 @@ A `429` from Datum means the caller sent more than 12 requests a minute to one r
 
 - [metald telemetry package](../../metal/internal/telemetry/SPEC.md) owns the registry, the push, and the host collector.
 - [Atlas telemetry](../../atlas/atlas/core/telemetry/) owns Atlas metrics and tokens.
-- [install-host-monitoring.sh](../../atlas/scripts/install-host-monitoring.sh) installs smartmontools and RAID logging.
+- [install-host-monitoring.sh](../../atlas/scripts/install-host-monitoring.sh) installs smartmontools, RAID logging and the audit rules.
 - [configure-metald-telemetry.sh](../../atlas/scripts/configure-metald-telemetry.sh) writes the token of metald.
 - [agent.py](../../atlas/atlas/core/telemetry/agent.py) installs the Datum agent.
 
