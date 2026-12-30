@@ -212,7 +212,9 @@ class IPv6RouterServer(Document):
 	def _set_virtual_machine(self, name: str) -> None:
 		"""Store the router VM and its stable mesh address."""
 		self.virtual_machine = name
-		self.wireguard_mesh_ipv6 = get_virtual_machine_mesh_address(frappe._dict(name=name, tenant_id=0))
+		self.wireguard_mesh_ipv6 = get_virtual_machine_mesh_address(
+			frappe._dict(name=name, tenant_id=0, subnet_id=0)
+		)
 
 
 @frappe.whitelist(methods=["POST"])

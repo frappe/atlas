@@ -58,6 +58,7 @@ class VirtualInterfaceService(MetalRecordService):
 				"doctype": "Virtual Interface",
 				"is_draft": 1,
 				"tenant_id": server.managed_by_tenant_id,
+				"subnet_id": request.subnet_id,
 				"server": server.name,
 				"is_privileged": request.is_privileged,
 				"is_termination_protected": request.is_termination_protected,

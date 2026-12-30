@@ -48,6 +48,7 @@ class VirtualMachineResponse:
             is_burstable (bool | Unset): Whether the VM can use CPU above its baseline. Default: False.
             sliding_window_minutes (int | Unset): How far back average CPU use is measured. Zero when not burstable.
                 Default: 0.
+            subnet_id (int | Unset): Subnet in the tenant. Default: 0.
      """
 
     architecture: VirtualMachineResponseArchitecture
@@ -68,6 +69,7 @@ class VirtualMachineResponse:
     deep_sleep_after_idle_seconds: int | Unset = 0
     is_burstable: bool | Unset = False
     sliding_window_minutes: int | Unset = 0
+    subnet_id: int | Unset = 0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -121,6 +123,8 @@ class VirtualMachineResponse:
 
         sliding_window_minutes = self.sliding_window_minutes
 
+        subnet_id = self.subnet_id
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -149,6 +153,8 @@ class VirtualMachineResponse:
             field_dict["is_burstable"] = is_burstable
         if sliding_window_minutes is not UNSET:
             field_dict["sliding_window_minutes"] = sliding_window_minutes
+        if subnet_id is not UNSET:
+            field_dict["subnet_id"] = subnet_id
 
         return field_dict
 
@@ -233,6 +239,8 @@ class VirtualMachineResponse:
 
         sliding_window_minutes = d.pop("sliding_window_minutes", UNSET)
 
+        subnet_id = d.pop("subnet_id", UNSET)
+
         virtual_machine_response = cls(
             architecture=architecture,
             cpu_millicores=cpu_millicores,
@@ -252,6 +260,7 @@ class VirtualMachineResponse:
             deep_sleep_after_idle_seconds=deep_sleep_after_idle_seconds,
             is_burstable=is_burstable,
             sliding_window_minutes=sliding_window_minutes,
+            subnet_id=subnet_id,
         )
 
 

@@ -148,6 +148,7 @@ def list_virtual_machines(query: ListQuery) -> Page[VirtualMachineListResponse]:
 		fields=[
 			"name",
 			"tenant_id",
+			"subnet_id",
 			"virtual_machine_image",
 			"architecture",
 			"cpu_millicores",

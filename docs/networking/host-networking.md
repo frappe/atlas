@@ -48,6 +48,8 @@ When one VM calls another's public address, SNAT checks the original destination
 
 This return path matters across tenants: WG Mesh would drop a direct mesh reply between them.
 
+When a VM loses a public address, Metal also deletes the host conntrack entries of that address. Open connections through the address stop. The next outbound packet leaves with the default source address of the host.
+
 ## Firewall rules
 
 Metal installs namespace filtering before public or mesh attachment.

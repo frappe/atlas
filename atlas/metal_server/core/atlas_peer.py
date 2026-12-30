@@ -105,7 +105,7 @@ class AtlasPeer:
 				doctype,
 				# "is set" never matches the uuid column server. A VM without a server has no host peer.
 				filters={"tenant_id": 0, "is_draft": 0},
-				fields=["name", "tenant_id", "server"],
+				fields=["name", "tenant_id", "subnet_id", "server"],
 				order_by="name asc",
 			):
 				addresses.setdefault(record.server, []).append(

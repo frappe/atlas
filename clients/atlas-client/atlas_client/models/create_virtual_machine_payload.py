@@ -64,6 +64,8 @@ class CreateVirtualMachinePayload:
             sliding_window_minutes (int | Unset): How far back the average CPU use of a burstable VM is measured. Zero uses
                 60. Default: 0.
             ssh_keys (list[str] | Unset): Authorized SSH public keys.
+            subnet_id (int | Unset): Subnet in the tenant. The mesh connects only the same subnet. It cannot change later.
+                Default: 0.
             tags (CreateVirtualMachinePayloadTags | Unset): Resource tags as key-value pairs.
             user_data (str | Unset): Cloud-init user data supplied to the guest. Default: ''.
      """
@@ -92,6 +94,7 @@ class CreateVirtualMachinePayload:
     sleep_after_idle_seconds: int | Unset = 0
     sliding_window_minutes: int | Unset = 0
     ssh_keys: list[str] | Unset = UNSET
+    subnet_id: int | Unset = 0
     tags: CreateVirtualMachinePayloadTags | Unset = UNSET
     user_data: str | Unset = ''
 
@@ -184,6 +187,8 @@ class CreateVirtualMachinePayload:
 
 
 
+        subnet_id = self.subnet_id
+
         tags: dict[str, Any] | Unset = UNSET
         if not isinstance(self.tags, Unset):
             tags = self.tags.to_dict()
@@ -239,6 +244,8 @@ class CreateVirtualMachinePayload:
             field_dict["sliding_window_minutes"] = sliding_window_minutes
         if ssh_keys is not UNSET:
             field_dict["ssh_keys"] = ssh_keys
+        if subnet_id is not UNSET:
+            field_dict["subnet_id"] = subnet_id
         if tags is not UNSET:
             field_dict["tags"] = tags
         if user_data is not UNSET:
@@ -375,6 +382,8 @@ class CreateVirtualMachinePayload:
         ssh_keys = cast(list[str], d.pop("ssh_keys", UNSET))
 
 
+        subnet_id = d.pop("subnet_id", UNSET)
+
         _tags = d.pop("tags", UNSET)
         tags: CreateVirtualMachinePayloadTags | Unset
         if isinstance(_tags,  Unset):
@@ -412,6 +421,7 @@ class CreateVirtualMachinePayload:
             sleep_after_idle_seconds=sleep_after_idle_seconds,
             sliding_window_minutes=sliding_window_minutes,
             ssh_keys=ssh_keys,
+            subnet_id=subnet_id,
             tags=tags,
             user_data=user_data,
         )

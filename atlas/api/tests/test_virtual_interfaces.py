@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 from unittest.mock import Mock, patch
 from uuid import uuid7
 
@@ -51,6 +52,27 @@ class TestVirtualInterfaceRoutes(IntegrationTestCase):
 			patch("frappe.db.commit"),
 		):
 			return call_route(create_virtual_interface)
+
+	def test_the_subnet_is_in_the_mesh_address_and_cannot_change(self) -> None:
+		host = self.insert_host(is_externally_managed=1, managed_by_tenant_id=TENANT_ID)
+
+		status, body = self.create_on(host, TENANT_ID, subnet_id=5)
+
+		self.assertEqual((status, body["subnet_id"]), (202, 5), body)
+		network = self.metal_client.put_virtual_machine.call_args.args[1]["network"]
+		address = int(ipaddress.IPv6Address(network["wireguard_mesh_ipv6"]))
+		self.assertEqual((address >> 48) & 0xFFFF, 5)
+		interface = frappe.get_doc("Virtual Interface", body["id"])
+		interface.subnet_id = 6
+		with self.assertRaises(frappe.CannotChangeConstantError):
+			interface.save()
+
+	def test_a_subnet_above_1023_is_refused(self) -> None:
+		host = self.insert_host(is_externally_managed=1, managed_by_tenant_id=TENANT_ID)
+
+		status, _ = self.create_on(host, TENANT_ID, subnet_id=1024)
+
+		self.assertEqual(status, 400)
 
 	def test_a_tenant_creates_an_interface_on_its_own_host(self) -> None:
 		host = self.insert_host(is_externally_managed=1, managed_by_tenant_id=TENANT_ID)

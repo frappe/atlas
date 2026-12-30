@@ -123,8 +123,13 @@ func (allocator *LinuxAllocator) Release(ctx context.Context, request ReleaseReq
 	rulesError := errors.Join(removePublicIPv4Rules(ctx, virtualMachineID), removePublicIPv6Rules(ctx, virtualMachineID))
 	if allocator.publicInterfaceName != "" {
 		rulesError = errors.Join(rulesError,
-			releasePublicIPv4Claims(ctx, request.UserID, allocator.publicInterfaceName, ""),
-			releasePublicIPv6Claims(ctx, request.UserID, allocator.publicInterfaceName, ""))
+			releasePublicIPv4Claims(ctx, request.VirtualMachineID, request.UserID, allocator.publicInterfaceName, ""),
+			releasePublicIPv6Claims(ctx, request.VirtualMachineID, request.UserID, allocator.publicInterfaceName, ""))
+	}
+
+	// The veth holds the routes that mark the claims, so a retry needs the namespace.
+	if rulesError != nil {
+		return errors.Join(trafficError, meshError, rulesError)
 	}
 
 	// A retry after a partial release still finds the process namespace.
@@ -135,15 +140,15 @@ func (allocator *LinuxAllocator) Release(ctx context.Context, request ReleaseReq
 
 	exists, err := networkNamespaceExists(ctx, virtualMachineID)
 	if err != nil {
-		return errors.Join(trafficError, meshError, rulesError, processNamespaceError, err)
+		return errors.Join(trafficError, meshError, processNamespaceError, err)
 	}
 	if !exists {
-		return errors.Join(trafficError, meshError, rulesError, processNamespaceError)
+		return errors.Join(trafficError, meshError, processNamespaceError)
 	}
 	namespaceRulesError := removePublicIPv4NamespaceRules(ctx, virtualMachineID)
 
 	namespaceError := platform.Run(ctx, "ip", "netns", "del", namespaceName(virtualMachineID))
-	return errors.Join(trafficError, meshError, rulesError, processNamespaceError, namespaceRulesError, namespaceError)
+	return errors.Join(trafficError, meshError, processNamespaceError, namespaceRulesError, namespaceError)
 }
 
 func (allocator *LinuxAllocator) convergeTrafficMonitoring(enabled, failOnAttachError bool, request request) error {
@@ -294,10 +299,10 @@ func (allocator *LinuxAllocator) currentTime() time.Time {
 // removeUnwanted tears down what this request no longer asks for.
 func (allocator *LinuxAllocator) removeUnwanted(ctx context.Context, request request) error {
 	if allocator.publicInterfaceName != "" {
-		if err := releasePublicIPv4Claims(ctx, request.UserID, allocator.publicInterfaceName, request.PublicIPv4); err != nil {
+		if err := releasePublicIPv4Claims(ctx, request.VirtualMachineID, request.UserID, allocator.publicInterfaceName, request.PublicIPv4); err != nil {
 			return err
 		}
-		if err := releasePublicIPv6Claims(ctx, request.UserID, allocator.publicInterfaceName, request.PublicIPv6); err != nil {
+		if err := releasePublicIPv6Claims(ctx, request.VirtualMachineID, request.UserID, allocator.publicInterfaceName, request.PublicIPv6); err != nil {
 			return err
 		}
 	}

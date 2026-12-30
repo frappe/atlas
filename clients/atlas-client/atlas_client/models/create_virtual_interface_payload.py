@@ -40,6 +40,8 @@ class CreateVirtualInterfacePayload:
             public_ipv6 (None | str | Unset): Reserved public IPv6 allocation ID, or null.
             public_network_throughput_mibps (int | Unset): Public network throughput limit in MiB/s. Zero removes the limit.
                 Default: 0.
+            subnet_id (int | Unset): Subnet in the tenant. The mesh connects only the same subnet. It cannot change later.
+                Default: 0.
             tags (CreateVirtualInterfacePayloadTags | Unset): Resource tags as key-value pairs.
      """
 
@@ -52,6 +54,7 @@ class CreateVirtualInterfacePayload:
     public_ipv4: None | str | Unset = UNSET
     public_ipv6: None | str | Unset = UNSET
     public_network_throughput_mibps: int | Unset = 0
+    subnet_id: int | Unset = 0
     tags: CreateVirtualInterfacePayloadTags | Unset = UNSET
 
 
@@ -89,6 +92,8 @@ class CreateVirtualInterfacePayload:
 
         public_network_throughput_mibps = self.public_network_throughput_mibps
 
+        subnet_id = self.subnet_id
+
         tags: dict[str, Any] | Unset = UNSET
         if not isinstance(self.tags, Unset):
             tags = self.tags.to_dict()
@@ -115,6 +120,8 @@ class CreateVirtualInterfacePayload:
             field_dict["public_ipv6"] = public_ipv6
         if public_network_throughput_mibps is not UNSET:
             field_dict["public_network_throughput_mibps"] = public_network_throughput_mibps
+        if subnet_id is not UNSET:
+            field_dict["subnet_id"] = subnet_id
         if tags is not UNSET:
             field_dict["tags"] = tags
 
@@ -169,6 +176,8 @@ class CreateVirtualInterfacePayload:
 
         public_network_throughput_mibps = d.pop("public_network_throughput_mibps", UNSET)
 
+        subnet_id = d.pop("subnet_id", UNSET)
+
         _tags = d.pop("tags", UNSET)
         tags: CreateVirtualInterfacePayloadTags | Unset
         if isinstance(_tags,  Unset):
@@ -189,6 +198,7 @@ class CreateVirtualInterfacePayload:
             public_ipv4=public_ipv4,
             public_ipv6=public_ipv6,
             public_network_throughput_mibps=public_network_throughput_mibps,
+            subnet_id=subnet_id,
             tags=tags,
         )
 

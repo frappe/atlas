@@ -244,8 +244,8 @@ class TestServerUsage(UnitTestCase):
 
 	def test_a_privileged_virtual_interface_crosses_tenants_like_a_virtual_machine(self) -> None:
 		rows_by_doctype = {
-			"Virtual Machine": [frappe._dict(name="vm-0-0001", tenant_id=0)],
-			"Virtual Interface": [frappe._dict(name="vif-0-0002", tenant_id=0)],
+			"Virtual Machine": [frappe._dict(name="vm-0-0001", tenant_id=0, subnet_id=0)],
+			"Virtual Interface": [frappe._dict(name="vif-0-0002", tenant_id=0, subnet_id=0)],
 		}
 		with (
 			patch(
@@ -297,7 +297,7 @@ class TestServerUsage(UnitTestCase):
 			{"is_privileged": 1, "is_draft": 0, "is_terminating": 0},
 		)
 		# One query keeps address lookup independent of VM count.
-		self.assertEqual(get_all.call_args.kwargs["fields"], ["name", "tenant_id"])
+		self.assertEqual(get_all.call_args.kwargs["fields"], ["name", "tenant_id", "subnet_id"])
 		get_doc.assert_not_called()
 
 	def test_wireguard_peers_carry_the_stored_mesh_address(self) -> None:

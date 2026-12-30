@@ -23,7 +23,7 @@ HOST = frappe._dict(
 	port=51820,
 	endpoint_address="10.1.0.7",
 )
-PROXY = frappe._dict(name="vm-0000082", tenant_id=0, server="host-1")
+PROXY = frappe._dict(name="vm-0000082", tenant_id=0, subnet_id=0, server="host-1")
 
 
 class TestAtlasPeer(UnitTestCase):

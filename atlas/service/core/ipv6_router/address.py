@@ -33,7 +33,9 @@ def get_routed_ipv6(prefix: str, mesh_address: str) -> str:
 	machine = mesh & 0xFFFFFFFFFFFFFFFF
 	if machine >= 1 << MACHINE_BITS:
 		frappe.throw(
-			_("Mesh address {0} has padding that the routed IPv6 layout cannot hold.").format(mesh_address),
+			_("Mesh address {0} has a subnet or padding that the routed IPv6 layout cannot hold.").format(
+				mesh_address
+			),
 			exc=AtlasUserError,
 		)
 

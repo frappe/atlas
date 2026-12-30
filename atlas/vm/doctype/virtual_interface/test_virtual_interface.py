@@ -18,7 +18,9 @@ class TestVirtualInterface(IntegrationTestCase):
 		self.assertEqual(interface.name.removeprefix("vif-"), _next(virtual_machine_name.removeprefix("vm-")))
 		self.assertNotEqual(
 			get_virtual_machine_mesh_address(interface, 1),
-			get_virtual_machine_mesh_address(frappe._dict(name=virtual_machine_name, tenant_id=4242), 1),
+			get_virtual_machine_mesh_address(
+				frappe._dict(name=virtual_machine_name, tenant_id=4242, subnet_id=0), 1
+			),
 		)
 
 	def test_only_the_tenant_of_a_ready_host_gets_an_interface(self) -> None:

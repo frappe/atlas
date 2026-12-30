@@ -8,6 +8,7 @@ from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
 
+from ..types import UNSET, Unset
 from typing import cast
 
 if TYPE_CHECKING:
@@ -42,6 +43,7 @@ class VirtualInterfaceDetailResponse:
             public_ipv6 (None | PublicIPResponse): Attached public IPv6 allocation, or null.
             tags (VirtualInterfaceDetailResponseTags): Resource tags as key-value pairs.
             tenant_id (int): Tenant that owns the Virtual Interface.
+            subnet_id (int | Unset): Subnet in the tenant. Default: 0.
      """
 
     created_at: int
@@ -57,6 +59,7 @@ class VirtualInterfaceDetailResponse:
     public_ipv6: None | PublicIPResponse
     tags: VirtualInterfaceDetailResponseTags
     tenant_id: int
+    subnet_id: int | Unset = 0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
 
@@ -102,6 +105,8 @@ class VirtualInterfaceDetailResponse:
 
         tenant_id = self.tenant_id
 
+        subnet_id = self.subnet_id
+
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -120,6 +125,8 @@ class VirtualInterfaceDetailResponse:
             "tags": tags,
             "tenant_id": tenant_id,
         })
+        if subnet_id is not UNSET:
+            field_dict["subnet_id"] = subnet_id
 
         return field_dict
 
@@ -201,6 +208,8 @@ class VirtualInterfaceDetailResponse:
 
         tenant_id = d.pop("tenant_id")
 
+        subnet_id = d.pop("subnet_id", UNSET)
+
         virtual_interface_detail_response = cls(
             created_at=created_at,
             current_state=current_state,
@@ -215,6 +224,7 @@ class VirtualInterfaceDetailResponse:
             public_ipv6=public_ipv6,
             tags=tags,
             tenant_id=tenant_id,
+            subnet_id=subnet_id,
         )
 
 

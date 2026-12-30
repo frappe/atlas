@@ -117,7 +117,7 @@ func claimPublicIPv4(ctx context.Context, userID uint32, publicInterfaceName, pu
 }
 
 // releasePublicIPv4Claims removes every public address claim of the VM except keep.
-func releasePublicIPv4Claims(ctx context.Context, userID uint32, publicInterfaceName, keep string) error {
+func releasePublicIPv4Claims(ctx context.Context, virtualMachineID string, userID uint32, publicInterfaceName, keep string) error {
 	hostVirtualEthernet, _ := virtualEthernetNames(userID)
 	exists, err := networkLinkExists(ctx, hostVirtualEthernet)
 	if err != nil || !exists {
@@ -133,8 +133,10 @@ func releasePublicIPv4Claims(ctx context.Context, userID uint32, publicInterface
 		if len(fields) == 0 || fields[0] == keep {
 			continue
 		}
-		// The route marks the claim, so it goes only after the proxy entry.
-		err := removeProxyNeighbour(ctx, "-4", fields[0], publicInterfaceName)
+		// The route marks the claim, so it goes last and a failed release runs again.
+		err := releasePublicAddress(ctx, "-4", fields[0], publicInterfaceName, func() error {
+			return removePublicIPv4Rules(ctx, virtualMachineID)
+		})
 		if err == nil {
 			err = platform.Run(ctx, "ip", "-4", "route", "del", fields[0]+"/32", "dev", hostVirtualEthernet)
 		}
@@ -166,7 +168,7 @@ func claimPublicIPv6(ctx context.Context, publicInterfaceName, publicIPv6 string
 
 // releasePublicIPv6Claims removes every public address claim of the VM except keep.
 // The mesh routes each public /128 through the host veth, so these routes list the claims.
-func releasePublicIPv6Claims(ctx context.Context, userID uint32, publicInterfaceName, keep string) error {
+func releasePublicIPv6Claims(ctx context.Context, virtualMachineID string, userID uint32, publicInterfaceName, keep string) error {
 	hostVirtualEthernet, _ := virtualEthernetNames(userID)
 	exists, err := networkLinkExists(ctx, hostVirtualEthernet)
 	if err != nil || !exists {
@@ -182,11 +184,26 @@ func releasePublicIPv6Claims(ctx context.Context, userID uint32, publicInterface
 		if len(fields) == 0 || strings.Contains(fields[0], "/") || fieldAfter(fields, "via") == "" || fields[0] == strings.TrimSuffix(keep, "/128") {
 			continue
 		}
-		if err := removeProxyNeighbour(ctx, "-6", fields[0], publicInterfaceName); err != nil {
+		err := releasePublicAddress(ctx, "-6", fields[0], publicInterfaceName, func() error {
+			return removePublicIPv6Rules(ctx, virtualMachineID)
+		})
+		if err != nil {
 			return fmt.Errorf("release the public IPv6 claim of %s: %w", fields[0], err)
 		}
 	}
 	return nil
+}
+
+// releasePublicAddress removes the proxy entry, the NAT rules and the open connections of one address.
+// The connections go after the rules, so a new packet cannot get the address again.
+func releasePublicAddress(ctx context.Context, familyFlag, address, publicInterfaceName string, removeRules func() error) error {
+	if err := removeProxyNeighbour(ctx, familyFlag, address, publicInterfaceName); err != nil {
+		return err
+	}
+	if err := removeRules(); err != nil {
+		return err
+	}
+	return deleteTrackedConnections(ctx, address)
 }
 
 // hasProxyNeighbour reports whether the host already answers for the address on the public interface.

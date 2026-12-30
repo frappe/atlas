@@ -22,6 +22,7 @@ This package converges one VM network and applies the host WireGuard peer set. I
 - A VM with a mesh address needs a veth pair. Only a warm-image capture VM has neither. `Release` removes mesh registration before deleting the namespace.
 - `routes.go` restores the `default` prefix and host route lengths that `ip` omits. IPv4 NAT exists only while an IPv4 route uses `host`.
 - Public-address rules are found by their `metal-public-ipv4-<vm-id>` or `metal-public-ipv6-<vm-id>` comments. Treat each rule set as one unit. For `iptables -C`, only exit code 1 means absent.
+- To release a public address, remove its rules, then its conntrack entries, then the route that marks the claim. `Release` keeps the namespace when this fails, so a retry still finds the claim. Do not use the kernel conntrack filter, because it selects the wrong IPv6 entries.
 - Traffic policers sit on the namespace end of the veth. WG Mesh owns the host end. Private filters have priority over public filters.
 - `LinuxAllocator` attaches monitoring after TAP creation and detaches it before TAP removal. `vm.Manager` decides when a VM sleeps. The monitor only reports activity.
 - The TAP eBPF hook counts unicast packets and returns `TCX_NEXT`. IPv6 multicast, replies on TCP connections that the guest started, and UDP replies from ports 53, 123, and 443 must not keep an idle VM awake. Use attachment time as the idle baseline, not wall-clock time.

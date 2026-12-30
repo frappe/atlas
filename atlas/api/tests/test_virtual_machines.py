@@ -63,6 +63,7 @@ def build_virtual_machine(tenant_id: int = TENANT_ID, **overrides) -> SimpleName
 		"is_burstable": 0,
 		"baseline_cpu_millicores": 0,
 		"sliding_window_minutes": 0,
+		"subnet_id": 0,
 		"is_privileged": 0,
 		"is_termination_protected": 0,
 		"is_draft": 0,
