@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import http.cookiejar
+import ipaddress
 import json
 import os
 import secrets
@@ -17,11 +18,11 @@ import urllib.request
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-VERSION = "v0.29.1"
+VERSION = "v0.32.0"
 DOWNLOAD_URL = (
 	f"https://github.com/warp-tech/warpgate/releases/download/{VERSION}/warpgate-{VERSION}-x86_64-linux"
 )
-SHA256 = "470534bf570b2450dfce646c7e09bdd77b792db83f9865dc8eeca99ce70fc6bd"
+SHA256 = "a38edbd7f4a60fb64d2924992cc575190ef918b76601997f6b6dc84e9200e257"
 BINARY = Path("/usr/local/bin/warpgate")
 DATA = Path("/var/lib/warpgate")
 CONFIG = Path("/etc/warpgate.yaml")
@@ -77,7 +78,7 @@ NGINX_SERVER = """server {{
 	listen 443 ssl;
 	listen [::]:443 ssl;
 	server_name {name};
-	ssl_certificate {certificate};
+{access}	ssl_certificate {certificate};
 	ssl_certificate_key {key};
 
 	location / {{
@@ -313,6 +314,17 @@ class WarpgateInstaller:
 		)
 		return {"warpgate_api_token": token["secret"], "warpgate_api_token_id": token["token"]["id"]}
 
+	@property
+	def nginx_access(self) -> str:
+		"""Return the nginx rules for warpgate_allowed_networks in the site config, or nothing."""
+		site_config = json.loads((self.site_path / "site_config.json").read_text())
+		networks = [
+			ipaddress.ip_network(network) for network in site_config.get("warpgate_allowed_networks", [])
+		]
+		if not networks:
+			return ""
+		return "".join(f"\tallow {network};\n" for network in networks) + "\tdeny all;\n"
+
 	def configure_nginx(self) -> None:
 		"""Serve the UI. The Warpgate certificate holds the place until Atlas writes the wildcard one."""
 		tls = self.site_path / "private" / "warpgate"
@@ -325,7 +337,9 @@ class WarpgateInstaller:
 			for path in (tls, certificate, key):
 				os.chown(path, owner.st_uid, owner.st_gid)
 			os.chmod(key, 0o600)
-		content = NGINX_SERVER.format(name=self.external_host, certificate=certificate, key=key, url=URL)
+		content = NGINX_SERVER.format(
+			name=self.external_host, access=self.nginx_access, certificate=certificate, key=key, url=URL
+		)
 		if NGINX_CONFIG.exists() and NGINX_CONFIG.read_text() == content:
 			return
 		NGINX_CONFIG.write_text(content)

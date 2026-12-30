@@ -56,7 +56,7 @@ Atlas's `Virtual Machine State` is a **cache of the last host report**. VM lists
 | --- | --- | --- |
 | Client → Atlas | HTTPS with an issuer-bound EdDSA token | [Tenant API](../interfaces/tenant-api.md) |
 | Atlas → Metal | Mutual TLS for control and host sync | [Metal daemon and API](../region/metald.md) |
-| Browser → realtime bridge → Metal | Console token, then a mutual-TLS WebSocket | [Console access](../compute/console.md) |
+| Browser → atlas-console → Metal | Console token, then a mutual-TLS WebSocket | [Console access](../compute/console.md) |
 | Metal → Metal | Coordination API and separate TLS disk stream | [Migration](../compute/migration-engine.md) |
 | Central or Atlas → proxy | Route changes through the control API | [HTTP proxy](../networking/http-proxy/index.md) |
 | Public client → guest | OpenResty, host routes, or IPv6 translation | [Traffic paths](../networking/traffic.md) |

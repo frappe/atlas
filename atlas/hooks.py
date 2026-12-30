@@ -6,7 +6,7 @@ app_email = "developers@frappe.io"
 app_license = "agpl-3.0"
 
 fixtures = [
-	{"dt": "Role", "filters": [["name", "in", ["Atlas Admin", "Atlas Investigator"]]]},
+	{"dt": "Role", "filters": [["name", "in", ["Atlas Admin", "Atlas Investigator", "Beacon Reader"]]]},
 	{"dt": "Role Profile", "filters": [["name", "=", "Atlas Admin"]]},
 ]
 
@@ -257,6 +257,7 @@ scheduler_events = {
 		"* * * * *": [
 			"atlas.atlas.core.telemetry.datum.publish_metrics",
 			"atlas.atlas.core.telemetry.error_logs.publish_error_logs",
+			"atlas.atlas.core.telemetry.security_events.publish_security_events",
 			"atlas.metal_server.core.public_ip_service.replenish_direct_allocations",
 			"atlas.atlas.doctype.ssh_task.ssh_task.mark_timed_out_ssh_tasks",
 			"atlas.atlas.doctype.atlas_instance.atlas_instance.sync_atlas_instance_health",
@@ -279,7 +280,7 @@ scheduler_events = {
 	"daily": [
 		"atlas.atlas.doctype.atlas_settings.atlas_settings.renew_expiring_wildcard_certificate",
 		"atlas.metal_server.doctype.metal_server.metal_server.renew_expiring_tls_certificates",
-		"atlas.service.core.warpgate.installation.renew_warpgate_token",
+		"atlas.service.core.warpgate.installation.check_warpgate_token",
 		"atlas.vm.core.vm_sleep.delete_orphaned_sleep_objects",
 	],
 }

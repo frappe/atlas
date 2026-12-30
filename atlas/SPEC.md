@@ -15,7 +15,6 @@ metal_server/   Provider hosts and catalog records
 operations/     Fleet operations: Metald Update rollouts, Metal Server Console, investigation agents
 service/        Atlas services on VMs: Cargo, proxy, IPv6 router, WG gateway
 vm/             VM records, images, and orchestration
-realtime/       Browser console bridge
 simulator/      Placement trials, not run in the app
 scripts/        Host installation scripts
 ```

@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime, timedelta
-from zoneinfo import ZoneInfo
+from datetime import timedelta
 
 import frappe
 import requests
-from frappe.utils import get_datetime, get_system_timezone, now_datetime
+from frappe.utils import get_datetime, now_datetime
 from frappe.utils.file_lock import LockTimeoutError
 from frappe.utils.synchronization import filelock
 
@@ -15,6 +14,7 @@ from atlas.atlas.core.telemetry.datum import (
 	get_datum_url,
 	issue_datum_token,
 	send_log_lines,
+	to_utc,
 )
 
 CURSOR_KEY = "atlas:telemetry:error_log_cursor"
@@ -90,7 +90,6 @@ def to_log_line(row: frappe._dict) -> dict:
 	last_line = traceback.splitlines()[-1] if traceback else ""
 	match = EXCEPTION_LINE.match(last_line)
 	title = (row.method or last_line).strip()
-	created = row.creation.replace(tzinfo=ZoneInfo(get_system_timezone())).astimezone(UTC)
 
 	attributes = {
 		"error_log": row.name,
@@ -105,7 +104,7 @@ def to_log_line(row: frappe._dict) -> dict:
 		"traceback": traceback[-TRACEBACK_TAIL_CHARACTERS:],
 	}
 	return {
-		"ts": created.isoformat(),
+		"ts": to_utc(row.creation).isoformat(),
 		"product": "atlas",
 		"service": "atlas",
 		"level": "error",

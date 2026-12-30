@@ -109,7 +109,7 @@ systemd restarts `metal.service` 5 seconds after it exits, with no start limit, 
 
 ## What shutdown stops
 
-Shutdown stops listeners and workers, cancels uploads and migration streams, and closes owned connections within a bounded wait. It closes console WebSockets with code `1012` so Atlas can reconnect. It does not stop VM units. Preserved console handles keep guests running.
+Shutdown stops listeners and workers, cancels uploads and migration streams, and closes owned connections within a bounded wait. It closes console WebSockets with code `1012` so `atlas-console` can reconnect. It does not stop VM units. Preserved console handles keep guests running.
 
 ::: details Source code and tests
 

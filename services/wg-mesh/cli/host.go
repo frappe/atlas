@@ -205,6 +205,9 @@ func prepareHost(uplinkName, wireGuardName string) error {
 			return err
 		}
 	}
+	if err := persistProxyNDP(uplinkName); err != nil {
+		return err
+	}
 
 	wireGuard, err := net.InterfaceByName(wireGuardName)
 	if err != nil {
@@ -230,6 +233,16 @@ func prepareHost(uplinkName, wireGuardName string) error {
 	}
 
 	return nil
+}
+
+// persistProxyNDP keeps proxy NDP on when systemd-networkd restarts, such as after a package update.
+// networkd writes proxy_ndp=0 on each interface whose network file does not set IPv6ProxyNDP.
+func persistProxyNDP(uplinkName string) error {
+	dropInDirectory := "/etc/systemd/network/10-netplan-" + uplinkName + ".network.d"
+	if err := os.MkdirAll(dropInDirectory, 0755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dropInDirectory, "20-atlas-proxy-ndp.conf"), []byte("[Network]\nIPv6ProxyNDP=yes\n"), 0644)
 }
 
 type programHook struct {

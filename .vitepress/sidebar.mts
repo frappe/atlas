@@ -35,6 +35,7 @@ const handbook: DefaultTheme.SidebarItem[] = [
 			{ text: 'Run a VM', link: '/docs/compute/runtime' },
 			{ text: 'Change SSH keys', link: '/docs/compute/ssh-keys' },
 			{ text: 'Open a console', link: '/docs/compute/console' },
+			{ text: 'Serve consoles in public', link: '/docs/compute/public-console' },
 			{ text: 'Sleepy VMs', link: '/docs/compute/sleepy-vms' },
 			{ text: 'Rescue mode', link: '/docs/compute/rescue' },
 			{ text: 'Move a VM', link: '/docs/compute/migration' },
