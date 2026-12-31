@@ -276,6 +276,34 @@ class TestAuthValidator(UnitTestCase):
 		self.assertEqual(identity.issuer, SESSION_ISSUER)
 		self.assertTrue(identity.is_central)
 
+	def test_a_beacon_reader_can_read_only_the_beacon_resources(self) -> None:
+		def is_beacon_reader(role: str, user: str | None = None) -> bool:
+			return role == "Beacon Reader"
+
+		resources = "/api/atlas/beacon/resources"
+		with (
+			patch("atlas.auth.request.has_role", side_effect=is_beacon_reader),
+			patch("atlas.auth.request.authenticate_token"),
+		):
+			with api_request(path=resources):
+				validate_auth()
+				self.assertTrue(current_identity().is_central)
+
+			for path in ("/api/atlas/virtual-machines", f"{resources}/other", "/api/resource/User", "/desk"):
+				with (
+					self.subTest(path=path),
+					api_request(path=path),
+					self.assertRaises(frappe.PermissionError),
+				):
+					validate_auth()
+
+			with (
+				api_request(path=resources),
+				patch.dict(frappe.form_dict, cmd="frappe.client.get_list"),
+				self.assertRaises(frappe.PermissionError),
+			):
+				validate_auth()
+
 	def test_realtime_is_open_to_an_atlas_admin(self) -> None:
 		"""The console opens one Socket.IO connection, which asks the web process who the user is."""
 

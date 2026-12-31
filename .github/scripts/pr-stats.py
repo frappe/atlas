@@ -9,7 +9,7 @@ from pathlib import Path
 
 MARKER = "<!-- atlas-pr-stats -->"
 MODULES = {
-	"Atlas": re.compile(r"^(atlas|realtime)/"),
+	"Atlas": re.compile(r"^atlas/"),
 	"Metal": re.compile(r"^metal/(?!formal/)"),
 	"Formal models": re.compile(r"^metal/formal/"),
 	"HTTP proxy": re.compile(r"^services/http-proxy/"),

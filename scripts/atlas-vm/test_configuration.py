@@ -292,7 +292,7 @@ class ConfigurationTest(unittest.TestCase):
 			stage.configure_atlas(stage.install_warpgate())
 
 		as_bench.assert_not_called()
-		self.assertEqual(pilot.call_count, 2)
+		self.assertEqual(pilot.call_count, 3)
 		forwarded = json.loads(pilot.call_args_list[1].kwargs["input_text"])
 		self.assertEqual(forwarded["public_ssh_key"], "ssh-ed25519 public-key")
 		self.assertEqual(
