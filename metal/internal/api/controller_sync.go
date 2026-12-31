@@ -130,6 +130,9 @@ func (s *Server) exchangeControllerState(c *echo.Context) error {
 		if err := image.validate(); err != nil {
 			return badRequest(err.Error())
 		}
+		if image.Format == vm.ImageFormatZFSStream {
+			return badRequest("cached host images must use raw format")
+		}
 	}
 	if err := request.validateMeshPeers(); err != nil {
 		return badRequest(err.Error())

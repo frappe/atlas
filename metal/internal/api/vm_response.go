@@ -68,7 +68,9 @@ type guestResponse struct {
 type virtualMachineImageResponse struct {
 	Ref                         string                               `json:"ref"`
 	Architecture                string                               `json:"architecture"`
+	Format                      string                               `json:"format,omitempty"`
 	Rootfs                      imageArtifactResponse                `json:"rootfs"`
+	BaseRootfs                  *imageArtifactResponse               `json:"base_rootfs,omitempty"`
 	Kernel                      imageArtifactResponse                `json:"kernel"`
 	CacheImage                  bool                                 `json:"cache_image"`
 	MemorySnapshot              bool                                 `json:"memory_snapshot"`
@@ -255,15 +257,20 @@ func toOperationError(operationError *vm.PublicOperationError) *operationErrorRe
 
 // toVirtualMachineImage converts an image into the response form.
 func toVirtualMachineImage(image vm.Image) virtualMachineImageResponse {
-	return virtualMachineImageResponse{
+	response := virtualMachineImageResponse{
 		Ref:                         image.Name,
 		Architecture:                image.Architecture,
+		Format:                      image.Format,
 		Rootfs:                      imageArtifactResponse{SHA256: image.RootfsSHA256},
 		Kernel:                      imageArtifactResponse{SHA256: image.KernelSHA256},
 		CacheImage:                  image.CacheImage,
 		MemorySnapshot:              image.MemorySnapshot,
 		MemorySnapshotConfiguration: toMemorySnapshotConfiguration(image.MemorySnapshotConfiguration),
 	}
+	if image.BaseRootfsSHA256 != "" {
+		response.BaseRootfs = &imageArtifactResponse{SHA256: image.BaseRootfsSHA256}
+	}
+	return response
 }
 
 // toMemorySnapshotConfiguration converts a warm image shape to its response form.

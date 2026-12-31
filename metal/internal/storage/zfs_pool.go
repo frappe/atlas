@@ -79,6 +79,11 @@ func (pool *ZFSPool) snapshot(virtualMachineID, snapshotName string) string {
 	return pool.virtualMachineDataset(virtualMachineID) + "@" + snapshotName
 }
 
+// bookmark names one backup bookmark on a virtual machine disk.
+func (pool *ZFSPool) bookmark(virtualMachineID, bookmarkName string) string {
+	return pool.virtualMachineDataset(virtualMachineID) + "#" + bookmarkName
+}
+
 // stagingDataset holds the read-only clone an upload reads from.
 func (pool *ZFSPool) stagingDataset(snapshotID string) string {
 	return pool.name + "/staging/" + snapshotID

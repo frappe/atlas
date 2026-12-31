@@ -3,6 +3,7 @@ package vm
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -309,7 +310,7 @@ func (manager *Manager) ConnectSSH(ctx context.Context, identifier, sessionID st
 }
 
 // CreateSnapshot stages one machine image snapshot.
-func (manager *Manager) CreateSnapshot(ctx context.Context, identifier string) (StagedSnapshot, error) {
+func (manager *Manager) CreateSnapshot(ctx context.Context, identifier string, options SnapshotOptions) (StagedSnapshot, error) {
 	unlock, err := manager.operationLocks.Lock(ctx, identifier)
 	if err != nil {
 		return StagedSnapshot{}, err
@@ -360,12 +361,16 @@ func (manager *Manager) CreateSnapshot(ctx context.Context, identifier string) (
 				return err
 			}
 			defer func() {
-				operationError = errors.Join(operationError, manager.runtime.Resume(context.WithoutCancel(ctx), machine))
+				if resumeErr := manager.runtime.Resume(context.WithoutCancel(ctx), machine); resumeErr != nil {
+					operationError = errors.Join(operationError, fmt.Errorf("%w: %w", ErrSnapshotResumeFailed, resumeErr))
+				}
 			}()
 		}
 		snapshot, operationError = manager.snapshots.Stage(ctx, SnapshotRequest{
 			VirtualMachineID: identifier,
 			KernelSHA256:     desired.Specification.Image.KernelSHA256,
+			Format:           options.Format,
+			BaseBookmark:     options.BaseBookmark,
 		})
 		return operationError
 	})

@@ -71,7 +71,9 @@ type computeRequest struct {
 type imageRequest struct {
 	Ref                         string                              `json:"ref"`
 	Architecture                string                              `json:"architecture"`
+	Format                      string                              `json:"format,omitempty" enums:"raw,zfs-stream"`
 	Rootfs                      imageArtifactRequest                `json:"rootfs"`
+	BaseRootfs                  *imageArtifactRequest               `json:"base_rootfs,omitempty"`
 	Kernel                      imageArtifactRequest                `json:"kernel"`
 	CacheImage                  bool                                `json:"cache_image"`
 	MemorySnapshot              bool                                `json:"memory_snapshot"`
@@ -301,9 +303,10 @@ func (request computeRequest) cpuBurst() vm.CPUBurst {
 
 // specification converts the request into the domain image.
 func (request imageRequest) specification() vm.Image {
-	return vm.Image{
+	image := vm.Image{
 		Name:                        request.Ref,
 		Architecture:                request.Architecture,
+		Format:                      request.Format,
 		RootfsURL:                   request.Rootfs.URL,
 		RootfsSHA256:                request.Rootfs.SHA256,
 		KernelURL:                   request.Kernel.URL,
@@ -312,6 +315,11 @@ func (request imageRequest) specification() vm.Image {
 		MemorySnapshot:              request.MemorySnapshot,
 		MemorySnapshotConfiguration: request.MemorySnapshotConfiguration.specification(),
 	}
+	if request.BaseRootfs != nil {
+		image.BaseRootfsURL = request.BaseRootfs.URL
+		image.BaseRootfsSHA256 = request.BaseRootfs.SHA256
+	}
+	return image
 }
 
 // validate rejects an image that cannot be fetched or verified.
@@ -322,11 +330,22 @@ func (request imageRequest) validate() error {
 	if request.Architecture == "" {
 		return fmt.Errorf("image.architecture is required")
 	}
+	if err := request.validateFormat(); err != nil {
+		return err
+	}
 	if !validHTTPURL(request.Rootfs.URL) || !validHTTPURL(request.Kernel.URL) {
 		return fmt.Errorf("image rootfs and kernel URLs must use HTTP or HTTPS")
 	}
 	if !validSHA256Digest(request.Rootfs.SHA256) || !validSHA256Digest(request.Kernel.SHA256) {
 		return fmt.Errorf("image rootfs and kernel SHA-256 values are invalid")
+	}
+	if request.BaseRootfs != nil {
+		if !validHTTPURL(request.BaseRootfs.URL) {
+			return fmt.Errorf("image base_rootfs URL must use HTTP or HTTPS")
+		}
+		if !validSHA256Digest(request.BaseRootfs.SHA256) {
+			return fmt.Errorf("image base_rootfs SHA-256 value is invalid")
+		}
 	}
 	if request.MemorySnapshot {
 		configuration := request.MemorySnapshotConfiguration
@@ -340,6 +359,23 @@ func (request imageRequest) validate() error {
 	}
 
 	return nil
+}
+
+func (request imageRequest) validateFormat() error {
+	switch request.Format {
+	case "", vm.ImageFormatRaw:
+		if request.BaseRootfs != nil {
+			return fmt.Errorf("image.base_rootfs is only valid for zfs-stream images")
+		}
+		return nil
+	case vm.ImageFormatZFSStream:
+		if request.MemorySnapshot {
+			return fmt.Errorf("image.memory_snapshot is not supported for zfs-stream images")
+		}
+		return nil
+	default:
+		return fmt.Errorf("image.format must be raw or zfs-stream")
+	}
 }
 
 // specification converts the request into the domain warm image shape.

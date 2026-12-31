@@ -49,17 +49,29 @@ type SleepArtifact struct {
 	PartCount int `json:"part_count,omitempty"`
 }
 
-// SnapshotRequest identifies the virtual machine and kernel to stage.
+// SnapshotOptions selects optional snapshot format and differential base.
+type SnapshotOptions struct {
+	Format       string
+	BaseBookmark string
+}
+
+// SnapshotRequest identifies the virtual machine, kernel, and optional stream backup settings to stage.
 type SnapshotRequest struct {
 	VirtualMachineID string
 	KernelSHA256     string
+	Format           string
+	BaseBookmark     string
 }
 
 // StagedSnapshot describes a staged machine image.
 type StagedSnapshot struct {
 	ID                     string
 	SourceVirtualMachineID string
+	Format                 string
 	RootfsSizeBytes        int64
+	StreamSizeBytes        int64
+	Bookmark               string
+	SnapshotGUID           string
 	KernelSizeBytes        int64
 	KernelSHA256           string
 }

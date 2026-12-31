@@ -157,3 +157,65 @@ func TestInterfaceCreateCarriesOnlyNetwork(t *testing.T) {
 		t.Fatal("an unknown kind is accepted")
 	}
 }
+
+func validTestImageRequest() imageRequest {
+	return imageRequest{
+		Ref:          "img-backup-1",
+		Architecture: "amd64",
+		Rootfs:       imageArtifactRequest{URL: "https://storage.example/rootfs", SHA256: strings.Repeat("a", 64)},
+		Kernel:       imageArtifactRequest{URL: "https://storage.example/kernel", SHA256: strings.Repeat("b", 64)},
+	}
+}
+
+func TestImageRequestValidationSupportsZFSStreamAndRejectsInvalidCombinations(t *testing.T) {
+	fullStream := validTestImageRequest()
+	fullStream.Format = "zfs-stream"
+	if err := fullStream.validate(); err != nil {
+		t.Fatalf("full zfs-stream rejected: %v", err)
+	}
+
+	diffStream := fullStream
+	diffStream.BaseRootfs = &imageArtifactRequest{URL: "https://storage.example/base", SHA256: strings.Repeat("c", 64)}
+	if err := diffStream.validate(); err != nil {
+		t.Fatalf("differential zfs-stream rejected: %v", err)
+	}
+	if spec := diffStream.specification(); spec.BaseRootfsURL != diffStream.BaseRootfs.URL || spec.BaseRootfsSHA256 != diffStream.BaseRootfs.SHA256 {
+		t.Fatalf("base rootfs not copied to specification: %+v", spec)
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(*imageRequest)
+		want   string
+	}{
+		{"unknown format", func(r *imageRequest) { r.Format = "qcow2" }, "image.format"},
+		{"base on omitted format", func(r *imageRequest) {
+			r.BaseRootfs = &imageArtifactRequest{URL: "https://storage.example/base", SHA256: strings.Repeat("c", 64)}
+		}, "base_rootfs"},
+		{"base on raw", func(r *imageRequest) {
+			r.Format = "raw"
+			r.BaseRootfs = &imageArtifactRequest{URL: "https://storage.example/base", SHA256: strings.Repeat("c", 64)}
+		}, "base_rootfs"},
+		{"bad base URL", func(r *imageRequest) {
+			r.Format = "zfs-stream"
+			r.BaseRootfs = &imageArtifactRequest{URL: "ftp://bad", SHA256: strings.Repeat("c", 64)}
+		}, "base_rootfs URL"},
+		{"bad base digest", func(r *imageRequest) {
+			r.Format = "zfs-stream"
+			r.BaseRootfs = &imageArtifactRequest{URL: "https://storage.example/base", SHA256: "short"}
+		}, "base_rootfs SHA-256"},
+		{"memory snapshot on zfs-stream", func(r *imageRequest) {
+			r.Format = "zfs-stream"
+			r.MemorySnapshot = true
+		}, "memory_snapshot"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := validTestImageRequest()
+			tc.mutate(&req)
+			if err := req.validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}

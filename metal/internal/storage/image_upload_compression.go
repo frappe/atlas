@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,7 +15,8 @@ import (
 const snapshotEncoderConcurrency = 1
 
 // compressArtifact streams an image artifact through zstd and uploads each part
-// while it compresses the next. Stored parts let a retry resume the upload.
+// while it compresses the next. When recordProgress is true, stored parts let a
+// retry resume the upload; streaming uploads disable both reuse and recording.
 func (store *SnapshotStore) compressArtifact(
 	ctx context.Context,
 	snapshotID, artifact string,
@@ -22,13 +24,18 @@ func (store *SnapshotStore) compressArtifact(
 	sizeBytes int64,
 	request SnapshotArtifactUpload,
 	stored []storedPart,
+	recordProgress bool,
+	onUploadError func(),
 ) (int64, []UploadedPart, error) {
 	chunker := &partChunker{
-		directory: store.snapshotDirectory(snapshotID),
-		stored:    stored,
-		record: func(parts []storedPart) {
+		directory:     store.snapshotDirectory(snapshotID),
+		onUploadError: onUploadError,
+	}
+	if recordProgress {
+		chunker.stored = stored
+		chunker.record = func(parts []storedPart) {
 			store.recordParts(snapshotID, artifact, request.UploadID, parts)
-		},
+		}
 	}
 	if err := store.compressParts(ctx, chunker, source, sizeBytes, request); err != nil {
 		return 0, nil, err
@@ -44,6 +51,7 @@ func (store *SnapshotStore) compressArtifact(
 // compressParts runs chunker over source. The chunker buffers at most two parts
 // in its directory: one it compresses and one it uploads.
 func (store *SnapshotStore) compressParts(ctx context.Context, chunker *partChunker, source io.Reader, sizeBytes int64, request SnapshotArtifactUpload) error {
+	parentCtx := ctx
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	chunker.store = store
@@ -62,6 +70,9 @@ func (store *SnapshotStore) compressParts(ctx context.Context, chunker *partChun
 	}
 	close(chunker.bufferedParts)
 	<-chunker.uploaderDone
+	if chunker.uploadError != nil && !errors.Is(chunker.uploadError, context.Canceled) && parentCtx.Err() == nil {
+		return chunker.uploadError
+	}
 	if err != nil {
 		return err
 	}
@@ -79,6 +90,8 @@ type partChunker struct {
 	directory     string
 	// record saves upload progress for a resume. It is nil when a retry starts again.
 	record func([]storedPart)
+	// onUploadError interrupts a streaming source immediately on terminal part failure.
+	onUploadError func()
 
 	index   int
 	current *os.File
@@ -107,8 +120,9 @@ func (part bufferedPart) remove() {
 	os.Remove(part.file.Name())
 }
 
-// compress writes the content size into the frame header, because a host
-// sizes the ZFS volume from it before the download.
+// compress writes the content size into the frame header when sizeBytes is
+// positive, because a host sizes a raw ZFS volume from it before downloading.
+// Streaming uploads pass sizeBytes <= 0 and omit the content size header.
 func (chunker *partChunker) compress(source io.Reader, sizeBytes int64) error {
 	encoder, err := zstd.NewWriter(nil,
 		zstd.WithEncoderLevel(zstd.SpeedFastest),
@@ -116,7 +130,11 @@ func (chunker *partChunker) compress(source io.Reader, sizeBytes int64) error {
 	if err != nil {
 		return fmt.Errorf("create snapshot encoder: %w", err)
 	}
-	encoder.ResetContentSize(chunker, sizeBytes)
+	if sizeBytes > 0 {
+		encoder.ResetContentSize(chunker, sizeBytes)
+	} else {
+		encoder.Reset(chunker)
+	}
 	if _, err := io.Copy(encoder, source); err != nil {
 		encoder.Close()
 		return err
@@ -199,6 +217,9 @@ func (chunker *partChunker) uploadParts() {
 		if err != nil {
 			chunker.uploadError = err
 			close(chunker.uploadFailed)
+			if chunker.onUploadError != nil {
+				chunker.onUploadError()
+			}
 			return
 		}
 	}
@@ -223,8 +244,8 @@ func (chunker *partChunker) uploadBufferedPart(buffered bufferedPart) error {
 
 	chunker.storedBytes += buffered.length
 	chunker.uploadedParts = append(chunker.uploadedParts, UploadedPart{PartNumber: part.PartNumber, ETag: etag})
-	chunker.progress = append(chunker.progress, storedPart{PartNumber: part.PartNumber, ETag: etag, SizeBytes: buffered.length})
 	if chunker.record != nil {
+		chunker.progress = append(chunker.progress, storedPart{PartNumber: part.PartNumber, ETag: etag, SizeBytes: buffered.length})
 		chunker.record(chunker.progress)
 	}
 	return nil

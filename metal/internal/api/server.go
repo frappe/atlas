@@ -36,6 +36,7 @@ type SnapshotStore interface {
 	StartUpload(ctx context.Context, snapshotID string, request storage.SnapshotUploadRequest) error
 	UploadStatus(ctx context.Context, snapshotID string) (storage.SnapshotUploadStatus, error)
 	DeleteSnapshot(ctx context.Context, snapshotID string) error
+	PruneBackupBookmarks(ctx context.Context, virtualMachineID, keepBookmark string) error
 }
 
 // HostService synchronizes controller-owned host state and reports capacity.
@@ -68,7 +69,7 @@ type VirtualMachineManager interface {
 	ReplaceSSHKeys(context.Context, string, []string) (bool, error)
 	ReplaceMetadata(context.Context, string, map[string]string) (bool, error)
 	Delete(context.Context, string) error
-	CreateSnapshot(context.Context, string) (vm.StagedSnapshot, error)
+	CreateSnapshot(context.Context, string, vm.SnapshotOptions) (vm.StagedSnapshot, error)
 	OffloadSleepState(context.Context, string, vm.SleepStateRequest) error
 	RefreshSleepState(context.Context, string, vm.SleepStateRequest) error
 	ConnectSSH(ctx context.Context, id, sessionID string) (vm.SSHSession, error)

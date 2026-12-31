@@ -248,15 +248,18 @@ func (r *ImageReconciler) pruneLocalArtifacts(ctx context.Context) {
 	defer cancelPrune()
 
 	now := time.Now()
-	err = r.imageStore.PruneImages(pruneContext, policies, now, r.imageMaximumIdle)
-	if err == nil {
-		err = r.pruneKernels(pruneContext, now)
+	if err := r.imageStore.PruneImages(pruneContext, policies, now, r.imageMaximumIdle); err != nil {
+		r.logFailure(ctx, "prune images", err)
 	}
-	if err == nil {
-		err = r.snapshotStore.PruneStagedSnapshots(pruneContext, now, r.snapshotMaximumIdle)
+	if pruneContext.Err() == nil {
+		if err := r.pruneKernels(pruneContext, now); err != nil {
+			r.logFailure(ctx, "prune kernels", err)
+		}
 	}
-	if err != nil {
-		r.logFailure(ctx, "prune local artifacts", err)
+	if pruneContext.Err() == nil {
+		if err := r.snapshotStore.PruneStagedSnapshots(pruneContext, now, r.snapshotMaximumIdle); err != nil {
+			r.logFailure(ctx, "prune staged snapshots", err)
+		}
 	}
 }
 

@@ -165,3 +165,38 @@ func TestHostReachedDestinationsListIPv6Routes(t *testing.T) {
 		t.Fatalf("a VM without routes reached %v", got)
 	}
 }
+
+func TestImageFormatAndBaseRootfsAffectReservation(t *testing.T) {
+	base := Specification{Image: Image{
+		Name:         "img-1",
+		RootfsSHA256: "aaaa",
+		KernelSHA256: "bbbb",
+		Architecture: "amd64",
+	}}
+	explicitRaw := base
+	explicitRaw.Image.Format = ImageFormatRaw
+	if !base.SameReservation(explicitRaw) {
+		t.Fatal("omitted format and explicit raw must share one reservation")
+	}
+
+	stream := base
+	stream.Image.Format = ImageFormatZFSStream
+	if base.SameReservation(stream) {
+		t.Fatal("raw and zfs-stream must not share one reservation")
+	}
+
+	diff := stream
+	diff.Image.BaseRootfsSHA256 = "cccc"
+	if stream.SameReservation(diff) {
+		t.Fatal("full and differential zfs-stream must not share one reservation")
+	}
+
+	refreshed := diff.RefreshImageSource(Specification{Image: Image{
+		RootfsURL:     "https://storage.example/new-child",
+		BaseRootfsURL: "https://storage.example/new-parent",
+		KernelURL:     "https://storage.example/new-kernel",
+	}})
+	if refreshed.Image.BaseRootfsURL != "https://storage.example/new-parent" {
+		t.Fatalf("BaseRootfsURL = %q", refreshed.Image.BaseRootfsURL)
+	}
+}

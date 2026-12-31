@@ -2,6 +2,7 @@ package reconciler
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -18,7 +19,9 @@ type fakeImageStore struct {
 	cached              []string
 	removedWarmImages   []string
 	prunedImages        bool
+	pruneImagesErr      error
 	usedKernels         []string
+	pruneKernelsErr     error
 	prunedSnapshots     bool
 	snapshotMaximumIdle time.Duration
 	imageMaximumIdle    time.Duration
@@ -58,12 +61,12 @@ func (store *fakeImageStore) PruneImages(
 ) error {
 	store.prunedImages = true
 	store.imageMaximumIdle = maximumIdle
-	return nil
+	return store.pruneImagesErr
 }
 
 func (store *fakeImageStore) PruneKernels(usedKernelSHA256s []string, _ time.Time, _ time.Duration) error {
 	store.usedKernels = usedKernelSHA256s
-	return nil
+	return store.pruneKernelsErr
 }
 
 type fakeVirtualMachineKernels []string
@@ -239,5 +242,32 @@ func TestImageReconcilerCancelsARunningImageThatLeavesThePolicy(t *testing.T) {
 	case <-reconciler.wake:
 	default:
 		t.Fatal("a woken pass did not request the next pass")
+	}
+}
+
+func TestImageReconcilerPruneContinuesAfterPhaseFailure(t *testing.T) {
+	store := &fakeImageStore{
+		pruneImagesErr:  errors.New("corrupt image intent"),
+		pruneKernelsErr: errors.New("corrupt image manifest"),
+	}
+	reconciler := NewImageReconciler(
+		store,
+		store,
+		&fakeMemorySnapshotBuilder{},
+		fakeVirtualMachineKernels{"kernel-1"},
+		time.Hour,
+		ImageConfig{Telemetry: telemetry.NewRegistry(nil)},
+	)
+
+	reconciler.pruneLocalArtifacts(context.Background())
+
+	if !store.prunedImages {
+		t.Fatal("PruneImages did not run")
+	}
+	if !slices.Equal(store.usedKernels, []string{"kernel-1"}) {
+		t.Fatalf("PruneKernels did not run after PruneImages error: usedKernels = %v", store.usedKernels)
+	}
+	if !store.prunedSnapshots {
+		t.Fatal("PruneStagedSnapshots did not run after earlier prune errors")
 	}
 }

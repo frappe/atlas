@@ -41,6 +41,8 @@ The generated [Metal API reference](/api/metal/) lists each route. Rules:
 - Use POST only for an action that runs on each call, such as a restart, or to create a resource.
 - The network PUT requires the complete network object, including `firewall`.
 - `vm_sleep_state.go` owns POST and PATCH `/v1/vms/:id/sleep-state`. POST accepts artifact PUT and GET URLs. PATCH accepts the snapshot ID and replacement GET URLs. See [sleep snapshot uploads](../../../docs/compute/sleepy-vms.md#upload-saved-snapshots).
+- `POST /v1/vms/:id/snapshots` accepts optional `format` (`raw` default or `zfs-stream`) and `base_bookmark` (`^atlas-backup-[A-Za-z0-9_-]{1,64}$`). Missing requested base bookmarks on an existing VM return `409 base_bookmark_missing`. If resuming a running guest fails after staging, `vm.ErrSnapshotResumeFailed` takes precedence over any joined staging error and returns `500 internal_error`. A `base_bookmark` or `keep` target whose local full staging is incomplete, pending, uploading, failed, or corrupt returns `409 conflict`. `DELETE /v1/vms/:id/backup-bookmarks?keep=<name>` removes superseded owned bookmarks after Atlas marks a new full image available, and Atlas remains the authority for final object storage availability.
+- `PUT /v1/vms/:id` accepts optional `image.format` (`raw` default or `zfs-stream`) and `image.base_rootfs` (differential `zfs-stream` only). Rescue mode, warm memory images, and host cache sync accept only `raw` images.
 - Every coordination route carries the VM ID as the `virtual_machine_id` query value.
 - Source preparation accepts optional `sleep_state=true` from destinations that preserve offloaded checkpoints. See [asleep migration](../../../docs/compute/migration.md#move-an-offloaded-vm).
 - The coordination stop route is idempotent. It returns the final snapshot.
@@ -71,15 +73,17 @@ A domain error maps to one status and one safe message. An unknown error becomes
 
 | Domain error | Status | Code |
 |---|---|---|
+| `vm.ErrSnapshotResumeFailed` (takes precedence over joined staging errors) | `500` | `internal_error` |
 | `vm.ErrNotFound`, `storage.ErrNotFound` | `404` | `not_found` |
 | `vm.ErrConflict`, `storage.ErrInUse` | `409` | `conflict` |
 | Compute or disk increase without host capacity | `409` | `insufficient_capacity` |
 | `storage.ErrImageConflict` | `409` | `image_content_conflict` |
+| `storage.ErrBaseBookmarkMissing` | `409` | `base_bookmark_missing` |
 | `storage.ErrImageIntegrity` | `422` | `image_integrity_failed` |
 | `storage.ErrShuttingDown` | `503` | `unavailable` |
 | Any route except health, versions and disk encryption on a locked host | `503` | `disk_locked` |
 | `encryption.ErrInvalidEnvelope` | `422` | `invalid_envelope` |
-| `network.ErrInvalidPeers`, `storage.ErrInvalidUpload`, `vm.ErrMetadataServiceTooLarge` | `400` | `invalid_request` |
+| `network.ErrInvalidPeers`, `storage.ErrInvalidUpload`, `storage.ErrInvalidSnapshot`, `vm.ErrMetadataServiceTooLarge` | `400` | `invalid_request` |
 
 - Every error body carries a `retryable` flag. `501` is never retryable.
 - `POST /v1/sync` maps a host-state not-found to `503`, not `404`. A `404` would stop the controller retry.
